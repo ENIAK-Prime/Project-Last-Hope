@@ -1698,6 +1698,353 @@ body {
   box-shadow: inset 0 0 14px rgba(6, 182, 212, 0.16);
 }
 
+/* Commands & Divided Actions Modal */
+.deck-cards.actions-divided {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.actions-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.actions-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: rgba(12, 18, 26, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #cbd5e1;
+}
+
+.actions-group-head.commands-head {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(251, 191, 36, 0.42);
+  color: #fde68a;
+}
+
+.actions-group-sub {
+  font-size: 0.64rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: none;
+  color: #94a3b8;
+}
+
+.actions-group-head.commands-head .actions-group-sub {
+  color: #fcd34d;
+  opacity: 0.88;
+}
+
+.actions-subgrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 720px) {
+  .actions-subgrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 460px) {
+  .actions-subgrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.card-tag-pill.tag-command {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.68);
+}
+
+.card-tag-pill.tag-command-used {
+  background: rgba(71, 85, 105, 0.28);
+  color: #94a3b8;
+  border-color: rgba(148, 163, 184, 0.35);
+}
+
+.battle-card.card-command {
+  border-color: rgba(251, 191, 36, 0.56);
+  box-shadow: inset 0 0 14px rgba(245, 158, 11, 0.12);
+}
+
+.battle-card.card-command-used {
+  opacity: 0.52;
+  filter: grayscale(0.4);
+}
+
+/* Unit Card & Stat Sheet Class Picker */
+.unit-class-badge {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  background: rgba(251, 191, 36, 0.16);
+  color: #fde68a;
+  border: 1px solid rgba(251, 191, 36, 0.42);
+  vertical-align: middle;
+}
+
+.class-picker-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: rgba(10, 16, 24, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  margin-bottom: 10px;
+}
+
+.class-picker-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #fde68a;
+}
+
+.class-picker-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.class-pill-btn {
+  flex: 1 1 auto;
+  min-width: 72px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  background: rgba(18, 25, 36, 0.88);
+  color: #cbd5e1;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition: transform 0.1s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.class-pill-btn:hover:not(:disabled) {
+  border-color: rgba(251, 191, 36, 0.75);
+  color: #fffbeb;
+}
+
+.class-pill-btn.active {
+  background: rgba(245, 158, 11, 0.24);
+  border-color: rgba(251, 191, 36, 0.88);
+  color: #fef3c7;
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.24);
+}
+
+.class-picker-desc {
+  font-size: 0.7rem;
+  color: #94a3b8;
+  line-height: 1.35;
+}
+
+.class-commands-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+  font-size: 0.68rem;
+  color: #e2e8f0;
+}
+
+.stats-locked-banner {
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px dashed rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+  font-size: 0.68rem;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+/* Online Pre-Battle Class Selection Modal */
+.class-modal {
+  max-width: 480px;
+}
+
+.class-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 0;
+}
+
+.class-name-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.class-name-btn {
+  padding: 20px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.36);
+  background: linear-gradient(160deg, rgba(18, 28, 42, 0.94), rgba(10, 15, 24, 0.96));
+  color: #f1f5f9;
+  font-size: 1.05rem;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+.class-name-btn:hover {
+  transform: translateY(-2px);
+  border-color: rgba(251, 191, 36, 0.85);
+  box-shadow: 0 0 18px rgba(245, 158, 11, 0.24);
+  background: linear-gradient(160deg, rgba(36, 32, 22, 0.94), rgba(16, 20, 30, 0.96));
+  color: #fef3c7;
+}
+
+.class-confirm-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 10px;
+  background: rgba(11, 18, 28, 0.92);
+  border: 1px solid rgba(251, 191, 36, 0.55);
+}
+
+.class-confirm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.class-confirm-name {
+  font-size: 1.15rem;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  color: #fef3c7;
+}
+
+.class-confirm-role {
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.18);
+  border: 1px solid rgba(251, 191, 36, 0.52);
+  color: #fde68a;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.class-confirm-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.class-stat-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 6px;
+  border-radius: 7px;
+  background: rgba(18, 28, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  text-align: center;
+}
+
+.class-stat-pill .cs-code {
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #94a3b8;
+}
+
+.class-stat-pill .cs-val {
+  font-size: 1.05rem;
+  font-weight: 900;
+  color: #f8fafc;
+}
+
+.class-stat-pill .cs-sub {
+  font-size: 0.62rem;
+  color: #cbd5e1;
+  line-height: 1.25;
+}
+
+.class-confirm-cmds {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: 7px;
+  background: rgba(245, 158, 11, 0.08);
+  border: 1px solid rgba(251, 191, 36, 0.32);
+}
+
+.class-confirm-cmds-title {
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #fde68a;
+}
+
+.class-confirm-cmd-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.74rem;
+  color: #f1f5f9;
+}
+
+.class-confirm-cmd-row span:last-child {
+  font-size: 0.66rem;
+  color: #94a3b8;
+}
+
+.class-confirm-q {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #e2e8f0;
+  text-align: center;
+  margin-top: 2px;
+}
+
+.class-confirm-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.class-confirm-actions .mp-btn {
+  flex: 1;
+}
+
 .tt-buff-badge.tt-mat {
   background: rgba(50, 78, 122, 0.32);
   color: #fde68a;

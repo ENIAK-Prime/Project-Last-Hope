@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Project Last Hope — 5×5 Battle Prototype</title>
-  <link rel="stylesheet" href="styles.css?v=66" />
+  <link rel="stylesheet" href="styles.css?v=68" />
 </head>
 <body>
   <div class="viewport-wrap">
@@ -51,8 +51,8 @@
             <button id="btn-deck" class="deck-btn" type="button">
               Deck <span class="deck-count" id="deck-count">15/30</span>
             </button>
-            <button id="btn-hand" class="deck-btn hand-btn is-disabled" type="button" aria-disabled="true">
-              Hand <span class="deck-count" id="hand-count">0/5</span>
+            <button id="btn-hand" class="deck-btn hand-btn" type="button" aria-disabled="false">
+              Actions <span class="deck-count" id="hand-count">0/5</span>
             </button>
           </div>
           <div class="action-row secondary-action-row">
@@ -137,6 +137,9 @@
               Anim: ON
             </button>
           </div>
+          <button id="btn-reachable" class="hud-mini-btn active" type="button" style="width:100%" title="Toggle reachable movement space highlights">
+            Reachable Spaces: ON
+          </button>
         </section>
       </aside>
 
@@ -185,7 +188,7 @@
             <div class="deck-modal-head">
               <div>
                 <h2 id="stats-modal-title">Player 1 — Stat Sheet</h2>
-                <p id="stats-modal-sub" class="deck-modal-sub">Adjust TGH, MBL, and TAC (Ranks 1–5)</p>
+                <p id="stats-modal-sub" class="deck-modal-sub">Adjust STR, MBL, and TAC (Ranks 1–5)</p>
               </div>
               <button id="btn-close-stats" class="deck-close-btn" type="button" aria-label="Close stat sheet">✕</button>
             </div>
@@ -237,10 +240,23 @@
             <form id="name-form" class="mp-body" autocomplete="off">
               <div class="mp-row">
                 <input id="name-input" class="mp-input name-input-field" type="text" maxlength="18" placeholder="Player 1" />
-                <button id="name-confirm-btn" class="mp-btn primary" type="submit">Ready</button>
+                <button id="name-confirm-btn" class="mp-btn primary" type="submit">Next: Class</button>
               </div>
               <div class="mp-card-desc">Max 18 characters · Leave blank to use default name.</div>
             </form>
+          </div>
+        </div>
+
+        <!-- Online Pre-Battle Class Selection Modal (Step 1: Names only -> Step 2: Feature Popup & Confirm) -->
+        <div id="class-overlay" class="deck-overlay" aria-hidden="true">
+          <div class="deck-modal class-modal" id="class-modal">
+            <div class="deck-modal-head">
+              <div>
+                <h2 id="class-modal-title">Select Your Class</h2>
+                <p id="class-modal-sub" class="deck-modal-sub">Choose a class to inspect its features before locking in for battle</p>
+              </div>
+            </div>
+            <div id="class-modal-body" class="class-modal-body"></div>
           </div>
         </div>
 
@@ -329,6 +345,6 @@
   </div>
 
   <script async src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-  <script src="battlefield.js?v=66"></script>
+  <script src="battlefield.js?v=68"></script>
 </body>
 </html>

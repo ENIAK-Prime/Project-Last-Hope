@@ -18,10 +18,67 @@
   const STAT_RANK_MAX = 5;
   const TGH_MAX_HP = { 1: 360, 2: 540, 3: 720, 4: 900, 5: 1080 };
   const MBL_MP_GAIN_HALF = { 1: 2, 2: 3, 3: 4, 4: 5, 5: 6 };
+  const MBL_TURN_SPEND_CAP_HALF = { 1: 6, 2: 6, 3: 12, 4: 12, 5: 18 }; // Max MP spendable per turn: 3 (MBL 1-2), 6 (MBL 3-4), 9 (MBL 5)
   const TAC_DL_HALF = { 1: 2, 2: 3, 3: 4, 4: 5, 5: 6 };
   const TGH_ABYSS_DMG = { 1: 90, 2: 135, 3: 180, 4: 225, 5: 270 };
   const LAVA_DMG = 30;
   const STORAGE_KEY = "project_last_hope_battlefield_v1";
+
+  // 5 Player Classes (TESTER is Local-only; Online mode selects from MEMORY / SECURE / DETECT / BREACH)
+  const CLASS_ORDER_ONLINE = ["memory", "secure", "detect", "breach"];
+  const CLASS_ORDER_LOCAL = ["tester", "memory", "secure", "detect", "breach"];
+  const PLAYER_CLASSES = {
+    memory: {
+      id: "memory",
+      name: "MEMORY",
+      role: "All-Rounder",
+      stats: { tgh: 3, mbl: 3, tac: 3 },
+      commands: ["solar_edge", "brace_for_impact", "quick_step"],
+      modifiable: false,
+      localOnly: false,
+      desc: "Basic, all-rounder class. Balanced 3/3/3 stats with a versatile 3-Command toolkit for offense, defense, and mobility."
+    },
+    secure: {
+      id: "secure",
+      name: "SECURE",
+      role: "Heavy",
+      stats: { tgh: 5, mbl: 1, tac: 3 },
+      commands: ["solar_palm", "brace_for_impact"],
+      modifiable: false,
+      localOnly: false,
+      desc: "Heavy frontline class prioritizing Strength (5 STR / 1080 HP) at the expense of Mobility (1 MBL / max 3 MP spend per turn)."
+    },
+    detect: {
+      id: "detect",
+      name: "DETECT",
+      role: "Seeker",
+      stats: { tgh: 1, mbl: 3, tac: 5 },
+      commands: ["solar_edge", "solar_arrow"],
+      modifiable: false,
+      localOnly: false,
+      desc: "Seeker class prioritizing Tactics (5 TAC / 3 downloads per turn) at the expense of Strength (1 STR / 360 HP)."
+    },
+    breach: {
+      id: "breach",
+      name: "BREACH",
+      role: "Stealth",
+      stats: { tgh: 3, mbl: 5, tac: 1 },
+      commands: ["solar_fangs", "quick_step"],
+      modifiable: false,
+      localOnly: false,
+      desc: "Stealth skirmisher prioritizing Mobility (5 MBL / +3 MP/turn & full 9 MP burst) at the expense of Tactics (1 TAC / 1 download per turn)."
+    },
+    tester: {
+      id: "tester",
+      name: "TESTER",
+      role: "Local Sandbox",
+      stats: { tgh: 3, mbl: 3, tac: 3 },
+      commands: ["solar_edge", "brace_for_impact", "quick_step"],
+      modifiable: true,
+      localOnly: true,
+      desc: "Local-only testing class. STR/MBL/TAC can be freely modified in the Admin Console (defaults to 3/3/3) with MEMORY's Commands."
+    }
+  };
 
   // Battle Card catalog, Hand & Deck capacity
   // Reaction defending stats: COUNTER -> TAC (with RAPID/GUARD/CRUSH triangle), DODGE -> MBL, BLOCK -> TGH
@@ -82,7 +139,7 @@
       reactionKind: "COUNTER",
       counterStyle: "CRUSH",
       statKey: "tgh",
-      statLabel: "TGH",
+      statLabel: "STR",
       baseDmg: 25,
       perStat: 25,
       minDmg: 75,
@@ -107,7 +164,7 @@
       kind: "shot",
       reactionKind: null,
       statKey: "tgh",
-      statLabel: "TGH",
+      statLabel: "STR",
       baseDmg: 0,
       perStat: 10,
       minDmg: 30,
@@ -129,7 +186,7 @@
       kind: "defense",
       reactionKind: "BLOCK",
       defStatKey: "tgh",
-      defStatLabel: "TGH",
+      defStatLabel: "STR",
       baseBlock: 25,
       perStat: 25,
       flavor: "Cross your arms to generate a barrier to defend yourself! I hope you're tough..."
@@ -281,7 +338,7 @@
       }
     } else if (defCard.reactionKind === "BLOCK") {
       defStatKey = "tgh";
-      defStatLabel = "TGH";
+      defStatLabel = "STR";
       if (isOnTileType(defender, "metal")) {
         tileBonus = 2;
         tileBonusLabel = "Reinforced (+2)";
@@ -416,15 +473,40 @@
       </div>`;
   }
 
-  function makeEntity(id, name, role, row, col, stats = { tgh: 3, mbl: 3, tac: 3 }) {
-    const maxHp = TGH_MAX_HP[stats.tgh] || 720;
+  function getUnitClass(unit) {
+    const cid = (unit && unit.classId && PLAYER_CLASSES[unit.classId]) ? unit.classId : "tester";
+    return PLAYER_CLASSES[cid];
+  }
+
+  function isUnitStatsModifiable(unit) {
+    return !isOnline() && Boolean(getUnitClass(unit).modifiable);
+  }
+
+  function getUnitCommands(unit) {
+    return getUnitClass(unit).commands || [];
+  }
+
+  function isCommandUsed(unit, cardId) {
+    return Array.isArray(unit.usedCommands) && unit.usedCommands.includes(cardId);
+  }
+
+  function markCommandUsed(unit, cardId) {
+    if (!Array.isArray(unit.usedCommands)) unit.usedCommands = [];
+    if (!unit.usedCommands.includes(cardId)) unit.usedCommands.push(cardId);
+  }
+
+  function makeEntity(id, name, role, row, col, stats = { tgh: 3, mbl: 3, tac: 3 }, classId = "tester") {
+    const cls = PLAYER_CLASSES[classId] || PLAYER_CLASSES.tester;
+    const effStats = cls.modifiable ? { ...stats } : { ...cls.stats };
+    const maxHp = TGH_MAX_HP[effStats.tgh] || 720;
     return {
       id,
       name,
       role,
+      classId: cls.id,
       row,
       col,
-      stats: { ...stats },
+      stats: effStats,
       hp: maxHp,
       maxHp,
       mpHalf: 0,
@@ -439,6 +521,7 @@
       dlBudget: 0,            // cards downloadable on current turn
       deck: [...STARTING_DECK],
       hand: [],
+      usedCommands: [],       // command cardIds already used during the current turn (resets every turn)
       stagedDownloads: [], // indices into deck; toggleable until End Turn locks them in
       downloading: [],     // locked-in cardIds arriving at start of next turn
       discard: []
@@ -475,6 +558,16 @@
 
   function entityMpGainHalf(entity) {
     return MBL_MP_GAIN_HALF[effectiveStat(entity, "mbl")] || 4;
+  }
+
+  function entityTurnMpCapHalf(entity) {
+    return MBL_TURN_SPEND_CAP_HALF[effectiveStat(entity, "mbl")] || 12;
+  }
+
+  function remainingTurnMpHalf(entity) {
+    const cap = entityTurnMpCapHalf(entity);
+    const remCap = Math.max(0, cap - state.mpSpentThisTurnHalf);
+    return Math.min(entity.mpHalf, remCap);
   }
 
   function earnTurnMp(entity) {
@@ -537,7 +630,7 @@
   const TILE_DESCRIPTIONS = {
     concrete: "When destroyed, becomes a Cracked Tile.",
     cracked:  "If a player starts their turn on this tile, it begins crumbling and becomes a Void Space after 2 rounds.",
-    void:     "Walkable, but ending your turn here deals Abyss damage (90 at 1 TGH, +45 per additional TGH). Only moving and downloading are allowed while standing on a Void Space.",
+    void:     "Walkable, but ending your turn here deals Abyss damage (90 at 1 STR, +45 per additional STR). Only moving and downloading are allowed while standing on a Void Space.",
     metal:    "While standing on a Reinforced Tile: BLOCK reactions gain +2 PRB; normal pre-emptive defense actions gain 2× Defense Power.",
     cloud:    "To be announced.",
     ocean:    "MBL -1 on turn start.",
@@ -651,8 +744,14 @@
       p1: { tgh: 3, mbl: 3, tac: 3 },
       p2: { tgh: 3, mbl: 3, tac: 3 }
     },
+    selectedClasses: {
+      p1: "tester",
+      p2: "tester"
+    },
+    mpSpentThisTurnHalf: 0,
     quickStepActive: false,
     quickStepHandIndex: null,
+    quickStepCommandId: null,
     quickStepDeckIndex: null,
     quickStepQuickDrawHandIndex: null,
     quickStepRecallInfo: null, // { source, discardIdx, qdDeckIdx } when Quick Step is launched via Emergency Recall
@@ -675,6 +774,7 @@
     magnetChoice: null, // { unitId, options: [{row,col}...], onComplete }
     hitFx: null, // { row, col, dmg, cardName, framesLeft, maxFrames }
     showCoords: false,
+    showReachable: true,
     animate: true,
     viewMode: "2d",   // "2d" | "side" | "se"
     projMode: "persp", // "persp" | "ortho"
@@ -692,7 +792,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v66";
+  const BUILD_VERSION = "v68";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
@@ -721,6 +821,11 @@
     unreadChat: 0,
     namePromptOpen: false,
     namePromptAfter: null, // "show_mp" | null
+    classPromptOpen: false,
+    classPromptAfter: null, // "show_mp" | null
+    classPendingId: null,   // classId currently open in the confirmation feature popup
+    classReady: { p1: false, p2: false },
+    playerClasses: { p1: null, p2: null },
     playerNames: { p1: "Player 1", p2: "Player 2" },
     savedMyName: loadSavedPlayerName(),
     lastSentSig: "",
@@ -735,6 +840,7 @@
   const isHost = () => net.mode === "host";
   const isGuest = () => net.mode === "guest";
   const isOnlineConnected = () => net.mode !== "local" && net.status === "connected";
+  const areOnlineClassesReady = () => net.mode === "local" || (net.classReady.p1 && net.classReady.p2);
   const isLocalPlayerSide = (side) => net.mode === "local" || (net.status === "connected" && net.localSide === side);
   const isViewerTurn = () => net.mode === "local" || (net.status === "connected" && net.localSide === state.activeSide);
   const canControlSide = (side) => net.mode === "local" || (net.status === "connected" && (net.actingAsSide || net.localSide) === side);
@@ -770,6 +876,7 @@
   const mpOverlayEl = document.getElementById("mp-overlay");
   const chatOverlayEl = document.getElementById("chat-overlay");
   const nameOverlayEl = document.getElementById("name-overlay");
+  const classOverlayEl = document.getElementById("class-overlay");
   const btnChatEl = document.getElementById("btn-chat");
   const chatUnreadBadgeEl = document.getElementById("chat-unread-badge");
   const victoryOverlayEl = document.getElementById("victory-overlay");
@@ -783,7 +890,7 @@
   const isMobileViewport = () => window.innerWidth <= 900;
   let lastPointerType = "mouse";
   let touchNoteTimer = null;
-  const isAnyModalOpen = () => isCardModalOpen() || state.statsEditorUnitId !== null || net.modalOpen || net.chatOpen || net.namePromptOpen;
+  const isAnyModalOpen = () => isCardModalOpen() || state.statsEditorUnitId !== null || net.modalOpen || net.chatOpen || net.namePromptOpen || net.classPromptOpen;
 
   const CODE_GLYPHS = "01{}[]()<>/=;:+*#&$@%0123456789ABCDEFabcdef_|-~^";
   const MATRIX_FONT_SIZE = 13;
@@ -993,7 +1100,7 @@
 
   function computeReachable(moverId) {
     const mover = state.units[moverId];
-    const maxCost = mover.mpHalf;
+    const maxCost = moverId === state.activeSide ? remainingTurnMpHalf(mover) : mover.mpHalf;
 
     const dist = new Map();
     const prev = new Map();
@@ -1103,7 +1210,7 @@
   }
 
   function refreshReachable() {
-    if (!state.busy && !state.winnerId && !state.pendingAttack && !state.quickStepActive && !state.pushChoice && !isAdminBoardMode() && isMyTurn()) {
+    if (!state.busy && !state.winnerId && !state.pendingAttack && !state.quickStepActive && !state.pushChoice && !isAdminBoardMode() && isMyTurn() && areOnlineClassesReady()) {
       state.reachable = computeReachable(state.activeSide);
     } else {
       state.reachable = new Map();
@@ -3283,7 +3390,7 @@
   }
 
   function moveActiveUnitTo(row, col) {
-    if (state.busy || state.winnerId || isCardModalOpen() || !isMyTurn()) return;
+    if (state.busy || state.winnerId || isCardModalOpen() || !isMyTurn() || !areOnlineClassesReady()) return;
     const entry = state.reachable.get(tileKey(row, col));
     if (!entry) return;
     if (isGuest()) {
@@ -3296,6 +3403,7 @@
     const fromLabel = coordLabel(mover.row, mover.col);
     const toLabel = coordLabel(row, col);
     mover.mpHalf -= entry.costHalf;
+    state.mpSpentThisTurnHalf += entry.costHalf;
 
     animateUnitAlongPath(mover.id, entry.path, 0.11, () => {
       pushLog(`${mover.name} moved ${fromLabel} → ${toLabel} (${formatMp(entry.costHalf)} MP).`);
@@ -3349,6 +3457,7 @@
 
     state.quickStepActive = false;
     state.quickStepHandIndex = null;
+    state.quickStepCommandId = null;
     state.quickStepDeckIndex = null;
     state.quickStepQuickDrawHandIndex = null;
     state.quickStepRecallInfo = null;
@@ -3413,6 +3522,9 @@
 
         state.activeSide = nextId;
         state.hasAttackedThisTurn = false;
+        state.mpSpentThisTurnHalf = 0;
+        state.units.p1.usedCommands = [];
+        state.units.p2.usedCommands = [];
         const nextUnit = state.units[nextId];
         // Clear any leftover Brace defense buff when that player's next turn starts
         if (nextUnit.defenseBuff > 0) {
@@ -3675,7 +3787,9 @@
   }
 
   function consumeAttackCardSource(activeUnit, src) {
-    if (src.kind === "hand") {
+    if (src.kind === "command") {
+      markCommandUsed(activeUnit, src.commandId);
+    } else if (src.kind === "hand") {
       discardFromHand(activeUnit, src.handIndex);
     } else if (src.kind === "recall") {
       recycleDiscardIndex(activeUnit, src.discardIdx);
@@ -3693,6 +3807,7 @@
   }
 
   function formatAttackSourcePrefix(src) {
+    if (src.kind === "command") return "[Command] ";
     if (src.kind === "recall") {
       const via = src.retrievalSource && src.retrievalSource.mode === "quick_draw" ? "Quick Draw → Emergency Recall" : "Emergency Recall";
       return `sacrificed ${via} to `;
@@ -3706,7 +3821,11 @@
 
   function launchAttackCard(cardId, src, palmMode = "lunge") {
     if (state.busy || state.winnerId || state.pendingAttack || state.pushChoice || !isMyTurn()) return;
+    if (!areOnlineClassesReady()) return;
     const activeUnit = state.units[state.activeSide];
+    if (src && src.kind === "command") {
+      if (!getUnitCommands(activeUnit).includes(src.commandId) || isCommandUsed(activeUnit, src.commandId)) return;
+    }
     const targetId = opponentIdOf(state.activeSide);
     const targetUnit = state.units[targetId];
     const card = BATTLE_CARDS[cardId];
@@ -3813,8 +3932,62 @@
     launchAttackCard(cardId, src, "lunge");
   }
 
+  function playCommandCard(cardId) {
+    if (state.busy || state.winnerId || state.pendingAttack || state.pushChoice || !isMyTurn() || !areOnlineClassesReady()) return;
+    const activeUnit = state.units[state.activeSide];
+    if (isOnTileType(activeUnit, "void")) return;
+    if (!getUnitCommands(activeUnit).includes(cardId) || isCommandUsed(activeUnit, cardId)) return;
+    const card = BATTLE_CARDS[cardId];
+    if (!card) return;
+
+    if (card.kind === "movement") {
+      if (getCardinalNeighbors(activeUnit.row, activeUnit.col).length === 0) return;
+      closeCardModal();
+      state.quickStepActive = true;
+      state.quickStepHandIndex = null;
+      state.quickStepCommandId = cardId;
+      state.quickStepDeckIndex = null;
+      state.quickStepQuickDrawHandIndex = null;
+      state.quickStepRecallInfo = null;
+      refreshReachable();
+      syncUI();
+      return;
+    }
+
+    if (card.kind === "defense") {
+      if (state.hasAttackedThisTurn) return;
+      if (isGuest()) {
+        closeCardModal();
+        sendGuestAction("PLAY_COMMAND", { cardId });
+        return;
+      }
+      markMatchStarted();
+      markCommandUsed(activeUnit, cardId);
+      const baseBuff = calcBaseBlockPower(card, activeUnit);
+      activeUnit.defenseBuff = baseBuff;
+      const effBuff = effectiveDefenseBuff(activeUnit);
+      closeCardModal();
+      state.hitFx = {
+        row: activeUnit.row,
+        col: activeUnit.col,
+        text: `DEF +${effBuff}`,
+        fxType: "block",
+        framesLeft: 44,
+        maxFrames: 44
+      };
+      const reinfNote = isOnTileType(activeUnit, "metal") ? " (2× Reinforced!)" : "";
+      pushLog(`${activeUnit.name} used Command: ${card.name} (+${effBuff} DEF Buff${reinfNote}) and ended their turn.`);
+      endActiveTurn(true);
+      return;
+    }
+
+    if (card.kind === "melee" || card.kind === "shot") {
+      promptOrLaunchAttackCard(cardId, { kind: "command", commandId: cardId });
+    }
+  }
+
   function playHandCard(handIndex) {
-    if (state.busy || state.winnerId || state.pendingAttack || state.pushChoice || !isMyTurn()) return;
+    if (state.busy || state.winnerId || state.pendingAttack || state.pushChoice || !isMyTurn() || !areOnlineClassesReady()) return;
     const activeUnit = state.units[state.activeSide];
     if (isOnTileType(activeUnit, "void")) return;
     const entry = activeUnit.hand[handIndex];
@@ -3859,6 +4032,7 @@
       closeCardModal();
       state.quickStepActive = true;
       state.quickStepHandIndex = handIndex;
+      state.quickStepCommandId = null;
       state.quickStepDeckIndex = null;
       state.quickStepQuickDrawHandIndex = null;
       state.quickStepRecallInfo = null;
@@ -4044,6 +4218,7 @@
       closeCardModal();
       state.quickStepActive = true;
       state.quickStepHandIndex = null;
+      state.quickStepCommandId = null;
       if (fromRecall) {
         state.quickStepDeckIndex = null;
         state.quickStepQuickDrawHandIndex = null;
@@ -4105,6 +4280,7 @@
     if (!valid) {
       state.quickStepActive = false;
       state.quickStepHandIndex = null;
+      state.quickStepCommandId = null;
       state.quickStepDeckIndex = null;
       state.quickStepQuickDrawHandIndex = null;
       state.quickStepRecallInfo = null;
@@ -4118,12 +4294,14 @@
         row,
         col,
         handIdx: state.quickStepHandIndex,
+        commandId: state.quickStepCommandId,
         deckIdx: state.quickStepDeckIndex,
         qdHandIdx: state.quickStepQuickDrawHandIndex,
         recallInfo: state.quickStepRecallInfo
       });
       state.quickStepActive = false;
       state.quickStepHandIndex = null;
+      state.quickStepCommandId = null;
       state.quickStepDeckIndex = null;
       state.quickStepQuickDrawHandIndex = null;
       state.quickStepRecallInfo = null;
@@ -4137,12 +4315,16 @@
     const toLabel = coordLabel(row, col);
     const startedOnFog = isOnTileType(activeUnit, "mist");
     const recallInfo = state.quickStepRecallInfo;
+    const commandId = state.quickStepCommandId;
     const viaQuickDraw = state.quickStepDeckIndex !== null && state.quickStepQuickDrawHandIndex !== null;
-    const usedCopyKind = (!recallInfo && !viaQuickDraw && state.quickStepHandIndex !== null)
+    const usedCopyKind = (!recallInfo && !viaQuickDraw && !commandId && state.quickStepHandIndex !== null)
       ? handCopyKind(activeUnit.hand[state.quickStepHandIndex])
       : null;
 
-    if (recallInfo) {
+    if (commandId) {
+      if (!getUnitCommands(activeUnit).includes(commandId) || isCommandUsed(activeUnit, commandId)) return;
+      markCommandUsed(activeUnit, commandId);
+    } else if (recallInfo) {
       recycleDiscardIndex(activeUnit, recallInfo.discardIdx);
       consumeRetrievalSource(activeUnit, recallInfo.source);
       if (recallInfo.qdDeckIdx !== null) discardFromDeck(activeUnit, recallInfo.qdDeckIdx);
@@ -4154,11 +4336,12 @@
     }
     state.quickStepActive = false;
     state.quickStepHandIndex = null;
+    state.quickStepCommandId = null;
     state.quickStepDeckIndex = null;
     state.quickStepQuickDrawHandIndex = null;
     state.quickStepRecallInfo = null;
 
-    // Fog Space: using a real Movement card as a normal action grants an Illusory Copy in Hand!
+    // Fog Space: using a real Movement card (or Command Quick Step) as a normal action grants an Illusory Copy in Hand!
     let gainedIllusory = false;
     if (startedOnFog && !usedCopyKind && activeUnit.hand.length < HAND_MAX_SIZE) {
       activeUnit.hand.push({ id: "quick_step", copyKind: "illusory" });
@@ -4169,11 +4352,13 @@
       const fogNote = gainedIllusory ? " Fog Space created an Illusory Copy in Hand!" : "";
       const vanNote = usedCopyKind === "illusory" ? "Illusory Copy vanished" : "discarded";
       pushLog(
-        recallInfo
-          ? `${activeUnit.name} sacrificed Emergency Recall to use Quick Step: ${fromLabel} → ${toLabel} (0 MP).${fogNote}`
-          : viaQuickDraw
-            ? `${activeUnit.name} sacrificed Quick Draw to use Quick Step from Deck: ${fromLabel} → ${toLabel} (0 MP).${fogNote}`
-            : `${activeUnit.name} used Quick Step: ${fromLabel} → ${toLabel} (0 MP, ${vanNote}).${fogNote}`
+        commandId
+          ? `${activeUnit.name} used Command: Quick Step ${fromLabel} → ${toLabel} (0 MP).${fogNote}`
+          : recallInfo
+            ? `${activeUnit.name} sacrificed Emergency Recall to use Quick Step: ${fromLabel} → ${toLabel} (0 MP).${fogNote}`
+            : viaQuickDraw
+              ? `${activeUnit.name} sacrificed Quick Draw to use Quick Step from Deck: ${fromLabel} → ${toLabel} (0 MP).${fogNote}`
+              : `${activeUnit.name} used Quick Step: ${fromLabel} → ${toLabel} (0 MP, ${vanNote}).${fogNote}`
       );
       if (gainedIllusory) {
         state.hitFx = { row, col, text: "ILLUSORY!", fxType: "dodge", framesLeft: 42, maxFrames: 42 };
@@ -4292,7 +4477,7 @@
     if (isOnTileType(defender, "void")) defTileBonuses.push("Void Space: Actions Locked");
     if (pa.pulledFrom) defTileBonuses.push(`Pulled from ${coordLabel(pa.pulledFrom.row, pa.pulledFrom.col)}: Counter can return free!`);
     document.getElementById("react-sub").textContent =
-      `COUNTER uses TAC ${effectiveStat(defender, "tac")} · DODGE uses MBL ${effectiveStat(defender, "mbl")} · BLOCK uses TGH ${effectiveStat(defender, "tgh")}`
+      `COUNTER uses TAC ${effectiveStat(defender, "tac")} · DODGE uses MBL ${effectiveStat(defender, "mbl")} · BLOCK uses STR ${effectiveStat(defender, "tgh")}`
       + (defTileBonuses.length ? ` · ${defTileBonuses.join(" · ")}` : "");
 
     const body = document.getElementById("react-body");
@@ -4304,18 +4489,106 @@
     body.appendChild(incoming);
 
     const grid = document.createElement("div");
-    grid.className = "deck-cards";
+    grid.className = "deck-cards actions-divided";
     if (isOnTileType(defender, "void")) {
       const voidMsg = document.createElement("div");
       voidMsg.className = "empty-pile-msg";
       voidMsg.textContent = `${defender.name} is standing on a Void Space — cannot perform reactions! Only moving and downloading are allowed on Void Spaces.`;
       grid.appendChild(voidMsg);
-    } else if (defender.hand.length === 0) {
-      const emptyMsg = document.createElement("div");
-      emptyMsg.className = "empty-pile-msg";
-      emptyMsg.textContent = `${defender.name}'s Hand is empty — no Reaction cards available! Download cards from your Deck to react.`;
-      grid.appendChild(emptyMsg);
     } else {
+      const buildStandardReactCard = (defCardId, defCard, opts = {}) => {
+        const copyKind = opts.copyKind || null;
+        const isCmd = Boolean(opts.isCommand);
+        const cmdUsed = isCmd && isCommandUsed(defender, defCardId);
+        const usableVsAtk = isReactionCardUsableAgainstAttack(defCard, pa);
+        const calc = computeReactionPrb(attacker, atkCard, defender, defCard, isShot);
+        const prbClass = calc.prb > 0 ? "pos" : calc.prb < 0 ? "neg" : "neu";
+
+        let cardExtraCls = isCmd
+          ? (" card-command" + (cmdUsed ? " card-command-used" : ""))
+          : (copyKind ? ` card-${copyKind}` : "");
+        let detailLine = "";
+        const spendLbl = isCmd ? "COMMAND" : copyKind ? "VANISHES" : "DISCARDS";
+        let ctaText = cmdUsed ? "Used This Turn" : `▶ REACT (${spendLbl})`;
+
+        if (defCard.reactionKind === "COUNTER") {
+          const defDmg = calcCardDamage(defCard, defender, false);
+          const isDeflectShot = isShot && defCard.deflect;
+          const advText = calc.styleAdv > 0 ? " (+2)" : calc.styleAdv < 0 ? " (-2)" : "";
+          const matNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
+          const rngNote = calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
+          detailLine = usableVsAtk
+            ? `${prbRuleText(calc.prb)}<br/>${isDeflectShot ? "DEFLECT" : "COUNTER"} · <strong>${defDmg} ${defCard.statLabel}-based DMG</strong>${advText}${matNote}${rngNote}`
+            : `Cannot counter a distant SHOT without the <strong>DEFLECT</strong> tag (must share same space).`;
+          ctaText = cmdUsed
+            ? "Used This Turn"
+            : !usableVsAtk
+              ? "Needs DEFLECT or Same Space"
+              : isDeflectShot
+                ? `▶ DEFLECT (${spendLbl})`
+                : `▶ COUNTER (${spendLbl})`;
+        } else if (defCard.reactionKind === "DODGE") {
+          cardExtraCls += " card-dodge";
+          const fogNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
+          const rngNote = calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
+          detailLine = `${prbRuleText(calc.prb)}<br/>MBL · Evade &amp; move 1 cardinal${fogNote}${rngNote}`;
+          ctaText = cmdUsed ? "Used This Turn" : `▶ DODGE (${spendLbl})`;
+        } else if (defCard.reactionKind === "BLOCK") {
+          cardExtraCls += " card-block";
+          const blk = calcReactionBlockPower(defCard, defender);
+          const chip = Math.max(0, atkDmg - blk);
+          const reinfNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
+          const rngNote = calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
+          detailLine = `${prbRuleText(calc.prb)}<br/>STR · Blocks <strong>${blk}</strong> DMG (${chip > 0 ? chip + " chip" : "0 chip"})${reinfNote}${rngNote}`;
+          ctaText = cmdUsed ? "Used This Turn" : `▶ BLOCK (${spendLbl})`;
+        }
+
+        const badgeRow = isCmd
+          ? `<div class="card-tags-row"><span class="card-tag-pill ${cmdUsed ? "tag-command-used" : "tag-command"}">${cmdUsed ? "USED THIS TURN" : "COMMAND · 1/TURN"}</span></div>`
+          : (copyKind ? `<div class="card-tags-row">${copyTagPillHtml(copyKind)}</div>` : "");
+
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "battle-card" + cardExtraCls;
+        btn.disabled = !usableVsAtk || cmdUsed;
+        btn.innerHTML = `
+          ${cardTagsHtml(defCard, copyKind)}
+          ${badgeRow}
+          <span class="card-name">${defCard.name}</span>
+          <span class="prb-badge ${prbClass}">${formatPrb(calc.prb)}</span>
+          <span class="card-desc">${detailLine}</span>
+          <span class="card-cta">${ctaText}</span>
+        `;
+        btn.addEventListener("click", () => {
+          if (!usableVsAtk || cmdUsed) return;
+          if (isCmd) startReactionClash(defCardId, null, { kind: "command", commandId: defCardId });
+          else startReactionClash(defCardId, opts.handIdx);
+        });
+        return btn;
+      };
+
+      const reactCmdIds = getUnitCommands(defender).filter((cid) => BATTLE_CARDS[cid] && Boolean(BATTLE_CARDS[cid].reactionKind));
+      if (reactCmdIds.length > 0) {
+        const cmdSec = document.createElement("div");
+        cmdSec.className = "actions-group";
+        const cmdHead = document.createElement("div");
+        cmdHead.className = "actions-group-head commands-head";
+        cmdHead.innerHTML = `<span>Commands (${getUnitClass(defender).name})</span><span class="actions-group-sub">Permanent · 1/Turn · Never Discarded</span>`;
+        cmdSec.appendChild(cmdHead);
+        const cmdGrid = document.createElement("div");
+        cmdGrid.className = "actions-subgrid";
+        reactCmdIds.forEach((cid) => cmdGrid.appendChild(buildStandardReactCard(cid, BATTLE_CARDS[cid], { isCommand: true })));
+        cmdSec.appendChild(cmdGrid);
+        grid.appendChild(cmdSec);
+      }
+
+      const handSec = document.createElement("div");
+      handSec.className = "actions-group";
+      const handHead = document.createElement("div");
+      handHead.className = "actions-group-head";
+      handHead.innerHTML = `<span>Cards in Hand (${defender.hand.length}/${HAND_MAX_SIZE})</span><span class="actions-group-sub">Used cards go to Discard</span>`;
+      handSec.appendChild(handHead);
+
       const reactHandEntries = defender.hand
         .map((entry, handIdx) => {
           const defCardId = handCardId(entry);
@@ -4327,116 +4600,70 @@
       if (reactHandEntries.length === 0) {
         const emptyMsg = document.createElement("div");
         emptyMsg.className = "empty-pile-msg";
-        emptyMsg.textContent = `${defender.name} has no Reaction cards in Hand!`;
-        grid.appendChild(emptyMsg);
-      } else reactHandEntries.forEach(({ defCardId, copyKind, handIdx, defCard }) => {
-        if (defCard.kind === "utility") {
-          const deckReacts = getEligibleDeckReactionGroups(defender, true);
-          const totalAvail = deckReacts.reduce((sum, g) => sum + g.count, 0);
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = "battle-card card-utility" + (copyKind ? ` card-${copyKind}` : "");
-          btn.disabled = totalAvail === 0;
-          btn.innerHTML = `
-            ${cardTagsHtml(defCard)}
-            ${copyKind ? `<div class="card-tags-row">${copyTagPillHtml(copyKind)}</div>` : ""}
-            <span class="card-name">${defCard.name}</span>
-            <span class="prb-badge util">DECK REACT</span>
-            <span class="card-desc">Sacrifice to instantly react with any Reaction card still in your Deck (${totalAvail} left).</span>
-            <span class="card-cta" style="color:#e9d5ff">${totalAvail > 0 ? "▶ PICK FROM DECK" : "No Reactions in Deck"}</span>
-          `;
-          btn.addEventListener("click", () => {
-            pa.phase = "quick_draw_choose";
-            pa.quickDrawHandIndex = handIdx;
-            pa.quickDrawFromRecall = null;
-            pa.recallFromQuickDraw = null;
-            renderReactionQuickDraw();
-          });
-          grid.appendChild(btn);
-          return;
-        }
+        emptyMsg.textContent = defender.hand.length === 0
+          ? `${defender.name}'s Hand is empty (0/${HAND_MAX_SIZE}).`
+          : `${defender.name} has no Reaction cards in Hand.`;
+        handSec.appendChild(emptyMsg);
+      } else {
+        const handGrid = document.createElement("div");
+        handGrid.className = "actions-subgrid";
+        reactHandEntries.forEach(({ defCardId, copyKind, handIdx, defCard }) => {
+          if (defCard.kind === "utility") {
+            const deckReacts = getEligibleDeckReactionGroups(defender, true);
+            const totalAvail = deckReacts.reduce((sum, g) => sum + g.count, 0);
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "battle-card card-utility" + (copyKind ? ` card-${copyKind}` : "");
+            btn.disabled = totalAvail === 0;
+            btn.innerHTML = `
+              ${cardTagsHtml(defCard)}
+              ${copyKind ? `<div class="card-tags-row">${copyTagPillHtml(copyKind)}</div>` : ""}
+              <span class="card-name">${defCard.name}</span>
+              <span class="prb-badge util">DECK REACT</span>
+              <span class="card-desc">Sacrifice to instantly react with any Reaction card still in your Deck (${totalAvail} left).</span>
+              <span class="card-cta" style="color:#e9d5ff">${totalAvail > 0 ? "▶ PICK FROM DECK" : "No Reactions in Deck"}</span>
+            `;
+            btn.addEventListener("click", () => {
+              pa.phase = "quick_draw_choose";
+              pa.quickDrawHandIndex = handIdx;
+              pa.quickDrawFromRecall = null;
+              pa.recallFromQuickDraw = null;
+              renderReactionQuickDraw();
+            });
+            handGrid.appendChild(btn);
+            return;
+          }
 
-        if (defCard.id === "emergency_recall") {
-          const discReacts = getEligibleDiscardReactionGroups(defender, true);
-          const totalAvail = discReacts.reduce((sum, g) => sum + g.count, 0);
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = "battle-card card-retrieval";
-          btn.disabled = totalAvail === 0;
-          btn.innerHTML = `
-            ${cardTagsHtml(defCard)}
-            <span class="card-name">${defCard.name}</span>
-            <span class="prb-badge retr">DISCARD REACT</span>
-            <span class="card-desc">Sacrifice to instantly react with a non-Retrieval Reaction card from Discard (${totalAvail} left).</span>
-            <span class="card-cta" style="color:#99f6e4">${totalAvail > 0 ? "▶ PICK FROM DISCARD" : "No Reactions in Discard"}</span>
-          `;
-          btn.addEventListener("click", () => {
-            pa.phase = "recall_choose";
-            pa.recallHandIndex = handIdx;
-            pa.recallFromQuickDraw = null;
-            pa.quickDrawFromRecall = null;
-            renderReactionRecall();
-          });
-          grid.appendChild(btn);
-          return;
-        }
+          if (defCard.id === "emergency_recall") {
+            const discReacts = getEligibleDiscardReactionGroups(defender, true);
+            const totalAvail = discReacts.reduce((sum, g) => sum + g.count, 0);
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "battle-card card-retrieval";
+            btn.disabled = totalAvail === 0;
+            btn.innerHTML = `
+              ${cardTagsHtml(defCard)}
+              <span class="card-name">${defCard.name}</span>
+              <span class="prb-badge retr">DISCARD REACT</span>
+              <span class="card-desc">Sacrifice to instantly react with a non-Retrieval Reaction card from Discard (${totalAvail} left).</span>
+              <span class="card-cta" style="color:#99f6e4">${totalAvail > 0 ? "▶ PICK FROM DISCARD" : "No Reactions in Discard"}</span>
+            `;
+            btn.addEventListener("click", () => {
+              pa.phase = "recall_choose";
+              pa.recallHandIndex = handIdx;
+              pa.recallFromQuickDraw = null;
+              pa.quickDrawFromRecall = null;
+              renderReactionRecall();
+            });
+            handGrid.appendChild(btn);
+            return;
+          }
 
-        const usableVsAtk = isReactionCardUsableAgainstAttack(defCard, pa);
-        const calc = computeReactionPrb(attacker, atkCard, defender, defCard, isShot);
-        const prbClass = calc.prb > 0 ? "pos" : calc.prb < 0 ? "neg" : "neu";
-
-        let cardExtraCls = copyKind ? ` card-${copyKind}` : "";
-        let detailLine = "";
-        const spendLbl = copyKind ? "VANISHES" : "DISCARDS";
-        let ctaText = `▶ REACT (${spendLbl})`;
-
-        if (defCard.reactionKind === "COUNTER") {
-          const defDmg = calcCardDamage(defCard, defender, false);
-          const isDeflectShot = isShot && defCard.deflect;
-          const advText = calc.styleAdv > 0 ? " (+2)" : calc.styleAdv < 0 ? " (-2)" : "";
-          const matNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
-          const rngNote = calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
-          detailLine = usableVsAtk
-            ? `${prbRuleText(calc.prb)}<br/>${isDeflectShot ? "DEFLECT" : "COUNTER"} · <strong>${defDmg} ${defCard.statLabel}-based DMG</strong>${advText}${matNote}${rngNote}`
-            : `Cannot counter a distant SHOT without the <strong>DEFLECT</strong> tag (must share same space).`;
-          ctaText = !usableVsAtk
-            ? "Needs DEFLECT or Same Space"
-            : isDeflectShot
-              ? `▶ DEFLECT (${spendLbl})`
-              : `▶ COUNTER (${spendLbl})`;
-        } else if (defCard.reactionKind === "DODGE") {
-          cardExtraCls += " card-dodge";
-          const fogNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
-          const rngNote = calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
-          detailLine = `${prbRuleText(calc.prb)}<br/>MBL · Evade &amp; move 1 cardinal${fogNote}${rngNote}`;
-          ctaText = `▶ DODGE (${spendLbl})`;
-        } else if (defCard.reactionKind === "BLOCK") {
-          cardExtraCls += " card-block";
-          const blk = calcReactionBlockPower(defCard, defender);
-          const chip = Math.max(0, atkDmg - blk);
-          const reinfNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
-          const rngNote = calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
-          detailLine = `${prbRuleText(calc.prb)}<br/>TGH · Blocks <strong>${blk}</strong> DMG (${chip > 0 ? chip + " chip" : "0 chip"})${reinfNote}${rngNote}`;
-          ctaText = `▶ BLOCK (${spendLbl})`;
-        }
-
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "battle-card" + cardExtraCls;
-        btn.disabled = !usableVsAtk;
-        btn.innerHTML = `
-          ${cardTagsHtml(defCard, copyKind)}
-          ${copyKind ? `<div class="card-tags-row">${copyTagPillHtml(copyKind)}</div>` : ""}
-          <span class="card-name">${defCard.name}</span>
-          <span class="prb-badge ${prbClass}">${formatPrb(calc.prb)}</span>
-          <span class="card-desc">${detailLine}</span>
-          <span class="card-cta">${ctaText}</span>
-        `;
-        btn.addEventListener("click", () => {
-          if (usableVsAtk) startReactionClash(defCardId, handIdx);
+          handGrid.appendChild(buildStandardReactCard(defCardId, defCard, { copyKind, handIdx }));
         });
-        grid.appendChild(btn);
-      });
+        handSec.appendChild(handGrid);
+      }
+      grid.appendChild(handSec);
     }
     body.appendChild(grid);
 
@@ -4578,7 +4805,7 @@
           const chip = Math.max(0, atkDmg - blk);
           const reinfNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
           const rngNote = calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
-          detailLine = `${prbRuleText(calc.prb)}<br/>TGH · Blocks <strong>${blk}</strong> DMG (${chip > 0 ? chip + " chip" : "0 chip"})${reinfNote}${rngNote}`;
+          detailLine = `${prbRuleText(calc.prb)}<br/>STR · Blocks <strong>${blk}</strong> DMG (${chip > 0 ? chip + " chip" : "0 chip"})${reinfNote}${rngNote}`;
           ctaText = "▶ BLOCK (QUICK DRAW)";
         }
 
@@ -4746,7 +4973,7 @@
           const chip = Math.max(0, atkDmg - blk);
           const reinfNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
           const rngNote = calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
-          detailLine = `${prbRuleText(calc.prb)}<br/>TGH · Blocks <strong>${blk}</strong> DMG (${chip > 0 ? chip + " chip" : "0 chip"})${reinfNote}${rngNote}`;
+          detailLine = `${prbRuleText(calc.prb)}<br/>STR · Blocks <strong>${blk}</strong> DMG (${chip > 0 ? chip + " chip" : "0 chip"})${reinfNote}${rngNote}`;
           ctaText = "▶ BLOCK (RECALL)";
         }
 
@@ -4846,8 +5073,12 @@
     if (!isReactionCardUsableAgainstAttack(defCard, pa)) return;
     const onTrainingMat = isOnTileType(defender, "training_mat");
 
-    // Used reaction card (and sacrificed Quick Draw / Emergency Recall) go to Discard Pile (temporary copies vanish!)
-    if (specialInfo && specialInfo.kind === "qd_recall") {
+    // Used reaction card (and sacrificed Quick Draw / Emergency Recall) go to Discard Pile (Commands mark 1/turn & never discard; temp copies vanish!)
+    if (specialInfo && specialInfo.kind === "command") {
+      if (!getUnitCommands(defender).includes(specialInfo.commandId) || isCommandUsed(defender, specialInfo.commandId)) return;
+      markCommandUsed(defender, specialInfo.commandId);
+      pushLog(`${defender.name} used Command: ${defCard.name} to react!`);
+    } else if (specialInfo && specialInfo.kind === "qd_recall") {
       recycleDiscardIndex(defender, specialInfo.discardIdx);
       discardFromHand(defender, specialInfo.quickDrawHandIdx);
       discardFromDeck(defender, specialInfo.deckIdx);
@@ -5305,15 +5536,17 @@
 
   function openCardModal(mode) {
     if (state.busy || state.winnerId || state.pendingAttack || state.magnetChoice || state.pushChoice) return;
+    if (!areOnlineClassesReady()) return;
     const viewerSide = isOnline() ? net.localSide : state.activeSide;
     const viewerUnit = state.units[viewerSide];
-    if (mode === "hand" && (viewerUnit.hand.length === 0 || (isMyTurn() && isOnTileType(viewerUnit, "void")))) return;
+    if (mode === "hand" && isMyTurn() && isOnTileType(viewerUnit, "void")) return;
     if (state.statsEditorUnitId) closeStatsModal();
     if (net.modalOpen) closeMpModal();
     if (net.chatOpen) closeChatModal();
     exitAdminBoardModes();
     state.quickStepActive = false;
     state.quickStepHandIndex = null;
+    state.quickStepCommandId = null;
     state.quickStepDeckIndex = null;
     state.quickStepQuickDrawHandIndex = null;
     state.quickStepRecallInfo = null;
@@ -5377,7 +5610,7 @@
     } else {
       const preBlk = calcBlockPower(card, user);
       const reinf = isOnTileType(user, "metal") ? " (2×)" : "";
-      powerText = `+${preBlk} TGH-based DEF${reinf}`;
+      powerText = `+${preBlk} STR-based DEF${reinf}`;
       powerCls = "block";
     }
     return { card, powerText, powerCls, descHtml: flavor };
@@ -5552,7 +5785,7 @@
       const backBtn = document.createElement("button");
       backBtn.type = "button";
       backBtn.className = "qd-back-btn";
-      backBtn.textContent = pa.src.kind === "quick_draw" ? "← Back to Quick Draw" : pa.src.kind === "recall" ? "← Back to Emergency Recall" : "← Back to Hand";
+      backBtn.textContent = pa.src.kind === "quick_draw" ? "← Back to Quick Draw" : pa.src.kind === "recall" ? "← Back to Emergency Recall" : "← Back to Actions";
       backBtn.addEventListener("click", () => {
         state.palmApproach = null;
         state.modalMode = pa.src.kind === "quick_draw" ? "quick_draw" : pa.src.kind === "recall" ? "emergency_recall" : "hand";
@@ -5564,7 +5797,7 @@
       dlBanner.appendChild(note);
 
       titleEl.textContent = `${card.name} — Choose Approach`;
-      subEl.textContent = `${dmg} TGH-based DMG · Target at ${pa.toLabel}`;
+      subEl.textContent = `${dmg} STR-based DMG · Target at ${pa.toLabel}`;
       grid.className = "palm-approach-grid";
 
       const lungeBtn = document.createElement("button");
@@ -5573,7 +5806,7 @@
       lungeBtn.innerHTML = `
         <div class="card-tags-row"><span class="card-tag-pill tag-lunge">LUNGE</span></div>
         <span class="card-name">Lunge to ${pa.toLabel}</span>
-        <span class="card-dmg-stat">${dmg} TGH-based DMG</span>
+        <span class="card-dmg-stat">${dmg} STR-based DMG</span>
         <span class="card-desc">Move ${pa.fromLabel} → ${pa.toLabel} (0 MP) into ${target.name}'s space and strike!</span>
         <span class="card-cta">▶ LUNGE &amp; STRIKE</span>
       `;
@@ -5590,7 +5823,7 @@
       pullBtn.innerHTML = `
         <div class="card-tags-row"><span class="card-tag-pill tag-pull">PULL / REEL</span></div>
         <span class="card-name">Reel ${target.name} to ${pa.fromLabel}</span>
-        <span class="card-dmg-stat">${dmg} TGH-based DMG</span>
+        <span class="card-dmg-stat">${dmg} STR-based DMG</span>
         <span class="card-desc">Pull ${target.name} ${pa.toLabel} → ${pa.fromLabel} into your space and strike! (If they Counter, they can return to ${pa.toLabel} free.)</span>
         <span class="card-cta" style="color:#f5d0fe">▶ PULL &amp; STRIKE</span>
       `;
@@ -5606,30 +5839,138 @@
     }
 
     if (state.modalMode === "hand") {
-      grid.className = "deck-cards";
+      grid.className = "deck-cards actions-divided";
       const target = state.units[opponentIdOf(viewerSide)];
       const inRange = areSharingSpace();
       const lungeCheck = findLungePath(user, target, 4);
       const canQuickStep = getCardinalNeighbors(user.row, user.col).length > 0;
-      titleEl.textContent = `${user.name} Hand (${user.hand.length}/${HAND_MAX_SIZE})`;
+      const cls = getUnitClass(user);
+      const cmdIds = getUnitCommands(user);
+      titleEl.textContent = `${user.name} Actions · ${cls.name}`;
       subEl.textContent = !canAct
-        ? "Opponent's turn — inspecting your Hand (cards unlock on your turn)."
+        ? "Opponent's turn — inspecting your Commands & Hand (actions unlock on your turn)."
         : state.hasAttackedThisTurn
-        ? "Attacked this turn (Brace locked) · Used cards go to Discard Pile."
+        ? "Attacked this turn (Brace locked) · Commands are 1/turn (never discarded); Hand cards discard on use."
         : inRange
-          ? "Melee range! Play a card from Hand — used cards go to Discard Pile."
+          ? "Melee range! Play a permanent Command (1/turn) or a card from Hand."
           : lungeCheck
-            ? `Lunge range (${formatMp(lungeCheck.costHalf)}px)! Play Melee, Shot, or Utility cards from Hand.`
-            : "Play Shot / Throwable / Utility cards, or move within 2px for Lunging melee.";
+            ? `Lunge range (${formatMp(lungeCheck.costHalf)}px)! Play a Command or card from Hand.`
+            : "Play permanent Commands (1/turn), Shot / Throwable / Utility cards, or move within 2px for Lunging melee.";
+
+      // --- TOP SECTION: Permanent Class Commands (never discarded, 1/turn each) ---
+      const cmdGroup = document.createElement("div");
+      cmdGroup.className = "actions-group";
+      const cmdHead = document.createElement("div");
+      cmdHead.className = "actions-group-head commands-head";
+      cmdHead.innerHTML = `<span>Commands · ${cls.name}</span><span class="actions-group-sub">Permanent · 1/turn each · Never discarded</span>`;
+      cmdGroup.appendChild(cmdHead);
+
+      const cmdGrid = document.createElement("div");
+      cmdGrid.className = "actions-subgrid";
+      cmdIds.forEach((cardId) => {
+        const card = BATTLE_CARDS[cardId];
+        if (!card) return;
+        const used = isCommandUsed(user, cardId);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        const cmdPillRow = `<div class="card-tags-row"><span class="card-tag-pill ${used ? "tag-command-used" : "tag-command"}">${used ? "USED THIS TURN" : "COMMAND · 1/TURN"}</span></div>`;
+        const usedCls = " card-command" + (used ? " card-command-used" : "");
+
+        if (card.kind === "melee") {
+          const strike = getMeleeStrikeInfo(user, target, card);
+          const asThrow = !strike.canHit && Boolean(card.throwable);
+          const dmg = calcCardDamage(card, user, asThrow);
+          btn.className = "battle-card" + (asThrow ? " card-shot" : "") + usedCls;
+          btn.disabled = used || (!strike.canHit && !asThrow);
+          const ctaLabel = used
+            ? "Used This Turn"
+            : asThrow
+              ? "▶ THROW SHOT (COMMAND)"
+              : !strike.canHit
+                ? `Out of Range (>${formatMp(card.lungeHalf)}px)`
+                : strike.isLunge
+                  ? (card.canPull ? `▶ LUNGE / PULL ${formatMp(strike.costHalf)}px` : `▶ LUNGE ${formatMp(strike.costHalf)}px (COMMAND)`)
+                  : "▶ ATTACK (COMMAND)";
+          const dmgLine = asThrow
+            ? `${dmg} ${card.statLabel}-based SHOT DMG`
+            : `${dmg} ${card.statLabel}-based DMG`;
+          btn.innerHTML = `
+            ${cardTagsHtml(card)}
+            ${cmdPillRow}
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg-stat${asThrow ? " shot" : ""}">${dmgLine}</span>
+            <span class="card-flavor">${card.flavor}</span>
+            <span class="card-cta">${ctaLabel}</span>
+          `;
+        } else if (card.kind === "shot") {
+          const dmg = calcCardDamage(card, user, true);
+          const distHalf = calcGridDistHalf(user.row, user.col, target.row, target.col);
+          const rangePen = getShotRangePenalty(card, user, target, true);
+          const penTag = rangePen.defBonus > 0 ? " (-2 PRB)" : "";
+          btn.className = "battle-card card-shot" + usedCls;
+          btn.disabled = used;
+          btn.innerHTML = `
+            ${cardTagsHtml(card)}
+            ${cmdPillRow}
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg-stat shot">${dmg} ${card.statLabel}-based DMG</span>
+            <span class="card-flavor">${card.flavor}</span>
+            <span class="card-cta" style="color:#fed7aa">${used ? "Used This Turn" : `▶ FIRE SHOT (${formatMp(distHalf)}px${penTag} · CMD)`}</span>
+          `;
+        } else if (card.kind === "movement") {
+          btn.className = "battle-card card-dodge" + usedCls;
+          btn.disabled = used || !canQuickStep;
+          btn.innerHTML = `
+            ${cardTagsHtml(card)}
+            ${cmdPillRow}
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg-stat dodge">0 MP STEP</span>
+            <span class="card-flavor">${card.flavor}</span>
+            <span class="card-cta" style="color:#a5f3fc">${used ? "Used This Turn" : canQuickStep ? "▶ MOVE FREE (COMMAND)" : "No Open Space"}</span>
+          `;
+        } else {
+          const blk = calcBlockPower(card, user);
+          const canBrace = !used && !state.hasAttackedThisTurn;
+          btn.className = "battle-card card-block" + usedCls;
+          btn.disabled = !canBrace;
+          btn.innerHTML = `
+            ${cardTagsHtml(card)}
+            ${cmdPillRow}
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg-stat block">+${blk} STR-based DEF${isOnTileType(user, "metal") ? " (2×)" : ""}</span>
+            <span class="card-flavor">${card.flavor}</span>
+            <span class="card-cta" style="color:${canBrace ? "#e2e8f0" : "#94a3b8"}">${used ? "Used This Turn" : canBrace ? "▶ BRACE (COMMAND · ENDS TURN)" : "Locked (Attacked)"}</span>
+          `;
+        }
+
+        if (!canAct) btn.disabled = true;
+        btn.addEventListener("click", () => {
+          if (canAct && !used) playCommandCard(cardId);
+        });
+        cmdGrid.appendChild(btn);
+      });
+      cmdGroup.appendChild(cmdGrid);
+      grid.appendChild(cmdGroup);
+
+      // --- BOTTOM SECTION: Cards in Hand (count toward X/5 Hand limit) ---
+      const handGroup = document.createElement("div");
+      handGroup.className = "actions-group";
+      const handHead = document.createElement("div");
+      handHead.className = "actions-group-head";
+      handHead.innerHTML = `<span>Cards in Hand (${user.hand.length}/${HAND_MAX_SIZE})</span><span class="actions-group-sub">Commands do not count toward Hand size</span>`;
+      handGroup.appendChild(handHead);
 
       if (user.hand.length === 0) {
         const empty = document.createElement("div");
         empty.className = "empty-pile-msg";
-        empty.textContent = "Hand is empty! Download cards from your Deck.";
-        grid.appendChild(empty);
+        empty.textContent = "Hand is empty! Download cards from your Deck, or use a Command above.";
+        handGroup.appendChild(empty);
+        grid.appendChild(handGroup);
         return;
       }
 
+      const handGrid = document.createElement("div");
+      handGrid.className = "actions-subgrid";
       user.hand.forEach((entry, handIdx) => {
         const cardId = handCardId(entry);
         const copyKind = handCopyKind(entry);
@@ -5751,7 +6092,7 @@
             ${cardTagsHtml(card)}
             ${copyBadgeRow}
             <span class="card-name">${card.name}</span>
-            <span class="card-dmg-stat block">+${blk} TGH-based DEF${isOnTileType(user, "metal") ? " (2×)" : ""}</span>
+            <span class="card-dmg-stat block">+${blk} STR-based DEF${isOnTileType(user, "metal") ? " (2×)" : ""}</span>
             <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta" style="color:${canBrace ? "#e2e8f0" : "#94a3b8"}">${isPractice ? "Reaction Only" : canBrace ? `▶ BRACE (${isIllusory ? "VANISHES" : "ENDS TURN"})` : "Locked (Attacked)"}</span>
           `;
@@ -5761,8 +6102,10 @@
         btn.addEventListener("click", () => {
           if (canAct) playHandCard(handIdx);
         });
-        grid.appendChild(btn);
+        handGrid.appendChild(btn);
       });
+      handGroup.appendChild(handGrid);
+      grid.appendChild(handGroup);
       return;
     }
 
@@ -5776,7 +6119,7 @@
       const backBtn = document.createElement("button");
       backBtn.type = "button";
       backBtn.className = "qd-back-btn";
-      backBtn.textContent = state.retrievalSource && state.retrievalSource.mode === "quick_draw" ? "← Back to Quick Draw" : "← Back to Hand";
+      backBtn.textContent = state.retrievalSource && state.retrievalSource.mode === "quick_draw" ? "← Back to Quick Draw" : "← Back to Actions";
       backBtn.addEventListener("click", () => {
         const wasQd = state.retrievalSource && state.retrievalSource.mode === "quick_draw";
         state.retrievalSource = null;
@@ -5859,7 +6202,7 @@
       const backBtn = document.createElement("button");
       backBtn.type = "button";
       backBtn.className = "qd-back-btn";
-      backBtn.textContent = state.retrievalSource && state.retrievalSource.mode === "quick_draw" ? "← Back to Quick Draw" : "← Back to Hand";
+      backBtn.textContent = state.retrievalSource && state.retrievalSource.mode === "quick_draw" ? "← Back to Quick Draw" : "← Back to Actions";
       backBtn.addEventListener("click", () => {
         const wasQd = state.retrievalSource && state.retrievalSource.mode === "quick_draw";
         state.retrievalSource = null;
@@ -5958,7 +6301,7 @@
             ${cardTagsHtml(card)}
             <div class="card-tags-row">${countPill}</div>
             <span class="card-name">${card.name}</span>
-            <span class="card-dmg-stat block">+${blk} TGH-based DEF${isOnTileType(user, "metal") ? " (2×)" : ""}</span>
+            <span class="card-dmg-stat block">+${blk} STR-based DEF${isOnTileType(user, "metal") ? " (2×)" : ""}</span>
             <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta" style="color:${canBrace ? "#e2e8f0" : "#94a3b8"}">${canBrace ? "▶ BRACE (RECALL)" : "Locked (Attacked)"}</span>
           `;
@@ -5976,7 +6319,7 @@
       const backBtn = document.createElement("button");
       backBtn.type = "button";
       backBtn.className = "qd-back-btn";
-      backBtn.textContent = state.quickDrawFromRecall ? "← Back to Emergency Recall" : "← Back to Hand";
+      backBtn.textContent = state.quickDrawFromRecall ? "← Back to Emergency Recall" : "← Back to Actions";
       backBtn.addEventListener("click", () => {
         if (state.quickDrawFromRecall) {
           state.retrievalSource = state.quickDrawFromRecall.source;
@@ -6091,7 +6434,7 @@
             ${cardTagsHtml(card)}
             <div class="card-tags-row">${countPill}</div>
             <span class="card-name">${card.name}</span>
-            <span class="card-dmg-stat block">+${blk} TGH-based DEF${isOnTileType(user, "metal") ? " (2×)" : ""}</span>
+            <span class="card-dmg-stat block">+${blk} STR-based DEF${isOnTileType(user, "metal") ? " (2×)" : ""}</span>
             <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta" style="color:${canBrace ? "#e2e8f0" : "#94a3b8"}">${canBrace ? "▶ BRACE (QUICK DRAW)" : "Locked (Attacked)"}</span>
           `;
@@ -6158,11 +6501,48 @@
     statsOverlayEl.setAttribute("aria-hidden", "true");
   }
 
-  function setUnitStat(unitId, statKey, rawVal) {
-    if (!canUseAdminTools()) return;
-    const clamped = Math.max(1, Math.min(STAT_RANK_MAX, rawVal));
+  function setUnitClass(unitId, classId, opts = {}) {
+    if (!opts.fromOnline && !canUseAdminTools()) return;
+    const cls = PLAYER_CLASSES[classId];
+    if (!cls) return;
+    if (isOnline() && cls.localOnly) return;
     const unit = state.units[unitId];
     if (!unit) return;
+
+    state.selectedClasses[unitId] = cls.id;
+    unit.classId = cls.id;
+    const targetStats = cls.modifiable ? { ...state.customStats[unitId] } : { ...cls.stats };
+    const oldMax = unit.maxHp;
+    unit.stats = { ...targetStats };
+    const newMax = TGH_MAX_HP[unit.stats.tgh] || 720;
+    unit.maxHp = newMax;
+    if (opts.resetHp || unit.hp >= oldMax) {
+      unit.hp = newMax;
+    } else {
+      unit.hp = Math.max(1, Math.min(newMax, unit.hp + (newMax - oldMax)));
+    }
+    unit.usedCommands = (unit.usedCommands || []).filter((cid) => cls.commands.includes(cid));
+
+    if (!net.matchStarted && state.turnNumber === 1 && state.roundCount === 0 && unitId === state.activeSide) {
+      unit.mpHalf = 0;
+      earnTurnMp(unit);
+      recomputeCurrentTurnDownloadBudget(unit);
+    } else if (unitId === state.activeSide) {
+      recomputeCurrentTurnDownloadBudget(unit);
+    }
+
+    if (!opts.silent) {
+      pushLog(`${opts.fromOnline ? "[Online]" : "[Admin]"} ${unit.name} Class → ${cls.name} (${unit.stats.tgh}/${unit.stats.mbl}/${unit.stats.tac}).`);
+    }
+    refreshReachable();
+    syncUI();
+  }
+
+  function setUnitStat(unitId, statKey, rawVal) {
+    if (!canUseAdminTools()) return;
+    const unit = state.units[unitId];
+    if (!unit || !isUnitStatsModifiable(unit)) return;
+    const clamped = Math.max(1, Math.min(STAT_RANK_MAX, rawVal));
     const prevVal = unit.stats[statKey];
     if (prevVal === clamped) return;
 
@@ -6178,10 +6558,11 @@
       } else {
         unit.hp = Math.max(1, Math.min(newMax, unit.hp + (newMax - oldMax)));
       }
-      pushLog(`[Admin] ${unit.name} TGH → ${clamped} (Max HP: ${newMax}).`);
+      pushLog(`[Admin] ${unit.name} STR → ${clamped} (Max HP: ${newMax}).`);
     } else if (statKey === "mbl") {
       const gainStr = formatMp(MBL_MP_GAIN_HALF[clamped] || 4);
-      pushLog(`[Admin] ${unit.name} MBL → ${clamped} (+${gainStr} MP/turn).`);
+      const capStr = formatMp(MBL_TURN_SPEND_CAP_HALF[clamped] || 12);
+      pushLog(`[Admin] ${unit.name} MBL → ${clamped} (+${gainStr} MP/turn, max ${capStr} MP spend/turn).`);
     } else if (statKey === "tac") {
       if (unitId === state.activeSide) {
         recomputeCurrentTurnDownloadBudget(unit);
@@ -6189,13 +6570,14 @@
       pushLog(`[Admin] ${unit.name} TAC → ${clamped} (Downloads: ${formatTacRateText(clamped)}).`);
     }
 
+    refreshReachable();
     syncUI();
   }
 
   function resetUnitStats(unitId) {
     if (!canUseAdminTools()) return;
     const unit = state.units[unitId];
-    if (!unit) return;
+    if (!unit || !isUnitStatsModifiable(unit)) return;
     state.customStats[unitId] = { tgh: 3, mbl: 3, tac: 3 };
     const oldMax = unit.maxHp;
     const newMax = TGH_MAX_HP[3];
@@ -6206,6 +6588,7 @@
       recomputeCurrentTurnDownloadBudget(unit);
     }
     pushLog(`[Admin] ${unit.name} stats reset to 3/3/3.`);
+    refreshReachable();
     syncUI();
   }
 
@@ -6213,19 +6596,62 @@
     const uid = state.statsEditorUnitId;
     if (!uid) return;
     const unit = state.units[uid];
+    const cls = getUnitClass(unit);
+    const editable = isUnitStatsModifiable(unit);
     statsModalEl.className = "deck-modal stats-modal " + (uid === "p1" ? "unit-p1" : "unit-p2");
-    document.getElementById("stats-modal-title").textContent = `${unit.name} — Stat Sheet`;
+    document.getElementById("stats-modal-title").textContent = `${unit.name} — ${cls.name} (${cls.role})`;
     document.getElementById("stats-modal-sub").textContent =
-      `HP: ${unit.hp}/${unit.maxHp} · MP: ${formatMp(unit.mpHalf)}/9 (+${formatMp(entityMpGainHalf(unit))}/turn) · DL: ${formatMp(tacDownloadRateHalf(unit))}/turn`;
+      `HP: ${unit.hp}/${unit.maxHp} · MP: ${formatMp(unit.mpHalf)}/9 (+${formatMp(entityMpGainHalf(unit))}/turn, cap ${formatMp(entityTurnMpCapHalf(unit))}) · DL: ${formatMp(tacDownloadRateHalf(unit))}/turn`;
 
     const body = document.getElementById("stats-modal-body");
     body.innerHTML = "";
 
+    const classBox = document.createElement("div");
+    classBox.className = "class-picker-box";
+    const classHeader = document.createElement("div");
+    classHeader.className = "class-picker-label";
+    classHeader.innerHTML = `<span>Class Selection</span><span>${isOnline() ? "Chosen Pre-Battle" : "5 Classes"}</span>`;
+    classBox.appendChild(classHeader);
+
+    if (!isOnline()) {
+      const btnRow = document.createElement("div");
+      btnRow.className = "class-picker-row";
+      CLASS_ORDER_LOCAL.forEach((cid) => {
+        const cObj = PLAYER_CLASSES[cid];
+        const cBtn = document.createElement("button");
+        cBtn.type = "button";
+        cBtn.className = "class-pill-btn" + (cls.id === cid ? " active" : "");
+        cBtn.textContent = cObj.name;
+        cBtn.addEventListener("click", () => setUnitClass(uid, cid));
+        btnRow.appendChild(cBtn);
+      });
+      classBox.appendChild(btnRow);
+    }
+
+    const cDesc = document.createElement("div");
+    cDesc.className = "class-picker-desc";
+    cDesc.textContent = cls.desc;
+    classBox.appendChild(cDesc);
+
+    const cmdLine = document.createElement("div");
+    cmdLine.className = "class-commands-summary";
+    const cmdNames = cls.commands.map((cid) => `<span class="card-tag-pill tag-command">${BATTLE_CARDS[cid].name}</span>`).join("");
+    cmdLine.innerHTML = `<strong>Commands (1/turn):</strong> ${cmdNames}`;
+    classBox.appendChild(cmdLine);
+    body.appendChild(classBox);
+
+    if (!editable) {
+      const lockBanner = document.createElement("div");
+      lockBanner.className = "stats-locked-banner";
+      lockBanner.textContent = `${cls.name} uses a fixed stat spread (${cls.stats.tgh}/${cls.stats.mbl}/${cls.stats.tac}).${isOnline() ? "" : " Switch to TESTER to customize stats."}`;
+      body.appendChild(lockBanner);
+    }
+
     const rows = [
       {
         key: "tgh",
-        code: "TGH",
-        full: "Toughness",
+        code: "STR",
+        full: "Strength",
         val: unit.stats.tgh,
         effectHtml: `Max HP: <strong>${TGH_MAX_HP[unit.stats.tgh]} HP</strong> (360 base, +180/rank)`,
         extraHtml: `Solar Palm: ${Math.max(75, 25 + 25 * unit.stats.tgh)} DMG · Magnum: ${Math.max(30, 10 * unit.stats.tgh)} DMG · Brace: ${25 + 25 * unit.stats.tgh} DEF`
@@ -6235,7 +6661,7 @@
         code: "MBL",
         full: "Mobility",
         val: unit.stats.mbl,
-        effectHtml: `MP Earned: <strong>+${formatMp(MBL_MP_GAIN_HALF[unit.stats.mbl])} MP/turn</strong> (1.0 base, +0.5/rank)`,
+        effectHtml: `MP Earned: <strong>+${formatMp(MBL_MP_GAIN_HALF[unit.stats.mbl])} MP/turn</strong> · Max Spend: <strong>${formatMp(MBL_TURN_SPEND_CAP_HALF[unit.stats.mbl])} MP/turn</strong>`,
         extraHtml: `Solar Fangs: ${Math.max(75, 25 + 25 * unit.stats.mbl)} DMG (Throw: ${Math.max(30, 10 * unit.stats.mbl)}) · Dodge PRB stat`
       },
       {
@@ -6268,7 +6694,7 @@
       minusBtn.type = "button";
       minusBtn.className = "stat-step-btn";
       minusBtn.textContent = "−";
-      minusBtn.disabled = r.val <= 1;
+      minusBtn.disabled = !editable || r.val <= 1;
       minusBtn.addEventListener("click", () => setUnitStat(uid, r.key, r.val - 1));
 
       const valSpan = document.createElement("span");
@@ -6279,7 +6705,7 @@
       plusBtn.type = "button";
       plusBtn.className = "stat-step-btn";
       plusBtn.textContent = "+";
-      plusBtn.disabled = r.val >= STAT_RANK_MAX;
+      plusBtn.disabled = !editable || r.val >= STAT_RANK_MAX;
       plusBtn.addEventListener("click", () => setUnitStat(uid, r.key, r.val + 1));
 
       stepper.appendChild(minusBtn);
@@ -6293,7 +6719,8 @@
         const pipBtn = document.createElement("button");
         pipBtn.type = "button";
         pipBtn.className = "stat-rank-pip" + (rank <= r.val ? " on" : "");
-        pipBtn.title = `Set ${r.code} to ${rank}`;
+        pipBtn.disabled = !editable;
+        pipBtn.title = editable ? `Set ${r.code} to ${rank}` : `${cls.name} stats are fixed`;
         pipBtn.addEventListener("click", () => setUnitStat(uid, r.key, rank));
         pips.appendChild(pipBtn);
       }
@@ -6317,14 +6744,18 @@
     foot.className = "stats-footer";
     const note = document.createElement("span");
     note.className = "stats-live-note";
-    note.textContent = "Changes apply live & persist on Reset.";
-    const resetBtn = document.createElement("button");
-    resetBtn.type = "button";
-    resetBtn.className = "stats-reset-btn";
-    resetBtn.textContent = "Reset to 3/3/3";
-    resetBtn.addEventListener("click", () => resetUnitStats(uid));
+    note.textContent = editable
+      ? "TESTER stats apply live & persist on Reset."
+      : `${cls.name} fixed stats persist on Reset.`;
     foot.appendChild(note);
-    foot.appendChild(resetBtn);
+    if (editable) {
+      const resetBtn = document.createElement("button");
+      resetBtn.type = "button";
+      resetBtn.className = "stats-reset-btn";
+      resetBtn.textContent = "Reset to 3/3/3";
+      resetBtn.addEventListener("click", () => resetUnitStats(uid));
+      foot.appendChild(resetBtn);
+    }
     body.appendChild(foot);
   }
 
@@ -6493,8 +6924,10 @@
     state.activeSide = startSide;
     state.winnerId = null;
     state.busy = false;
+    state.mpSpentThisTurnHalf = 0;
     state.quickStepActive = false;
     state.quickStepHandIndex = null;
+    state.quickStepCommandId = null;
     state.quickStepDeckIndex = null;
     state.quickStepQuickDrawHandIndex = null;
     state.quickStepRecallInfo = null;
@@ -6523,8 +6956,10 @@
     hideCursorTooltip();
     const p1Name = isOnline() ? net.playerNames.p1 : "Player 1";
     const p2Name = isOnline() ? net.playerNames.p2 : "Player 2";
-    state.units.p1 = makeEntity("p1", p1Name, "P1", state.spawns.p1.row, state.spawns.p1.col, state.customStats.p1);
-    state.units.p2 = makeEntity("p2", p2Name, "P2", state.spawns.p2.row, state.spawns.p2.col, state.customStats.p2);
+    const p1Class = isOnline() ? (net.playerClasses.p1 || "memory") : (state.selectedClasses.p1 || "tester");
+    const p2Class = isOnline() ? (net.playerClasses.p2 || "memory") : (state.selectedClasses.p2 || "tester");
+    state.units.p1 = makeEntity("p1", p1Name, "P1", state.spawns.p1.row, state.spawns.p1.col, state.customStats.p1, p1Class);
+    state.units.p2 = makeEntity("p2", p2Name, "P2", state.spawns.p2.row, state.spawns.p2.col, state.customStats.p2, p2Class);
     const firstUnit = state.units[startSide];
     if ((isOnTileType(firstUnit, "ocean") || isOnTileType(firstUnit, "ice")) && firstUnit.stats.mbl > 1) {
       firstUnit.mblPenalty = 1;
@@ -6951,7 +7386,7 @@
           const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
           fillPoly3D(hPts, isHov ? "rgba(120, 195, 255, 0.42)" : `rgba(110, 175, 255, ${(0.24 * mPulse).toFixed(2)})`, isHov ? "#ffffff" : "#78c8ff", isHov ? 2.2 : 1.7);
         } else if (!state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pendingAttack && !state.quickStepActive && !state.magnetChoice && !state.pushChoice) {
-          if (state.reachable.has(k)) {
+          if (state.showReachable && state.reachable.has(k)) {
             fillPoly3D(hPts, isP2 ? "rgba(255, 68, 88, 0.18)" : "rgba(56, 255, 138, 0.16)", isP2 ? "rgba(255, 96, 114, 0.78)" : "rgba(74, 255, 148, 0.75)", 1.3);
           }
           if (state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c) {
@@ -7595,7 +8030,7 @@
         ctx.strokeStyle = isHov ? "#ffe070" : "#ff6b8b";
         ctx.stroke();
       });
-    } else if (!state.busy && !state.winnerId && state.reachable.size > 0) {
+    } else if (state.showReachable && !state.busy && !state.winnerId && state.reachable.size > 0) {
       state.reachable.forEach((entry) => {
         const cx = ORIGIN_X + entry.col * CELL + CELL / 2;
         const cy = ORIGIN_Y + entry.row * CELL + CELL / 2;
@@ -8099,25 +8534,39 @@
     document.getElementById("mp-value").textContent = `${formatMp(activeUnit.mpHalf)} / ${formatMp(MAX_MP_HALF)} MP`;
     const mpRuleEl = document.getElementById("mp-rule");
     if (mpRuleEl) {
-      mpRuleEl.textContent = `1px card · 1.5px diag · +${formatMp(entityMpGainHalf(activeUnit))}/turn (max 9)`;
+      const capHalf = entityTurnMpCapHalf(activeUnit);
+      const spentNote = state.mpSpentThisTurnHalf > 0
+        ? ` · Spent ${formatMp(state.mpSpentThisTurnHalf)}/${formatMp(capHalf)}`
+        : ` · Max ${formatMp(capHalf)}/turn`;
+      mpRuleEl.textContent = `1px card · 1.5px diag · +${formatMp(entityMpGainHalf(activeUnit))}/t${spentNote}`;
     }
     renderMpPips(activeUnit.mpHalf);
 
-    const locked = state.busy || !!state.winnerId || !!state.pendingAttack || !!state.magnetChoice || !!state.pushChoice;
+    const classesReady = areOnlineClassesReady();
+    const locked = state.busy || !!state.winnerId || !!state.pendingAttack || !!state.magnetChoice || !!state.pushChoice || !classesReady;
     const viewerSide = isOnline() ? net.localSide : state.activeSide;
     const viewerUnit = state.units[viewerSide];
-    const canAct = isViewerTurn();
+    const canAct = isViewerTurn() && classesReady;
 
     const deckBtn = document.getElementById("btn-deck");
     document.getElementById("deck-count").textContent = `${viewerUnit.deck.length}/${DECK_MAX_SIZE}`;
     deckBtn.disabled = locked;
 
     const handBtn = document.getElementById("btn-hand");
-    const handEmpty = viewerUnit.hand.length === 0;
     const onVoid = isOnTileType(activeUnit, "void");
     const viewerOnVoid = isOnTileType(viewerUnit, "void");
     const targetUnit = state.units[opponentIdOf(state.activeSide)];
-    const canStrikeFromHand = canAct && !onVoid && activeUnit.hand.some((entry) => {
+    const canStrikeFromCommands = canAct && !onVoid && getUnitCommands(activeUnit).some((cid) => {
+      if (isCommandUsed(activeUnit, cid)) return false;
+      const c = BATTLE_CARDS[cid];
+      if (!c) return false;
+      if (c.kind === "shot") return true;
+      if (c.kind === "melee") {
+        return Boolean(c.throwable) || getMeleeStrikeInfo(activeUnit, targetUnit, c).canHit;
+      }
+      return false;
+    });
+    const canStrikeFromHand = canStrikeFromCommands || (canAct && !onVoid && activeUnit.hand.some((entry) => {
       const ck = handCopyKind(entry);
       if (ck === "practice") return false;
       const c = BATTLE_CARDS[handCardId(entry)];
@@ -8128,11 +8577,11 @@
         return canThrow || getMeleeStrikeInfo(activeUnit, targetUnit, c).canHit;
       }
       return false;
-    });
+    }));
     canvas.classList.toggle("painting-touch", !!state.mapEditorOpen);
     const lungeDist = !shared ? findLungePath(activeUnit, targetUnit, 4) : null;
     document.getElementById("hand-count").textContent = `${viewerUnit.hand.length}/${HAND_MAX_SIZE}`;
-    const handDisabled = locked || handEmpty || (canAct && viewerOnVoid);
+    const handDisabled = locked || (canAct && viewerOnVoid);
     handBtn.classList.toggle("is-disabled", handDisabled);
     handBtn.setAttribute("aria-disabled", handDisabled ? "true" : "false");
     handBtn.classList.toggle("melee-ready", !locked && canStrikeFromHand);
@@ -8176,6 +8625,12 @@
         : `<strong>${state.units[state.winnerId].name} wins!</strong> Press Rematch or Reset to play again.`;
     } else if (isHost() && net.status === "waiting") {
       hint.innerHTML = `<strong>Room ${net.roomCode}:</strong> Waiting for Player 2… You can edit the arena or pass First Move while waiting!`;
+    } else if (isOnline() && !classesReady) {
+      const mySide = net.localSide || "p1";
+      const oppSide = opponentIdOf(mySide);
+      hint.innerHTML = !net.classReady[mySide]
+        ? `<strong>Class Selection:</strong> Pick and confirm your Class to enter battle!`
+        : `<strong>Waiting for ${state.units[oppSide].name}</strong> to select and confirm their Class…`;
     } else if (state.pushChoice) {
       const pusher = state.units[state.pushChoice.pusherId];
       const pushedTarget = state.units[state.pushChoice.targetId];
@@ -8183,36 +8638,8 @@
         ? `<strong>Solar Palm PUSH!</strong> Click any highlighted space within 2px to shove <strong>${pushedTarget.name}</strong>, or press <strong>Skip Push</strong>.`
         : `<strong>Solar Palm PUSH!</strong> Waiting for <strong>${pusher.name}</strong> to choose a shove destination…`;
     } else if (state.quickStepActive) {
-      const qdNote = state.quickStepRecallInfo ? " via Emergency Recall" : state.quickStepDeckIndex !== null ? " via Quick Draw" : "";
+      const qdNote = state.quickStepCommandId ? " (Command)" : state.quickStepRecallInfo ? " via Emergency Recall" : state.quickStepDeckIndex !== null ? " via Quick Draw" : "";
       hint.innerHTML = `<strong>Quick Step${qdNote} (0 MP):</strong> Click a highlighted cyan cardinal space (or click elsewhere to cancel).`;
-    } else if (state.pushChoice) {
-      const pc = state.pushChoice;
-      const target = state.units[pc.targetId];
-      const tcx = ORIGIN_X + target.col * CELL + CELL / 2;
-      const tcy = ORIGIN_Y + target.row * CELL + CELL / 2;
-      const pulse = 0.65 + 0.35 * Math.sin(state.tick * 0.24);
-      pc.options.forEach((o) => {
-        const ocx = ORIGIN_X + o.col * CELL + CELL / 2;
-        const ocy = ORIGIN_Y + o.row * CELL + CELL / 2;
-        const isHov = state.hoveredTile && state.hoveredTile.row === o.row && state.hoveredTile.col === o.col;
-        drawOctagonPath(ctx, ocx, ocy, CELL / 2 - 1.1, 7.8);
-        ctx.fillStyle = isHov ? "rgba(251, 146, 60, 0.45)" : `rgba(251, 146, 60, ${(0.22 * pulse).toFixed(2)})`;
-        ctx.fill();
-        ctx.lineWidth = isHov ? 2.0 : 1.4;
-        ctx.strokeStyle = isHov ? "#fff7ed" : "#fb923c";
-        ctx.stroke();
-        if (isHov) {
-          ctx.save();
-          ctx.beginPath();
-          ctx.moveTo(tcx, tcy);
-          ctx.lineTo(ocx, ocy);
-          ctx.strokeStyle = "#fed7aa";
-          ctx.lineWidth = 2.0;
-          ctx.setLineDash([2.5, 2]);
-          ctx.stroke();
-          ctx.restore();
-        }
-      });
     } else if (state.magnetChoice) {
       const mList = state.magnetChoice.options.map((m) => `<strong>${coordLabel(m.row, m.col)}</strong>`).join(" / ");
       hint.innerHTML = isLocalPlayerSide(state.magnetChoice.unitId)
@@ -8230,10 +8657,10 @@
       hint.innerHTML = `<strong>Void Space!</strong> Only moving &amp; downloading allowed — ending turn here deals <strong>${calcAbyssDamage(activeUnit)} Abyss DMG</strong>!`;
     } else if (canStrikeFromHand) {
       hint.innerHTML = shared
-        ? `<strong>Melee Range!</strong> Open <strong>Hand</strong> to strike with a Melee or Shot card!`
+        ? `<strong>Melee Range!</strong> Open <strong>Actions</strong> to strike with a Command or Hand card!`
         : lungeDist
-          ? `<strong>Lunge / Pull Range (${formatMp(lungeDist.costHalf)}px)!</strong> Open <strong>Hand</strong> to Lunge, Pull, or Fire a Shot!`
-          : `<strong>Shot / Throw Ready!</strong> Open <strong>Hand</strong> to fire a Shot or throw Solar Fangs!`;
+          ? `<strong>Lunge / Pull Range (${formatMp(lungeDist.costHalf)}px)!</strong> Open <strong>Actions</strong> to Lunge, Pull, or Fire a Shot!`
+          : `<strong>Shot / Throw Ready!</strong> Open <strong>Actions</strong> to fire a Shot or throw Solar Fangs!`;
     } else if (needDL) {
       const dlRangeStr = dlLimit === 1 ? "1 card" : `1–${dlLimit} cards`;
       hint.innerHTML = `<strong>${activeUnit.name}</strong>: open <strong>Deck</strong> to select ${dlRangeStr} to download before ending your turn.`;
@@ -8250,7 +8677,7 @@
       } else if (nearMags.length === 1) {
         hint.innerHTML = `Adjacent to Magnet <strong>${coordLabel(nearMags[0].row, nearMags[0].col)}</strong> — ending turn pulls ${activeUnit.name} in!`;
       } else {
-        hint.innerHTML = `<strong>${activeUnit.name}</strong>: download from <strong>Deck</strong>, play cards from <strong>Hand</strong>, or press <strong>End Turn</strong>.`;
+        hint.innerHTML = `<strong>${activeUnit.name}</strong>: download from <strong>Deck</strong>, use Commands/Hand in <strong>Actions</strong>, or press <strong>End Turn</strong>.`;
       }
     }
 
@@ -8271,15 +8698,31 @@
 
     const sumP1 = document.getElementById("admin-sum-p1");
     const sumP2 = document.getElementById("admin-sum-p2");
-    if (sumP1) sumP1.textContent = `${p1.stats.tgh}/${p1.stats.mbl}/${p1.stats.tac}`;
-    if (sumP2) sumP2.textContent = `${p2.stats.tgh}/${p2.stats.mbl}/${p2.stats.tac}`;
+    const hideP1Cls = isOnline() && (!net.classReady.p1 || (!classesReady && net.localSide !== "p1"));
+    const hideP2Cls = isOnline() && (!net.classReady.p2 || (!classesReady && net.localSide !== "p2"));
+    const p1ClsBadge = hideP1Cls ? "???" : getUnitClass(p1).name;
+    const p2ClsBadge = hideP2Cls ? "???" : getUnitClass(p2).name;
+    if (sumP1) sumP1.textContent = hideP1Cls ? "??? · ?/?/?" : `${p1ClsBadge} · ${p1.stats.tgh}/${p1.stats.mbl}/${p1.stats.tac}`;
+    if (sumP2) sumP2.textContent = hideP2Cls ? "??? · ?/?/?" : `${p2ClsBadge} · ${p2.stats.tgh}/${p2.stats.mbl}/${p2.stats.tac}`;
 
     document.getElementById("card-p1").className = "unit-card" + (isP1 ? " active-turn" : "");
     document.getElementById("card-p2").className = "unit-card" + (!isP1 ? " active-turn" : "");
     const p1NameEl = document.querySelector("#card-p1 .unit-name");
     const p2NameEl = document.querySelector("#card-p2 .unit-name");
-    if (p1NameEl) p1NameEl.textContent = isOnline() && net.localSide === "p1" ? `${p1.name} (You)` : p1.name;
-    if (p2NameEl) p2NameEl.textContent = isOnline() && net.localSide === "p2" ? `${p2.name} (You)` : p2.name;
+    if (p1NameEl) {
+      p1NameEl.textContent = isOnline() && net.localSide === "p1" ? `${p1.name} (You)` : p1.name;
+      const b1 = document.createElement("span");
+      b1.className = "unit-class-badge";
+      b1.textContent = p1ClsBadge;
+      p1NameEl.appendChild(b1);
+    }
+    if (p2NameEl) {
+      p2NameEl.textContent = isOnline() && net.localSide === "p2" ? `${p2.name} (You)` : p2.name;
+      const b2 = document.createElement("span");
+      b2.className = "unit-class-badge";
+      b2.textContent = p2ClsBadge;
+      p2NameEl.appendChild(b2);
+    }
 
     // Victory overlay
     const rematchBtn = document.getElementById("btn-rematch");
@@ -8375,12 +8818,16 @@
     if (isOnTileType(entity, "mist")) badges.push(`<div class="tt-buff-badge tt-fog">FOG SPACE: +2 DODGE PRB · ILLUSORY</div>`);
     if (isOnTileType(entity, "metal")) badges.push(`<div class="tt-buff-badge tt-reinf">REINFORCED: +2 BLK PRB · 2× DEF</div>`);
     if (isOnTileType(entity, "training_mat")) badges.push(`<div class="tt-buff-badge tt-mat">TRAINING MAT: +2 CTR PRB · PRACTICE</div>`);
+    const cls = getUnitClass(entity);
+    const hideOppClass = isOnline() && !areOnlineClassesReady() && entity.id !== net.localSide;
+    const roleText = hideOppClass ? `${entity.role} · ???` : `${entity.role} · ${cls.name}`;
+    const capStr = formatMp(entityTurnMpCapHalf(entity));
     tooltipEl.className = "entity-tooltip visible" + (entity.id === "p2" ? " p2" : "");
     tooltipEl.setAttribute("aria-hidden", "false");
     tooltipEl.innerHTML = `
       <div class="tt-head">
         <span class="tt-name">${entity.name}</span>
-        <span class="tt-role">${entity.role}</span>
+        <span class="tt-role">${roleText}</span>
       </div>
       <div class="tt-hp-row">
         <span>HP</span>
@@ -8389,11 +8836,11 @@
       <div class="tt-hp-bar"><div class="tt-hp-fill" style="width:${hpPct}%"></div></div>
       <div class="tt-mp-row">
         <span>MP: <strong>${formatMp(entity.mpHalf)} / 9</strong></span>
-        <span>+${gainStr}/turn</span>
+        <span>+${gainStr}/t · cap ${capStr}</span>
       </div>
       ${badges.join("")}
       <div class="tt-stats">
-        <div class="tt-stat-row"><span class="tt-stat-lbl">TGH</span>${statPipsHtml(entity.stats.tgh)}<span class="tt-stat-val">${entity.stats.tgh}/5</span></div>
+        <div class="tt-stat-row"><span class="tt-stat-lbl">STR</span>${statPipsHtml(entity.stats.tgh)}<span class="tt-stat-val">${entity.stats.tgh}/5</span></div>
         <div class="tt-stat-row"><span class="tt-stat-lbl">MBL</span>${statPipsHtml(effMbl)}<span class="tt-stat-val">${effMbl}/5</span></div>
         <div class="tt-stat-row"><span class="tt-stat-lbl">TAC</span>${statPipsHtml(entity.stats.tac)}<span class="tt-stat-val">${entity.stats.tac}/5</span></div>
       </div>
@@ -8670,6 +9117,7 @@
       else {
         state.quickStepActive = false;
         state.quickStepHandIndex = null;
+        state.quickStepCommandId = null;
         state.quickStepDeckIndex = null;
         state.quickStepQuickDrawHandIndex = null;
         state.quickStepRecallInfo = null;
@@ -8772,6 +9220,7 @@
 
   const btnHandEl = document.getElementById("btn-hand");
   btnHandEl.addEventListener("click", (e) => {
+    if (!areOnlineClassesReady()) return;
     const vu = state.units[isOnline() ? net.localSide : state.activeSide];
     if (isMyTurn() && isOnTileType(vu, "void")) {
       if (lastPointerType === "touch" || isMobileViewport()) {
@@ -8780,22 +9229,17 @@
       }
       return;
     }
-    if (vu.hand.length === 0) {
-      if (lastPointerType === "touch" || isMobileViewport()) {
-        const r = btnHandEl.getBoundingClientRect();
-        showCursorNote("Hand is empty! Download cards from Deck.", r.left + r.width * 0.5, r.top, 2000);
-      }
-      return;
-    }
     if (state.modalMode === "hand") closeCardModal(); else openCardModal("hand");
   });
   const onHandHover = (e) => {
     if (lastPointerType === "touch") return;
+    if (!areOnlineClassesReady()) {
+      showCursorNote("Both players must select a Class before battle!", e.clientX, e.clientY);
+      return;
+    }
     const vu = state.units[isOnline() ? net.localSide : state.activeSide];
     if (isMyTurn() && isOnTileType(vu, "void")) {
       showCursorNote("Void Space: only moving & downloading allowed!", e.clientX, e.clientY);
-    } else if (vu.hand.length === 0) {
-      showCursorNote("Hand is empty!", e.clientX, e.clientY);
     } else {
       hideCursorTooltip();
     }
@@ -8835,7 +9279,7 @@
 
   const btnEndEl = document.getElementById("btn-end-turn");
   btnEndEl.addEventListener("click", () => {
-    if (!isMyTurn()) return;
+    if (!isMyTurn() || !areOnlineClassesReady()) return;
     const au = state.units[state.activeSide];
     if (!state.busy && !state.winnerId && !state.pendingAttack && mustDownloadToEndTurn(au)) {
       if (lastPointerType === "touch" || isMobileViewport()) {
@@ -8862,7 +9306,17 @@
     if (canUseAdminTools()) resetBattlefield();
   });
   document.getElementById("btn-rematch").addEventListener("click", () => {
-    if (!isGuest()) resetBattlefield();
+    if (isGuest()) return;
+    if (isHost()) {
+      net.matchStarted = false;
+      net.classReady = { p1: false, p2: false };
+      net.playerClasses = { p1: null, p2: null };
+      resetBattlefield();
+      openClassModal(null);
+      broadcastNetState(true);
+    } else {
+      resetBattlefield();
+    }
   });
 
   // ---------------------------------------------------------------------------
@@ -8891,16 +9345,18 @@
   }
 
   function serializeUnitForGuest(u, maskPrivate) {
+    const hideClassStats = maskPrivate && !areOnlineClassesReady();
     return {
       id: u.id,
       name: u.name,
       role: u.role,
+      classId: hideClassStats ? "memory" : (u.classId || "memory"),
       row: u.row,
       col: u.col,
-      hp: u.hp,
-      maxHp: u.maxHp,
+      hp: hideClassStats ? 720 : u.hp,
+      maxHp: hideClassStats ? 720 : u.maxHp,
       mpHalf: u.mpHalf,
-      stats: { ...u.stats },
+      stats: hideClassStats ? { tgh: 3, mbl: 3, tac: 3 } : { ...u.stats },
       defenseBuff: u.defenseBuff,
       mblPenalty: u.mblPenalty,
       mblPenaltySource: u.mblPenaltySource,
@@ -8910,6 +9366,7 @@
       dlBudget: u.dlBudget,
       dlCarryHalf: u.dlCarryHalf,
       turnStartDlCarryHalf: u.turnStartDlCarryHalf,
+      usedCommands: maskPrivate ? [] : [...(u.usedCommands || [])],
       discard: [...u.discard],
       deck: maskPrivate ? [] : [...u.deck],
       hand: maskPrivate ? [] : u.hand.map((e) => (typeof e === "string" ? e : { ...e })),
@@ -8924,6 +9381,7 @@
     if (state.hitFx && !state.hitFx._id) {
       state.hitFx._id = ++state.fxSeq;
     }
+    const classesRevealed = areOnlineClassesReady();
     return {
       battlefieldName: state.battlefieldName,
       grid: state.grid.map((r) => [...r]),
@@ -8941,8 +9399,11 @@
       activeSide: state.activeSide,
       winnerId: state.winnerId,
       hasAttackedThisTurn: state.hasAttackedThisTurn,
+      mpSpentThisTurnHalf: state.mpSpentThisTurnHalf,
       matchStarted: net.matchStarted,
       firstTurnSide: net.firstTurnSide,
+      classReady: { p1: !!net.classReady.p1, p2: !!net.classReady.p2 },
+      playerClasses: { p1: classesRevealed ? net.playerClasses.p1 : null, p2: net.playerClasses.p2 },
       crumbleTimers: Array.from(state.crumbleTimers.values()).map((c) => ({ ...c })),
       magnetChoice: state.magnetChoice
         ? { unitId: state.magnetChoice.unitId, options: state.magnetChoice.options.map((m) => ({ row: m.row, col: m.col })) }
@@ -9003,9 +9464,20 @@
     state.activeSide = snap.activeSide;
     state.winnerId = snap.winnerId;
     state.hasAttackedThisTurn = snap.hasAttackedThisTurn;
+    state.mpSpentThisTurnHalf = snap.mpSpentThisTurnHalf || 0;
     state.busy = false;
     net.matchStarted = !!snap.matchStarted;
     net.firstTurnSide = snap.firstTurnSide || "p1";
+    const wasP2ClassReady = !!net.classReady.p2;
+    if (snap.classReady) {
+      net.classReady = { p1: !!snap.classReady.p1, p2: !!snap.classReady.p2 };
+    }
+    if (snap.playerClasses) {
+      net.playerClasses = {
+        p1: snap.playerClasses.p1 || null,
+        p2: snap.playerClasses.p2 || net.playerClasses.p2 || null
+      };
+    }
     if (snap.units && snap.units.p1 && snap.units.p1.name) net.playerNames.p1 = snap.units.p1.name;
     if (snap.units && snap.units.p2 && snap.units.p2.name) net.playerNames.p2 = snap.units.p2.name;
 
@@ -9019,7 +9491,9 @@
       state.units[uid] = {
         ...state.units[uid],
         ...su,
+        classId: su.classId || "memory",
         stats: { ...su.stats },
+        usedCommands: Array.isArray(su.usedCommands) ? [...su.usedCommands] : [],
         deck: [...su.deck],
         hand: su.hand.map((e) => (typeof e === "string" ? e : { ...e })),
         discard: [...su.discard],
@@ -9099,6 +9573,10 @@
     refreshReachable();
     syncUI();
     net.suppressBroadcast = false;
+    // If Host reset/started a Rematch and cleared Guest's class lock, re-prompt Guest to choose a class
+    if (wasP2ClassReady && !net.classReady.p2 && !net.namePromptOpen && !net.classPromptOpen) {
+      openClassModal(null);
+    }
   }
 
   function sendGuestAction(action, payload) {
@@ -9179,8 +9657,8 @@
       return;
     }
 
-    // All remaining actions require it to be Player 2's turn!
-    if (state.activeSide !== "p2" || state.busy || state.winnerId || state.pendingAttack || state.magnetChoice || state.pushChoice) return;
+    // All remaining actions require it to be Player 2's turn and both players' classes locked in!
+    if (!areOnlineClassesReady() || state.activeSide !== "p2" || state.busy || state.winnerId || state.pendingAttack || state.magnetChoice || state.pushChoice) return;
 
     net.actingAsSide = "p2";
     try {
@@ -9189,6 +9667,8 @@
         moveActiveUnitTo(p.row, p.col);
       } else if (action === "STAGE_DL") {
         toggleStageDownload(p.deckIndex);
+      } else if (action === "PLAY_COMMAND") {
+        playCommandCard(p.cardId);
       } else if (action === "PLAY_HAND") {
         playHandCard(p.handIndex);
       } else if (action === "ATTACK_CARD") {
@@ -9207,6 +9687,7 @@
       } else if (action === "QUICK_STEP") {
         state.quickStepActive = true;
         state.quickStepHandIndex = p.handIdx !== undefined ? p.handIdx : null;
+        state.quickStepCommandId = p.commandId || null;
         state.quickStepDeckIndex = p.deckIdx !== undefined ? p.deckIdx : null;
         state.quickStepQuickDrawHandIndex = p.qdHandIdx !== undefined ? p.qdHandIdx : null;
         state.quickStepRecallInfo = p.recallInfo || null;
@@ -9378,7 +9859,7 @@
     if (inp) setTimeout(() => { inp.focus(); inp.select(); }, 40);
   }
 
-  function closeNameModal() {
+  function closeNameModal(skipAfter = false) {
     const after = net.namePromptAfter;
     net.namePromptOpen = false;
     net.namePromptAfter = null;
@@ -9386,8 +9867,211 @@
       nameOverlayEl.classList.remove("open");
       nameOverlayEl.setAttribute("aria-hidden", "true");
     }
-    if (after === "show_mp" && isHost()) {
+    if (!skipAfter && after === "show_mp" && isHost()) {
       openMpModal();
+    }
+    return after;
+  }
+
+  function formatCommandSummaryLine(cardId, stats) {
+    const card = BATTLE_CARDS[cardId];
+    if (!card) return "";
+    const fakeUnit = { stats, mblPenalty: 0, row: 0, col: 0 };
+    if (card.kind === "melee") {
+      const dmg = calcCardDamage(card, fakeUnit, false);
+      const extras = [];
+      if (card.deflect) extras.push("Deflect");
+      if (card.canPull) extras.push("Pull");
+      if (card.canPush) extras.push("Push");
+      if (card.throwable) extras.push(`Throw ${calcCardDamage(card, fakeUnit, true)}`);
+      return `${dmg} ${card.statLabel} DMG · ${card.counterStyle}` + (extras.length ? ` · ${extras.join("/")}` : "");
+    }
+    if (card.kind === "shot") {
+      return `${calcCardDamage(card, fakeUnit, true)} ${card.statLabel} Shot DMG`;
+    }
+    if (card.kind === "movement") {
+      return "0 MP Step · Dodge Reaction";
+    }
+    return `+${calcBaseBlockPower(card, fakeUnit)} DEF · Block Reaction`;
+  }
+
+  function openClassModal(afterAction = null) {
+    if (!isOnline()) return;
+    if (isCardModalOpen()) closeCardModal();
+    if (state.statsEditorUnitId) closeStatsModal();
+    if (net.modalOpen) closeMpModal();
+    if (net.chatOpen) closeChatModal();
+    hideEntityTooltip();
+    hideCursorTooltip();
+    net.classPromptOpen = true;
+    net.classPromptAfter = afterAction;
+    net.classPendingId = null;
+    renderClassModal();
+    if (classOverlayEl) {
+      classOverlayEl.classList.add("open");
+      classOverlayEl.setAttribute("aria-hidden", "false");
+    }
+  }
+
+  function closeClassModal() {
+    const after = net.classPromptAfter;
+    net.classPromptOpen = false;
+    net.classPromptAfter = null;
+    net.classPendingId = null;
+    if (classOverlayEl) {
+      classOverlayEl.classList.remove("open");
+      classOverlayEl.setAttribute("aria-hidden", "true");
+    }
+    if (after === "show_mp" && isHost() && net.status !== "connected") {
+      openMpModal();
+    }
+  }
+
+  function renderClassModal() {
+    const body = document.getElementById("class-modal-body");
+    const titleEl = document.getElementById("class-modal-title");
+    const subEl = document.getElementById("class-modal-sub");
+    if (!body) return;
+    body.innerHTML = "";
+    const side = net.localSide || "p1";
+
+    // Step 1: Names ONLY (no stats or descriptions until clicked!)
+    if (!net.classPendingId) {
+      if (titleEl) titleEl.textContent = `Select Your Class (${side.toUpperCase()})`;
+      if (subEl) subEl.textContent = "Choose a class to inspect its features before confirming.";
+      const grid = document.createElement("div");
+      grid.className = "class-name-grid";
+      CLASS_ORDER_ONLINE.forEach((cid) => {
+        const cls = PLAYER_CLASSES[cid];
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "class-name-btn";
+        btn.dataset.classId = cid;
+        btn.textContent = cls.name;
+        btn.addEventListener("click", () => {
+          net.classPendingId = cid;
+          renderClassModal();
+        });
+        grid.appendChild(btn);
+      });
+      body.appendChild(grid);
+      return;
+    }
+
+    // Step 2: Feature Popup & Confirmation
+    const cls = PLAYER_CLASSES[net.classPendingId];
+    if (!cls) {
+      net.classPendingId = null;
+      renderClassModal();
+      return;
+    }
+    if (titleEl) titleEl.textContent = `Confirm Class — ${cls.name}`;
+    if (subEl) subEl.textContent = "Review preset stats and permanent Commands before locking in.";
+
+    const card = document.createElement("div");
+    card.className = "class-confirm-card";
+
+    const hp = TGH_MAX_HP[cls.stats.tgh];
+    const mpGain = formatMp(MBL_MP_GAIN_HALF[cls.stats.mbl]);
+    const mpCap = formatMp(MBL_TURN_SPEND_CAP_HALF[cls.stats.mbl]);
+    const dlRate = formatTacRateText(cls.stats.tac);
+    const cmdsHtml = cls.commands.map((cid) => `
+      <div class="class-confirm-cmd-row">
+        <strong>${BATTLE_CARDS[cid].name}</strong>
+        <span>${formatCommandSummaryLine(cid, cls.stats)}</span>
+      </div>
+    `).join("");
+
+    card.innerHTML = `
+      <div class="class-confirm-head">
+        <span class="class-confirm-name">${cls.name}</span>
+        <span class="class-confirm-role">${cls.role}</span>
+      </div>
+      <div class="mp-card-desc">${cls.desc}</div>
+      <div class="class-confirm-stats">
+        <div class="class-stat-pill">
+          <span class="cs-code">STR</span>
+          <span class="cs-val">${cls.stats.tgh}</span>
+          <span class="cs-sub">${hp} HP</span>
+        </div>
+        <div class="class-stat-pill">
+          <span class="cs-code">MBL</span>
+          <span class="cs-val">${cls.stats.mbl}</span>
+          <span class="cs-sub">+${mpGain} MP/t · Max ${mpCap}/t</span>
+        </div>
+        <div class="class-stat-pill">
+          <span class="cs-code">TAC</span>
+          <span class="cs-val">${cls.stats.tac}</span>
+          <span class="cs-sub">${dlRate}</span>
+        </div>
+      </div>
+      <div class="class-confirm-cmds">
+        <div class="class-confirm-cmds-title">Permanent Commands (1/turn each · never discarded)</div>
+        ${cmdsHtml}
+      </div>
+      <div class="class-confirm-q">Confirm <strong>${cls.name}</strong> as your class for this battle?</div>
+    `;
+
+    const actions = document.createElement("div");
+    actions.className = "class-confirm-actions";
+    const backBtn = document.createElement("button");
+    backBtn.type = "button";
+    backBtn.className = "mp-btn";
+    backBtn.textContent = "← Choose Another";
+    backBtn.addEventListener("click", () => {
+      net.classPendingId = null;
+      renderClassModal();
+    });
+    const confirmBtn = document.createElement("button");
+    confirmBtn.type = "button";
+    confirmBtn.className = "mp-btn primary";
+    confirmBtn.id = "btn-confirm-class";
+    confirmBtn.textContent = `✓ Confirm ${cls.name}`;
+    confirmBtn.addEventListener("click", () => {
+      applyLocalPlayerClass(cls.id);
+      closeClassModal();
+    });
+    actions.appendChild(backBtn);
+    actions.appendChild(confirmBtn);
+    card.appendChild(actions);
+    body.appendChild(card);
+  }
+
+  function announceClassesLockedIfReady() {
+    if (!isHost() || !areOnlineClassesReady()) return;
+    const p1 = state.units.p1;
+    const p2 = state.units.p2;
+    const c1 = getUnitClass(p1).name;
+    const c2 = getUnitClass(p2).name;
+    const msg = `Classes locked! ${p1.name} (${c1}) vs ${p2.name} (${c2}) — Battle begins!`;
+    pushLog(`[Online] ${msg}`);
+    pushSystemChat(msg);
+  }
+
+  function applyLocalPlayerClass(classId) {
+    if (!isOnline() || !CLASS_ORDER_ONLINE.includes(classId)) return;
+    const side = net.localSide || "p1";
+    net.playerClasses[side] = classId;
+    net.classReady[side] = true;
+
+    if (isHost()) {
+      setUnitClass("p1", classId, { fromOnline: true, resetHp: true, silent: true });
+      net.lastSentSig = "";
+      if (areOnlineClassesReady()) {
+        announceClassesLockedIfReady();
+      } else {
+        pushLog(`[Online] ${state.units.p1.name} locked in their class (${PLAYER_CLASSES[classId].name}).`);
+      }
+      refreshReachable();
+      syncUI();
+      broadcastNetState(true);
+    } else if (isGuest()) {
+      setUnitClass("p2", classId, { fromOnline: true, resetHp: true, silent: true });
+      if (net.conn && net.conn.open) {
+        try { net.conn.send({ type: "SET_CLASS", classId }); } catch (_) {}
+      }
+      refreshReachable();
+      syncUI();
     }
   }
 
@@ -9428,13 +10112,22 @@
     net.unreadChat = 0;
     net.namePromptOpen = false;
     net.namePromptAfter = null;
+    net.classPromptOpen = false;
+    net.classPromptAfter = null;
+    net.classPendingId = null;
+    net.classReady = { p1: false, p2: false };
+    net.playerClasses = { p1: null, p2: null };
     net.playerNames = { p1: "Player 1", p2: "Player 2" };
+    state.selectedClasses = { p1: "tester", p2: "tester" };
     state.units.p1.name = "Player 1";
     state.units.p2.name = "Player 2";
+    setUnitClass("p1", "tester", { fromOnline: true, resetHp: true, silent: true });
+    setUnitClass("p2", "tester", { fromOnline: true, resetHp: true, silent: true });
     net.lastSentSig = "";
     net.guestGlide = { p1: null, p2: null };
     if (chatOverlayEl) { chatOverlayEl.classList.remove("open"); chatOverlayEl.setAttribute("aria-hidden", "true"); }
     if (nameOverlayEl) { nameOverlayEl.classList.remove("open"); nameOverlayEl.setAttribute("aria-hidden", "true"); }
+    if (classOverlayEl) { classOverlayEl.classList.remove("open"); classOverlayEl.setAttribute("aria-hidden", "true"); }
     pushLog("[Online] Returned to Local Hot-Seat mode.");
     refreshReachable();
     syncUI();
@@ -9466,6 +10159,11 @@
     net.matchStarted = false;
     net.chatMessages = [];
     net.unreadChat = 0;
+    net.classPromptOpen = false;
+    net.classPromptAfter = null;
+    net.classPendingId = null;
+    net.classReady = { p1: false, p2: false };
+    net.playerClasses = { p1: null, p2: null };
     net.playerNames = { p1: sanitizePlayerName(net.savedMyName, "Player 1"), p2: "Player 2" };
     net.lastSentSig = "";
 
@@ -9508,6 +10206,21 @@
           pushSystemChat(`${clean} is ready as Player 2.`);
           syncUI();
           broadcastNetState(true);
+        } else if (data.type === "SET_CLASS") {
+          if (CLASS_ORDER_ONLINE.includes(data.classId) && !net.matchStarted) {
+            net.playerClasses.p2 = data.classId;
+            net.classReady.p2 = true;
+            setUnitClass("p2", data.classId, { fromOnline: true, resetHp: true, silent: true });
+            net.lastSentSig = "";
+            if (areOnlineClassesReady()) {
+              announceClassesLockedIfReady();
+            } else {
+              pushLog(`[Online] ${state.units.p2.name} locked in their class!`);
+            }
+            refreshReachable();
+            syncUI();
+            broadcastNetState(true);
+          }
         }
       });
       conn.on("close", () => {
@@ -9554,6 +10267,11 @@
     net.errorMsg = "";
     net.chatMessages = [];
     net.unreadChat = 0;
+    net.classPromptOpen = false;
+    net.classPromptAfter = null;
+    net.classPendingId = null;
+    net.classReady = { p1: false, p2: false };
+    net.playerClasses = { p1: null, p2: null };
     net.playerNames = { p1: "Player 1", p2: sanitizePlayerName(net.savedMyName, "Player 2") };
     net.lastSentSig = "";
     exitAdminBoardModes();
@@ -9738,6 +10456,18 @@
       }
 
       if (!net.matchStarted) {
+        const clsCard = document.createElement("div");
+        clsCard.className = "mp-card";
+        const myCls = net.classReady.p1 && net.playerClasses.p1 ? PLAYER_CLASSES[net.playerClasses.p1].name : "Not Selected";
+        clsCard.innerHTML = `<div class="mp-card-title">Your Class (Player 1): ${myCls}</div>`;
+        const clsBtn = document.createElement("button");
+        clsBtn.type = "button";
+        clsBtn.className = "mp-btn info";
+        clsBtn.textContent = net.classReady.p1 ? "Change Class" : "Select Your Class";
+        clsBtn.addEventListener("click", () => openClassModal("show_mp"));
+        clsCard.appendChild(clsBtn);
+        body.appendChild(clsCard);
+
         const turnCard = document.createElement("div");
         turnCard.className = "mp-card";
         turnCard.innerHTML = `<div class="mp-card-title">Who Takes the First Move?</div>`;
@@ -9839,6 +10569,20 @@
     tipCard.appendChild(tipSub);
     body.appendChild(tipCard);
 
+    if (!net.matchStarted) {
+      const gClsCard = document.createElement("div");
+      gClsCard.className = "mp-card";
+      const myCls = net.classReady.p2 && net.playerClasses.p2 ? PLAYER_CLASSES[net.playerClasses.p2].name : "Not Selected";
+      gClsCard.innerHTML = `<div class="mp-card-title">Your Class (Player 2): ${myCls}</div>`;
+      const gClsBtn = document.createElement("button");
+      gClsBtn.type = "button";
+      gClsBtn.className = "mp-btn info";
+      gClsBtn.textContent = net.classReady.p2 ? "Change Class" : "Select Your Class";
+      gClsBtn.addEventListener("click", () => openClassModal(null));
+      gClsCard.appendChild(gClsBtn);
+      body.appendChild(gClsCard);
+    }
+
     const gRow = document.createElement("div");
     gRow.className = "mp-row";
     if (net.status === "error") {
@@ -9922,7 +10666,8 @@
       e.preventDefault();
       const inp = document.getElementById("name-input");
       applyLocalPlayerName(inp ? inp.value : "");
-      closeNameModal();
+      const after = closeNameModal(true);
+      openClassModal(after);
     });
   }
 
@@ -9977,6 +10722,15 @@
     btnAnimate.classList.toggle("active", state.animate);
     btnAnimate.textContent = `Anim: ${state.animate ? "ON" : "OFF"}`;
   });
+
+  const btnReachable = document.getElementById("btn-reachable");
+  if (btnReachable) {
+    btnReachable.addEventListener("click", () => {
+      state.showReachable = !state.showReachable;
+      btnReachable.classList.toggle("active", state.showReachable);
+      btnReachable.textContent = `Reachable Spaces: ${state.showReachable ? "ON" : "OFF"}`;
+    });
+  }
 
   const onViewportResize = () => {
     resizeMatrix();
