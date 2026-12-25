@@ -1,0 +1,7541 @@
+(function () {
+  "use strict";
+
+  const ROWS = ["A", "B", "C", "D", "E"];
+  const COLS = ["1", "2", "3", "4", "5"];
+  const GRID_SIZE = 5;
+
+  // Movement Point math in integer half-points (1.0 MP = 2, 1.5 MP = 3, Max accrued 9 MP = 18)
+  const MAX_MP_HALF = 18;
+  const CARDINAL_COST = 2;
+  const DIAGONAL_COST = 3;
+
+  // Entity stat rankings (1..5; default 3 -> 720 HP, +2 MP/turn, 2 cards downloaded/turn)
+  // TGH: starts at 360 HP at rank 1, +180 HP per additional rank (360, 540, 720, 900, 1080)
+  // MBL: starts at 1.0 MP/turn at rank 1, +0.5 MP per additional rank (1, 1.5, 2, 2.5, 3)
+  // TAC: starts at 1.0 card downloaded/turn at rank 1, +0.5 per additional rank (.5 grants +1 card on the next turn)
+  // Abyss DMG (Void Space end-of-turn): starts at 90 at rank 1 TGH, +45 per additional rank (25% Max HP)
+  const STAT_RANK_MAX = 5;
+  const TGH_MAX_HP = { 1: 360, 2: 540, 3: 720, 4: 900, 5: 1080 };
+  const MBL_MP_GAIN_HALF = { 1: 2, 2: 3, 3: 4, 4: 5, 5: 6 };
+  const TAC_DL_HALF = { 1: 2, 2: 3, 3: 4, 4: 5, 5: 6 };
+  const TGH_ABYSS_DMG = { 1: 90, 2: 135, 3: 180, 4: 225, 5: 270 };
+  const LAVA_DMG = 30;
+  const STORAGE_KEY = "project_last_hope_battlefield_v1";
+
+  // Battle Card catalog, Hand & Deck capacity
+  // Reaction defending stats: COUNTER -> TAC (with RAPID/GUARD/CRUSH triangle), DODGE -> MBL, BLOCK -> TGH
+  const DECK_MAX_SIZE = 30;
+  const HAND_MAX_SIZE = 5;
+  const STARTING_DECK = [
+    "solar_fangs", "solar_fangs", "solar_fangs",
+    "solar_edge", "solar_edge", "solar_edge",
+    "solar_palm", "solar_palm", "solar_palm",
+    "quick_step", "quick_step", "quick_step",
+    "brace_for_impact", "brace_for_impact", "brace_for_impact",
+    "quick_draw", "quick_draw",
+    "card_return", "card_return",
+    "emergency_recall", "emergency_recall"
+  ];
+  const BATTLE_CARDS = {
+    solar_fangs: {
+      id: "solar_fangs",
+      name: "Solar Fangs",
+      kind: "melee",
+      lungeHalf: 4, // Lunging: up to 2px (2.0 MP) free move into target's space
+      reactionKind: "COUNTER",
+      counterStyle: "RAPID",
+      statKey: "mbl",
+      statLabel: "MBL",
+      baseDmg: 25,
+      perStat: 25
+    },
+    solar_edge: {
+      id: "solar_edge",
+      name: "Solar Edge",
+      kind: "melee",
+      lungeHalf: 4,
+      reactionKind: "COUNTER",
+      counterStyle: "GUARD",
+      statKey: "tac",
+      statLabel: "TAC",
+      baseDmg: 25,
+      perStat: 25
+    },
+    solar_palm: {
+      id: "solar_palm",
+      name: "Solar Palm",
+      kind: "melee",
+      lungeHalf: 4,
+      reactionKind: "COUNTER",
+      counterStyle: "CRUSH",
+      statKey: "tgh",
+      statLabel: "TGH",
+      baseDmg: 25,
+      perStat: 25
+    },
+    quick_step: {
+      id: "quick_step",
+      name: "Quick Step",
+      kind: "movement",
+      reactionKind: "DODGE",
+      defStatKey: "mbl",
+      defStatLabel: "MBL"
+    },
+    brace_for_impact: {
+      id: "brace_for_impact",
+      name: "Brace for Impact",
+      kind: "defense",
+      reactionKind: "BLOCK",
+      defStatKey: "tgh",
+      defStatLabel: "TGH",
+      baseBlock: 25,
+      perStat: 25
+    },
+    quick_draw: {
+      id: "quick_draw",
+      name: "Quick Draw",
+      kind: "utility",
+      reactionKind: "UTILITY"
+    },
+    card_return: {
+      id: "card_return",
+      name: "Card Return",
+      kind: "retrieval",
+      isRetrieval: true,
+      reactionKind: null
+    },
+    emergency_recall: {
+      id: "emergency_recall",
+      name: "Emergency Recall",
+      kind: "retrieval",
+      isRetrieval: true,
+      reactionKind: "RECALL"
+    }
+  };
+
+  // Exact Probability (PRB) chart for 1d8 defender reaction rolls (-4 to +4)
+  const PRB_CHART = {
+    "-4": { safeMin: 7, reroll: null },
+    "-3": { safeMin: 7, reroll: 6 },
+    "-2": { safeMin: 6, reroll: null },
+    "-1": { safeMin: 6, reroll: 5 },
+    "0":  { safeMin: 5, reroll: null },
+    "1":  { safeMin: 5, reroll: 4 },
+    "2":  { safeMin: 4, reroll: null },
+    "3":  { safeMin: 4, reroll: 3 },
+    "4":  { safeMin: 3, reroll: null }
+  };
+
+  function formatPrb(prb) {
+    if (prb === 0) return "PRB=0";
+    return prb > 0 ? `PRB+${prb}` : `PRB${prb}`;
+  }
+
+  function prbRuleText(prb) {
+    const clamped = Math.max(-4, Math.min(4, prb));
+    const entry = PRB_CHART[String(clamped)];
+    const safeStr = `Safe: ${entry.safeMin}-8`;
+    return entry.reroll !== null ? `${safeStr} · Reroll ${entry.reroll}` : `${safeStr} · No Reroll`;
+  }
+
+  function counterStyleAdvantage(defStyle, atkStyle) {
+    if (defStyle === atkStyle) return 0;
+    if (
+      (defStyle === "CRUSH" && atkStyle === "GUARD") ||
+      (defStyle === "GUARD" && atkStyle === "RAPID") ||
+      (defStyle === "RAPID" && atkStyle === "CRUSH")
+    ) {
+      return 2;
+    }
+    return -2;
+  }
+
+  function effectiveStat(entity, statKey) {
+    const base = entity.stats[statKey] || 1;
+    if (statKey === "mbl" && entity.mblPenalty > 0) {
+      return Math.max(1, base - entity.mblPenalty);
+    }
+    return base;
+  }
+
+  function calcAbyssDamage(entity) {
+    const tgh = effectiveStat(entity, "tgh");
+    return TGH_ABYSS_DMG[tgh] || (90 + 45 * Math.max(0, tgh - 1));
+  }
+
+  function isOnTileType(entity, type) {
+    return tileAt(entity.row, entity.col) === type;
+  }
+
+  function effectiveDefenseBuff(entity) {
+    if (!entity.defenseBuff) return 0;
+    return isOnTileType(entity, "metal") ? entity.defenseBuff * 2 : entity.defenseBuff;
+  }
+
+  // Compute defender's PRB for ANY Reaction card:
+  // COUNTER -> Defender TAC + Style triangle (±2/0) (+2 PRB if standing on Training Mat)
+  // DODGE   -> Defender MBL (+2 PRB if standing in Fog Space)
+  // BLOCK   -> Defender TGH (+2 PRB if standing on Reinforced Tile)
+  function computeReactionPrb(attacker, atkCard, defender, defCard) {
+    const atkStatVal = effectiveStat(attacker, atkCard.statKey);
+    let defStatKey = "tac";
+    let defStatLabel = "TAC";
+    let styleAdv = 0;
+    let tileBonus = 0;
+    let tileBonusLabel = "";
+
+    if (defCard.reactionKind === "COUNTER") {
+      defStatKey = "tac";
+      defStatLabel = "TAC";
+      styleAdv = counterStyleAdvantage(defCard.counterStyle, atkCard.counterStyle);
+      if (isOnTileType(defender, "training_mat")) {
+        tileBonus = 2;
+        tileBonusLabel = "Training Mat (+2)";
+      }
+    } else if (defCard.reactionKind === "DODGE") {
+      defStatKey = "mbl";
+      defStatLabel = "MBL";
+      if (isOnTileType(defender, "mist")) {
+        tileBonus = 2;
+        tileBonusLabel = "Fog Space (+2)";
+      }
+    } else if (defCard.reactionKind === "BLOCK") {
+      defStatKey = "tgh";
+      defStatLabel = "TGH";
+      if (isOnTileType(defender, "metal")) {
+        tileBonus = 2;
+        tileBonusLabel = "Reinforced (+2)";
+      }
+    }
+
+    const defStatVal = effectiveStat(defender, defStatKey);
+    const statDiff = defStatVal - atkStatVal;
+    const prb = Math.max(-4, Math.min(4, statDiff + styleAdv + tileBonus));
+    return {
+      atkStatVal,
+      defStatVal,
+      defStatLabel,
+      statDiff,
+      styleAdv,
+      tileBonus,
+      tileBonusLabel,
+      prb,
+      rule: PRB_CHART[String(prb)]
+    };
+  }
+
+  function calcCardDamage(card, user) {
+    return card.baseDmg + card.perStat * effectiveStat(user, card.statKey);
+  }
+
+  function calcBaseBlockPower(card, defender) {
+    return card.baseBlock + card.perStat * effectiveStat(defender, "tgh");
+  }
+
+  // Normal pre-emptive defense power (gets 2x boost on Reinforced Tile)
+  function calcBlockPower(card, defender) {
+    const base = calcBaseBlockPower(card, defender);
+    return isOnTileType(defender, "metal") ? base * 2 : base;
+  }
+
+  // Reaction BLOCK power (Reinforced Tile grants +2 PRB on reaction instead of 2x power)
+  function calcReactionBlockPower(card, defender) {
+    return calcBaseBlockPower(card, defender);
+  }
+
+  function handCardId(entry) {
+    return typeof entry === "string" ? entry : (entry && entry.id) || null;
+  }
+
+  function handCopyKind(entry) {
+    return typeof entry === "string" ? null : (entry && entry.copyKind) || null;
+  }
+
+  function copyTagPillHtml(copyKind) {
+    if (copyKind === "illusory") return `<span class="card-tag-pill tag-illusory">ILLUSORY</span>`;
+    if (copyKind === "practice") return `<span class="card-tag-pill tag-practice">PRACTICE · REACT ONLY</span>`;
+    return "";
+  }
+
+  function cardTagsHtml(card) {
+    if (card.kind === "melee") {
+      const lungeTag = card.lungeHalf > 0 ? `<span class="card-tag-pill tag-lunge">LUNGING</span>` : "";
+      return `
+        <div class="card-tags-row">
+          <span class="card-tag-pill">MELEE</span>
+          ${lungeTag}
+          <span class="card-tag-pill style-${card.counterStyle.toLowerCase()}">COUNTER (${card.counterStyle})</span>
+        </div>`;
+    }
+    if (card.id === "quick_step") {
+      return `
+        <div class="card-tags-row">
+          <span class="card-tag-pill tag-move">MOVEMENT</span>
+          <span class="card-tag-pill tag-dodge">DODGE</span>
+        </div>`;
+    }
+    if (card.id === "quick_draw") {
+      return `
+        <div class="card-tags-row">
+          <span class="card-tag-pill tag-utility">UTILITY</span>
+          <span class="card-tag-pill tag-instant">INSTANT</span>
+        </div>`;
+    }
+    if (card.id === "card_return") {
+      return `
+        <div class="card-tags-row">
+          <span class="card-tag-pill tag-retrieval">RETRIEVAL</span>
+          <span class="card-tag-pill tag-disc-count" style="margin-left:0">DECK +2</span>
+        </div>`;
+    }
+    if (card.id === "emergency_recall") {
+      return `
+        <div class="card-tags-row">
+          <span class="card-tag-pill tag-retrieval">RETRIEVAL</span>
+          <span class="card-tag-pill tag-instant">INSTANT</span>
+        </div>`;
+    }
+    return `
+      <div class="card-tags-row">
+        <span class="card-tag-pill tag-block">BLOCK</span>
+      </div>`;
+  }
+
+  function makeEntity(id, name, role, row, col, stats = { tgh: 3, mbl: 3, tac: 3 }) {
+    const maxHp = TGH_MAX_HP[stats.tgh] || 720;
+    return {
+      id,
+      name,
+      role,
+      row,
+      col,
+      stats: { ...stats },
+      hp: maxHp,
+      maxHp,
+      mpHalf: 0,
+      defenseBuff: 0,
+      lastMoveDir: null,      // { dr, dc } of most recent step into current space (used by Ice Tile slide)
+      mblSlowPending: false,
+      mblSlowSource: null,    // "Ocean" | "Ice" | null
+      mblPenalty: 0,
+      mblPenaltySource: null, // "Ocean" | "Ice" | null
+      turnStartDlCarryHalf: 0,
+      dlCarryHalf: 0,         // .5 carry-over (+1 card downloadable on the next turn)
+      dlBudget: 0,            // cards downloadable on current turn
+      deck: [...STARTING_DECK],
+      hand: [],
+      stagedDownloads: [], // indices into deck; toggleable until End Turn locks them in
+      downloading: [],     // locked-in cardIds arriving at start of next turn
+      discard: []
+    };
+  }
+
+  function tacDownloadRateHalf(entity) {
+    return TAC_DL_HALF[effectiveStat(entity, "tac")] || 4;
+  }
+
+  function beginTurnDownloadBudget(entity) {
+    entity.turnStartDlCarryHalf = entity.dlCarryHalf;
+    const totalHalf = entity.turnStartDlCarryHalf + tacDownloadRateHalf(entity);
+    entity.dlBudget = Math.floor(totalHalf / 2);
+    entity.dlCarryHalf = totalHalf % 2;
+  }
+
+  function recomputeCurrentTurnDownloadBudget(entity) {
+    const totalHalf = entity.turnStartDlCarryHalf + tacDownloadRateHalf(entity);
+    entity.dlBudget = Math.floor(totalHalf / 2);
+    entity.dlCarryHalf = totalHalf % 2;
+    if (entity.stagedDownloads.length > entity.dlBudget) {
+      entity.stagedDownloads = entity.stagedDownloads.slice(0, entity.dlBudget);
+    }
+  }
+
+  function formatTacRateText(tacRank) {
+    const half = TAC_DL_HALF[tacRank] || 4;
+    const base = Math.floor(half / 2);
+    return half % 2 === 1
+      ? `${formatMp(half)}/turn (${base} cards, +1 every other turn)`
+      : `${base} card${base === 1 ? "" : "s"}/turn`;
+  }
+
+  function entityMpGainHalf(entity) {
+    return MBL_MP_GAIN_HALF[effectiveStat(entity, "mbl")] || 4;
+  }
+
+  function earnTurnMp(entity) {
+    const before = entity.mpHalf;
+    entity.mpHalf = Math.min(MAX_MP_HALF, entity.mpHalf + entityMpGainHalf(entity));
+    return entity.mpHalf - before;
+  }
+
+  const DEFAULT_GRID = [
+    ["concrete", "concrete", "concrete", "concrete", "concrete"],
+    ["concrete", "concrete", "concrete", "concrete", "concrete"],
+    ["concrete", "concrete", "concrete", "concrete", "concrete"],
+    ["concrete", "concrete", "concrete", "concrete", "concrete"],
+    ["concrete", "concrete", "concrete", "concrete", "concrete"]
+  ];
+
+  // All 20 tiles from the reference sheet (in palette order)
+  const TILE_ORDER = [
+    "concrete", "earth",
+    "cracked",  "ash",
+    "void",     "sand",
+    "metal",    "glass",
+    "cloud",    "coal",
+    "ocean",    "lava",
+    "ice",      "magnet",
+    "thin_ice", "circuit",
+    "bounce",   "fan",
+    "mist",     "dark",
+    "training_mat",
+    "cracked_crumbling", "thin_ice_crumbling"
+  ];
+
+  const TILE_META = {
+    concrete: { label: "Concrete Tile",   short: "Concrete" },
+    cracked:  { label: "Cracked Tile",    short: "Cracked" },
+    void:     { label: "Void Space",      short: "Void" },
+    metal:    { label: "Reinforced Tile", short: "Reinforced" },
+    cloud:    { label: "Cloud Tile",      short: "Cloud" },
+    ocean:    { label: "Ocean Space",     short: "Ocean" },
+    ice:      { label: "Ice Tile",        short: "Ice" },
+    thin_ice: { label: "Thin Ice Tile",   short: "Thin Ice" },
+    bounce:   { label: "Bounce Tile",     short: "Bounce" },
+    mist:     { label: "Fog Space",       short: "Fog" },
+    earth:    { label: "Earth Tile",      short: "Earth" },
+    ash:      { label: "Ash Tile",        short: "Ash" },
+    sand:     { label: "Sand Tile",       short: "Sand" },
+    glass:    { label: "Glass Tile",      short: "Glass" },
+    coal:     { label: "Coal Tile",       short: "Coal" },
+    lava:     { label: "Lava Tile",       short: "Lava" },
+    magnet:   { label: "Magnet Tile",     short: "Magnet" },
+    circuit:  { label: "Circuit Tile",    short: "Circuit" },
+    fan:      { label: "Fan Tile",        short: "Fan" },
+    dark:     { label: "Dark Tile",       short: "Dark" },
+    training_mat: { label: "Training Mat", short: "Train Mat" },
+    cracked_crumbling:  { label: "Crumbling Cracked",  short: "Crum. Cracked" },
+    thin_ice_crumbling: { label: "Crumbling Thin Ice", short: "Crum. Thin Ice" },
+    half:     { label: "Half Space",      short: "Half (+0.5)" }
+  };
+
+  const TILE_DESCRIPTIONS = {
+    concrete: "When destroyed, becomes a Cracked Tile.",
+    cracked:  "If a player starts their turn on this tile, it begins crumbling and becomes a Void Space after 2 rounds.",
+    void:     "Walkable, but ending your turn here deals Abyss damage (90 at 1 TGH, +45 per additional TGH). Only moving and downloading are allowed while standing on a Void Space.",
+    metal:    "While standing on a Reinforced Tile: BLOCK reactions gain +2 PRB; normal pre-emptive defense actions gain 2× Defense Power.",
+    cloud:    "To be announced.",
+    ocean:    "MBL -1 on turn start.",
+    ice:      "MBL -1 on turn start. End turn here and slide over 1 space!",
+    thin_ice: "End turn here and slide over 1 space! If a player starts their turn on this tile, it begins crumbling and becomes an Ocean Space after 2 rounds.",
+    bounce:   "To be announced.",
+    mist:     "While standing in a Fog Space: DODGE reactions gain +2 PRB. Using a Movement card as a normal action creates an Illusory Copy in Hand (lasts until used; vanishes instead of going to Discard).",
+    earth:    "To be announced.",
+    ash:      "To be announced.",
+    sand:     "To be announced.",
+    glass:    "To be announced.",
+    coal:     "To be announced.",
+    lava:     "Take 30 damage when stepping onto a Lava Tile, and when starting your turn on one.",
+    magnet:   "Pulls any unit that ends their turn cardinally adjacent into this space (choose which if adjacent to multiple; ignored if already on a Magnet Tile).",
+    circuit:  "To be announced.",
+    fan:      "To be announced.",
+    dark:     "To be announced.",
+    training_mat: "While standing on a Training Mat: COUNTER reactions gain +2 PRB. If a COUNTER reaction fails here, gain a temporary Practice Copy in Hand (Reaction-only; vanishes on use).",
+    cracked_crumbling:  "[Test] Places a Cracked Tile already crumbling (2R → Void Space).",
+    thin_ice_crumbling: "[Test] Places a Thin Ice Tile already crumbling (2R → Ocean Space).",
+    half:     "Non-standable spacer showing that moving diagonally across it costs an extra +0.5 MP (+0.5px)."
+  };
+
+  function loadPersistedBattlefield() {
+    const fallback = {
+      grid: DEFAULT_GRID.map((r) => [...r]),
+      spawns: { p1: { row: 1, col: 0 }, p2: { row: 3, col: 4 } }
+    };
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (!raw) return fallback;
+      const parsed = JSON.parse(raw);
+      const validGrid = Array.isArray(parsed.grid) && parsed.grid.length === GRID_SIZE &&
+        parsed.grid.every((row) => Array.isArray(row) && row.length === GRID_SIZE && row.every((k) => Boolean(TILE_META[k]) && k !== "half"));
+      const validSpawn = (s) => s && Number.isInteger(s.row) && Number.isInteger(s.col) && s.row >= 0 && s.row < GRID_SIZE && s.col >= 0 && s.col < GRID_SIZE;
+      return {
+        grid: validGrid ? parsed.grid.map((r) => [...r]) : fallback.grid,
+        spawns: (parsed.spawns && validSpawn(parsed.spawns.p1) && validSpawn(parsed.spawns.p2))
+          ? { p1: { row: parsed.spawns.p1.row, col: parsed.spawns.p1.col }, p2: { row: parsed.spawns.p2.row, col: parsed.spawns.p2.col } }
+          : fallback.spawns
+      };
+    } catch (e) {
+      return fallback;
+    }
+  }
+
+  function savePersistedBattlefield() {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        grid: state.baseGrid,
+        spawns: state.spawns
+      }));
+    } catch (e) {
+      // ignore storage quota/privacy restrictions
+    }
+  }
+
+  const initialSaved = loadPersistedBattlefield();
+
+  const CELL = 32;
+  const HALF_DIAM = 16;
+  const LAVA_FRAMES = 24;
+  const COAL_FRAMES = 10;
+  const CIRCUIT_FRAMES = 20;
+  const MAGNET_FRAMES = 32;
+  const OCEAN_FRAMES = 28;
+  const MIST_FRAMES = 24;
+  const FAN_FRAMES = 16;
+  const DARK_FRAMES = 32;
+  const CLOUD_FRAMES = 32;
+  const SAND_FRAMES = 32;
+  const EARTH_FRAMES = 24;
+
+  const BOARD_PAD = 18;
+  const HALF_OVERHANG = HALF_DIAM / 2;
+  const NATIVE_BOARD_W = GRID_SIZE * CELL + HALF_DIAM;
+  const NATIVE_BOARD_H = GRID_SIZE * CELL + HALF_DIAM;
+  const ORIGIN_X = BOARD_PAD + HALF_OVERHANG;
+  const ORIGIN_Y = BOARD_PAD + HALF_OVERHANG;
+  const LOGICAL_W = NATIVE_BOARD_W + BOARD_PAD * 2;
+  const LOGICAL_H = NATIVE_BOARD_H + BOARD_PAD * 2;
+
+  const state = {
+    battlefieldName: "The Battlefield",
+    baseGrid: initialSaved.grid.map((row) => [...row]),
+    grid: initialSaved.grid.map((row) => [...row]),
+    spawns: {
+      p1: { ...initialSaved.spawns.p1 },
+      p2: { ...initialSaved.spawns.p2 }
+    },
+    crumbleTimers: new Map(), // "r,c" -> { row, col, roundsLeft, target, source }
+    roundCount: 0,
+    turnNumber: 1,
+    activeSide: "p1", // "p1" | "p2"
+    winnerId: null,
+    busy: false,
+    modalMode: null, // null | "deck" | "hand" | "discard" | "quick_draw" | "card_return" | "emergency_recall"
+    quickDrawHandIndex: null,
+    quickDrawFromRecall: null, // { source, discardIdx } when Quick Draw is played via Emergency Recall
+    retrievalSource: null, // { mode: "hand", handIdx } | { mode: "quick_draw", qdHandIdx, deckIdx }
+    returnSelectedIndices: [],
+    statsEditorUnitId: null, // null | "p1" | "p2"
+    mapEditorOpen: false,
+    editorBrush: "concrete",
+    isPainting: false,
+    spawnEditMode: null, // null | "select_unit" | "select_tile"
+    spawnEditUnitId: null, // null | "p1" | "p2"
+    customStats: {
+      p1: { tgh: 3, mbl: 3, tac: 3 },
+      p2: { tgh: 3, mbl: 3, tac: 3 }
+    },
+    quickStepActive: false,
+    quickStepHandIndex: null,
+    quickStepDeckIndex: null,
+    quickStepQuickDrawHandIndex: null,
+    quickStepRecallInfo: null, // { source, discardIdx, qdDeckIdx } when Quick Step is launched via Emergency Recall
+    hasAttackedThisTurn: false, // locks normal Brace for Impact once an attack card is used this turn
+    pendingAttack: null,
+    units: {
+      p1: makeEntity("p1", "Player 1", "P1", 1, 0),
+      p2: makeEntity("p2", "Player 2", "P2", 3, 4)
+    },
+    hoveredTile: null,
+    inspectedTile: { row: 1, col: 0 },
+    touchPendingMove: null, // { row, col } for 2-tap move confirmation on touch devices only
+    touchEntityTooltipId: null, // unitId toggled open via tap on touch devices
+    reachable: new Map(),
+    activePathAnim: null,
+    magnetBeam: null,
+    magnetChoice: null, // { unitId, options: [{row,col}...], onComplete }
+    hitFx: null, // { row, col, dmg, cardName, framesLeft, maxFrames }
+    showCoords: false,
+    animate: true,
+    viewMode: "2d",   // "2d" | "side" | "se"
+    projMode: "persp", // "persp" | "ortho"
+    tick: 0,
+    log: [],
+    timers: []
+  };
+
+  const tileAt = (row, col) => state.grid[row][col];
+  const opponentIdOf = (id) => (id === "p1" ? "p2" : "p1");
+  const areSharingSpace = () =>
+    state.units.p1.row === state.units.p2.row && state.units.p1.col === state.units.p2.col;
+  const isAdminBoardMode = () => state.mapEditorOpen || state.spawnEditMode !== null;
+
+  // ---------------------------------------------------------------------------
+  // Matrix code rain background (Green on P1 turn, Red on P2 turn)
+  // ---------------------------------------------------------------------------
+  const matrixCanvas = document.getElementById("matrix-bg");
+  const mctx = matrixCanvas.getContext("2d");
+  const gameScreenEl = document.getElementById("game-screen");
+  const tooltipEl = document.getElementById("entity-tooltip");
+  const cursorTooltipEl = document.getElementById("cursor-tooltip");
+  const deckOverlayEl = document.getElementById("deck-overlay");
+  const reactOverlayEl = document.getElementById("react-overlay");
+  const reactModalEl = document.getElementById("react-modal");
+  const statsOverlayEl = document.getElementById("stats-overlay");
+  const statsModalEl = document.getElementById("stats-modal");
+  const victoryOverlayEl = document.getElementById("victory-overlay");
+  const deckInspectBarEl = document.getElementById("deck-inspect-bar");
+  const inspectorDescEl = document.getElementById("inspector-desc");
+  const adminConsoleEl = document.getElementById("admin-console");
+  const mobileAdminToggleEl = document.getElementById("mobile-admin-toggle");
+  const isCardModalOpen = () => state.modalMode !== null;
+  const isMobileViewport = () => window.innerWidth <= 900;
+  let lastPointerType = "mouse";
+  let touchNoteTimer = null;
+  const isAnyModalOpen = () => isCardModalOpen() || state.statsEditorUnitId !== null;
+
+  const CODE_GLYPHS = "01{}[]()<>/=;:+*#&$@%0123456789ABCDEFabcdef_|-~^";
+  const MATRIX_FONT_SIZE = 13;
+  let matrixCols = [];
+  let matrixW = 0;
+  let matrixH = 0;
+
+  function randomGlyph() {
+    return CODE_GLYPHS[Math.floor(Math.random() * CODE_GLYPHS.length)];
+  }
+
+  function resizeMatrix() {
+    const rect = gameScreenEl.getBoundingClientRect();
+    matrixW = Math.max(320, Math.floor(rect.width));
+    matrixH = Math.max(320, Math.floor(rect.height));
+    matrixCanvas.width = matrixW;
+    matrixCanvas.height = matrixH;
+
+    const colSpacing = 18;
+    const count = Math.ceil(matrixW / colSpacing);
+    matrixCols = [];
+    for (let i = 0; i < count; i++) {
+      const len = 8 + Math.floor(Math.random() * 14);
+      const chars = Array.from({ length: len }, randomGlyph);
+      matrixCols.push({
+        x: i * colSpacing + 4,
+        y: Math.random() * (matrixH + len * MATRIX_FONT_SIZE) - len * MATRIX_FONT_SIZE,
+        speed: 0.45 + Math.random() * 0.85,
+        depth: 0.4 + Math.random() * 0.6,
+        chars,
+        mutateTimer: Math.floor(Math.random() * 20)
+      });
+    }
+  }
+
+  function renderMatrix(stepMotion) {
+    const isP2 = state.activeSide === "p2";
+    mctx.fillStyle = isP2 ? "#0c0203" : "#030a05";
+    mctx.fillRect(0, 0, matrixW, matrixH);
+
+    const grad = mctx.createRadialGradient(
+      matrixW * 0.65, matrixH * 0.5, 20,
+      matrixW * 0.65, matrixH * 0.5, Math.max(matrixW, matrixH) * 0.62
+    );
+    grad.addColorStop(0, isP2 ? "rgba(64, 10, 16, 0.42)" : "rgba(10, 46, 22, 0.35)");
+    grad.addColorStop(1, isP2 ? "rgba(10, 2, 3, 0)" : "rgba(2, 7, 3, 0)");
+    mctx.fillStyle = grad;
+    mctx.fillRect(0, 0, matrixW, matrixH);
+
+    mctx.font = `${MATRIX_FONT_SIZE}px ui-monospace, SFMono-Regular, Consolas, monospace`;
+    mctx.textAlign = "left";
+    mctx.textBaseline = "top";
+
+    for (let i = 0; i < matrixCols.length; i++) {
+      const col = matrixCols[i];
+      if (stepMotion) {
+        col.y += col.speed;
+        col.mutateTimer++;
+        if (col.mutateTimer >= 12) {
+          col.mutateTimer = 0;
+          col.chars[Math.floor(Math.random() * col.chars.length)] = randomGlyph();
+        }
+        if (col.y - col.chars.length * MATRIX_FONT_SIZE > matrixH + 20) {
+          col.y = -MATRIX_FONT_SIZE * (2 + Math.random() * 8);
+          col.speed = 0.45 + Math.random() * 0.85;
+        }
+      }
+
+      const len = col.chars.length;
+      for (let j = 0; j < len; j++) {
+        const cy = col.y - j * MATRIX_FONT_SIZE;
+        if (cy < -MATRIX_FONT_SIZE || cy > matrixH) continue;
+
+        const fade = (1 - j / len) * col.depth;
+        if (isP2) {
+          if (j === 0) mctx.fillStyle = `rgba(255, 196, 204, ${(0.76 * col.depth).toFixed(2)})`;
+          else if (j < 3) mctx.fillStyle = `rgba(255, 68, 88, ${(0.62 * fade).toFixed(2)})`;
+          else mctx.fillStyle = `rgba(204, 24, 44, ${(0.46 * fade).toFixed(2)})`;
+        } else {
+          if (j === 0) mctx.fillStyle = `rgba(170, 255, 200, ${(0.72 * col.depth).toFixed(2)})`;
+          else if (j < 3) mctx.fillStyle = `rgba(38, 255, 118, ${(0.58 * fade).toFixed(2)})`;
+          else mctx.fillStyle = `rgba(16, 196, 82, ${(0.42 * fade).toFixed(2)})`;
+        }
+        mctx.fillText(col.chars[j], col.x, cy);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Helpers
+  // ---------------------------------------------------------------------------
+  function formatMp(halfPts) {
+    const val = halfPts / 2;
+    return Number.isInteger(val) ? String(val) : val.toFixed(1);
+  }
+
+  function coordLabel(row, col) {
+    return ROWS[row] + COLS[col];
+  }
+
+  function tileKey(row, col) {
+    return `${row},${col}`;
+  }
+
+  function unitsAt(row, col) {
+    const list = [];
+    if (state.units.p1.row === row && state.units.p1.col === col) list.push(state.units.p1);
+    if (state.units.p2.row === row && state.units.p2.col === col) list.push(state.units.p2);
+    return list;
+  }
+
+  function findCardinalMagnets(row, col) {
+    if (tileAt(row, col) === "magnet") return [];
+    const cardinals = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+    const found = [];
+    for (let i = 0; i < cardinals.length; i++) {
+      const nr = row + cardinals[i][0];
+      const nc = col + cardinals[i][1];
+      if (nr >= 0 && nr < GRID_SIZE && nc >= 0 && nc < GRID_SIZE && tileAt(nr, nc) === "magnet") {
+        found.push({ row: nr, col: nc });
+      }
+    }
+    return found;
+  }
+
+  function getCardinalNeighbors(row, col) {
+    const dirs = [
+      { dr: -1, dc: 0, arrow: "↑" },
+      { dr:  1, dc: 0, arrow: "↓" },
+      { dr:  0, dc: -1, arrow: "←" },
+      { dr:  0, dc:  1, arrow: "→" }
+    ];
+    const list = [];
+    for (let i = 0; i < dirs.length; i++) {
+      const nr = row + dirs[i].dr;
+      const nc = col + dirs[i].dc;
+      if (nr >= 0 && nr < GRID_SIZE && nc >= 0 && nc < GRID_SIZE) {
+        list.push({ row: nr, col: nc, arrow: dirs[i].arrow });
+      }
+    }
+    return list;
+  }
+
+  // Half Space rule: exists iff bordered by >= 3 solid (non-hole) tiles/border walls.
+  // Outer border walls count as solid, enabling all outer-edge Half Spaces;
+  // interior corners with >= 2 adjacent Holes (<= 2 non-hole tiles) vanish into Void.
+  function isHalfSpaceVoid(hr, hc) {
+    let solidNeighbors = 0;
+    const adj = [[hr - 1, hc - 1], [hr - 1, hc], [hr, hc - 1], [hr, hc]];
+    for (let i = 0; i < adj.length; i++) {
+      const r = adj[i][0], c = adj[i][1];
+      const inBounds = r >= 0 && r < GRID_SIZE && c >= 0 && c < GRID_SIZE;
+      if (!inBounds || tileAt(r, c) !== "void") {
+        solidNeighbors++;
+      }
+    }
+    return solidNeighbors <= 2;
+  }
+
+  function renderLog() {
+    const ul = document.getElementById("turn-log");
+    if (!ul) return;
+    ul.innerHTML = "";
+    state.log.forEach((msg) => {
+      const li = document.createElement("li");
+      li.textContent = msg;
+      ul.appendChild(li);
+    });
+  }
+
+  function pushLog(entry) {
+    state.log.unshift(entry);
+    if (state.log.length > 24) state.log.pop();
+    renderLog();
+  }
+
+  function scheduleTimeout(fn, ms) {
+    const id = setTimeout(() => {
+      state.timers = state.timers.filter((t) => t !== id);
+      fn();
+    }, ms);
+    state.timers.push(id);
+    return id;
+  }
+
+  function clearScheduledTimeouts() {
+    state.timers.forEach((id) => clearTimeout(id));
+    state.timers = [];
+  }
+
+  // ---------------------------------------------------------------------------
+  // Dijkstra movement range calculator (allows moving into opponent's space!)
+  // ---------------------------------------------------------------------------
+  const DIRS = [
+    [-1,  0, CARDINAL_COST], [ 1,  0, CARDINAL_COST],
+    [ 0, -1, CARDINAL_COST], [ 0,  1, CARDINAL_COST],
+    [-1, -1, DIAGONAL_COST], [-1,  1, DIAGONAL_COST],
+    [ 1, -1, DIAGONAL_COST], [ 1,  1, DIAGONAL_COST]
+  ];
+
+  function computeReachable(moverId) {
+    const mover = state.units[moverId];
+    const maxCost = mover.mpHalf;
+
+    const dist = new Map();
+    const prev = new Map();
+    const startKey = tileKey(mover.row, mover.col);
+    dist.set(startKey, 0);
+
+    const queue = [{ row: mover.row, col: mover.col, cost: 0 }];
+
+    while (queue.length > 0) {
+      queue.sort((a, b) => a.cost - b.cost);
+      const cur = queue.shift();
+      const curKey = tileKey(cur.row, cur.col);
+      if (cur.cost > dist.get(curKey)) continue;
+
+      for (let i = 0; i < DIRS.length; i++) {
+        const nr = cur.row + DIRS[i][0];
+        const nc = cur.col + DIRS[i][1];
+        const stepCost = DIRS[i][2];
+
+        if (nr < 0 || nr >= GRID_SIZE || nc < 0 || nc >= GRID_SIZE) continue;
+
+        const nextCost = cur.cost + stepCost;
+        if (nextCost > maxCost) continue;
+
+        const nKey = tileKey(nr, nc);
+        if (!dist.has(nKey) || nextCost < dist.get(nKey)) {
+          dist.set(nKey, nextCost);
+          prev.set(nKey, { row: cur.row, col: cur.col });
+          queue.push({ row: nr, col: nc, cost: nextCost });
+        }
+      }
+    }
+
+    const result = new Map();
+    dist.forEach((costHalf, key) => {
+      if (key === startKey) return;
+      const [r, c] = key.split(",").map(Number);
+      const path = [];
+      let trace = { row: r, col: c };
+      while (trace) {
+        path.unshift(trace);
+        trace = prev.get(tileKey(trace.row, trace.col));
+      }
+      result.set(key, { row: r, col: c, costHalf, path });
+    });
+
+    return result;
+  }
+
+  // Shortest pixel (px) distance path between two units up to maxHalfPts (1px = 2 half-pts, 1.5px = 3 half-pts).
+  // Used for Lunging melee attacks (2px = 4 half-pts, 0 MP cost).
+  function findLungePath(fromUnit, toUnit, maxHalfPts) {
+    if (fromUnit.row === toUnit.row && fromUnit.col === toUnit.col) {
+      return { costHalf: 0, path: [{ row: fromUnit.row, col: fromUnit.col }] };
+    }
+    const dist = new Map();
+    const prev = new Map();
+    const startKey = tileKey(fromUnit.row, fromUnit.col);
+    const goalKey = tileKey(toUnit.row, toUnit.col);
+    dist.set(startKey, 0);
+    const queue = [{ row: fromUnit.row, col: fromUnit.col, cost: 0 }];
+
+    while (queue.length > 0) {
+      queue.sort((a, b) => a.cost - b.cost);
+      const cur = queue.shift();
+      const curKey = tileKey(cur.row, cur.col);
+      if (cur.cost > dist.get(curKey)) continue;
+      if (curKey === goalKey) break;
+
+      for (let i = 0; i < DIRS.length; i++) {
+        const nr = cur.row + DIRS[i][0];
+        const nc = cur.col + DIRS[i][1];
+        const stepCost = DIRS[i][2];
+        if (nr < 0 || nr >= GRID_SIZE || nc < 0 || nc >= GRID_SIZE) continue;
+        const nextCost = cur.cost + stepCost;
+        if (nextCost > maxHalfPts) continue;
+        const nKey = tileKey(nr, nc);
+        if (!dist.has(nKey) || nextCost < dist.get(nKey)) {
+          dist.set(nKey, nextCost);
+          prev.set(nKey, { row: cur.row, col: cur.col });
+          queue.push({ row: nr, col: nc, cost: nextCost });
+        }
+      }
+    }
+
+    if (!dist.has(goalKey)) return null;
+    const path = [];
+    let trace = { row: toUnit.row, col: toUnit.col };
+    while (trace) {
+      path.unshift(trace);
+      trace = prev.get(tileKey(trace.row, trace.col));
+    }
+    return { costHalf: dist.get(goalKey), path };
+  }
+
+  function getMeleeStrikeInfo(attacker, target, card) {
+    if (attacker.row === target.row && attacker.col === target.col) {
+      return { canHit: true, isLunge: false, costHalf: 0, path: null };
+    }
+    if (card.lungeHalf > 0) {
+      const lunge = findLungePath(attacker, target, card.lungeHalf);
+      if (lunge) {
+        return { canHit: true, isLunge: true, costHalf: lunge.costHalf, path: lunge.path };
+      }
+    }
+    return { canHit: false, isLunge: false, costHalf: Infinity, path: null };
+  }
+
+  function refreshReachable() {
+    if (!state.busy && !state.winnerId && !state.pendingAttack && !state.quickStepActive && !isAdminBoardMode()) {
+      state.reachable = computeReachable(state.activeSide);
+    } else {
+      state.reachable = new Map();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Pixel-art sprite baker
+  // ---------------------------------------------------------------------------
+  function makeCanvas(w, h) {
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    return c;
+  }
+
+  function hexToRgb(hex) {
+    const n = parseInt(hex.slice(1), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  function setPx(data, w, x, y, rgb, a = 255) {
+    if (x < 0 || y < 0 || x >= w) return;
+    const i = (y * w + x) * 4;
+    data[i] = rgb[0];
+    data[i + 1] = rgb[1];
+    data[i + 2] = rgb[2];
+    data[i + 3] = a;
+  }
+
+  function octDist(x, y) { return Math.abs(x - 15.5) + Math.abs(y - 15.5); }
+  function isOctInside(x, y) { return octDist(x, y) <= 23; }
+  function isOctBorder(x, y) {
+    if (!isOctInside(x, y)) return false;
+    return x === 0 || y === 0 || x === CELL - 1 || y === CELL - 1 || octDist(x, y) >= 22.5;
+  }
+
+  function hash2D(x, y, seed = 0) {
+    let n = (x * 374761393 + y * 668265263 + seed * 1442695041) | 0;
+    n = (n ^ (n >> 13)) * 1274126177;
+    return ((n ^ (n >> 16)) >>> 0) / 4294967295;
+  }
+
+  function smoothNoise2D(x, y, scale, seed) {
+    const sx = x / scale, sy = y / scale;
+    const x0 = Math.floor(sx), y0 = Math.floor(sy);
+    const fx = sx - x0, fy = sy - y0;
+    const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy);
+    const a = hash2D(x0, y0, seed), b = hash2D(x0 + 1, y0, seed);
+    const c = hash2D(x0, y0 + 1, seed), d = hash2D(x0 + 1, y0 + 1, seed);
+    return (a + (b - a) * ux) * (1 - uy) + (c + (d - c) * ux) * uy;
+  }
+
+  const CONCRETE_PAL = [
+    hexToRgb("#464a50"), hexToRgb("#5c6068"), hexToRgb("#72767e"),
+    hexToRgb("#848890"), hexToRgb("#969aa2"), hexToRgb("#a5a9b1"),
+    hexToRgb("#b6bac2"), hexToRgb("#c9cdd4"), hexToRgb("#d8dce2")
+  ];
+
+  function concreteShadeRgb(v) {
+    if (v < 0.14) return CONCRETE_PAL[0];
+    if (v < 0.28) return CONCRETE_PAL[1];
+    if (v < 0.41) return CONCRETE_PAL[2];
+    if (v < 0.52) return CONCRETE_PAL[3];
+    if (v < 0.65) return CONCRETE_PAL[4];
+    if (v < 0.77) return CONCRETE_PAL[5];
+    if (v < 0.87) return CONCRETE_PAL[6];
+    if (v < 0.94) return CONCRETE_PAL[7];
+    return CONCRETE_PAL[8];
+  }
+
+  // Expansion Plaza poured-concrete slab shader (shared by Concrete & Cracked Concrete)
+  function sampleExpansionConcrete(x, y, weatheredShift = 0) {
+    const dx = x - 15.5, dy = y - 15.5, od = octDist(x, y);
+    const qx = x < 16 ? 0 : 1, qy = y < 16 ? 0 : 1;
+    const qIdx = qx * 2 + qy;
+    const qShift = qIdx === 0 ? 0.04 : qIdx === 3 ? -0.04 : (qx === 1 ? 0.015 : -0.015);
+    const brush = (y & 1) ? 0.022 : -0.018;
+    const seed = 37 + qx * 5 + qy * 13;
+
+    const mottle = (smoothNoise2D(x, y, 6.0, seed) - 0.5) * 0.17;
+    const fine = (hash2D(x, y, seed + 31) - 0.5) * 0.11;
+    const pore = hash2D(x, y, seed + 79) < 0.032 ? -0.14 : (hash2D(x, y, seed + 97) > 0.972 ? 0.10 : 0);
+    const dirLight = ((15.5 - x) + (15.5 - y)) * 0.0042;
+    let v = 0.58 + weatheredShift + mottle + fine + pore + dirLight + qShift + brush;
+
+    const tl1 = (x === 1 || y === 1 || (od >= 21.5 && x + y < 31));
+    const br1 = (x === CELL - 2 || y === CELL - 2 || (od >= 21.5 && x + y >= 31));
+    if (tl1) return concreteShadeRgb(((x === 1 && y <= 14) || (y === 1 && x <= 14) ? 0.96 : 0.89) + weatheredShift);
+    if (br1) return concreteShadeRgb(((x === CELL - 2 && y >= 17) || (y === CELL - 2 && x >= 17) ? 0.19 : 0.30) + weatheredShift);
+    const tl2 = (x === 2 || y === 2 || (od >= 20.5 && x + y < 31));
+    const br2 = (x === CELL - 3 || y === CELL - 3 || (od >= 20.5 && x + y >= 31));
+    if (tl2) return concreteShadeRgb(Math.min(0.86, v + 0.18));
+    if (br2) return concreteShadeRgb(Math.max(0.28, v - 0.17));
+
+    if (x === 15 || y === 15) return concreteShadeRgb(0.16);
+    if (x === 16 || y === 16) return concreteShadeRgb(0.87 + weatheredShift);
+    if (x === 14 || y === 14) v -= 0.13;
+    if (Math.abs(dx) <= 2.2 && Math.abs(dy) <= 2.2 && (Math.abs(dx) + Math.abs(dy) <= 2.6)) v -= 0.14;
+    return concreteShadeRgb(v);
+  }
+
+  function bakeConcreteTile() {
+    const c = makeCanvas(CELL, CELL), ctx = c.getContext("2d"), img = ctx.createImageData(CELL, CELL), d = img.data;
+    const cBorder = hexToRgb("#090b0f");
+    for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
+      if (!isOctInside(x, y)) continue;
+      if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
+      setPx(d, CELL, x, y, sampleExpansionConcrete(x, y, 0));
+    }
+    ctx.putImageData(img, 0, 0); return c;
+  }
+
+  const COAL_CHUNKS = [
+    { x: 10.2, y: 4.3, r: 1.05 }, { x: 17.8, y: 3.9, r: 0.95 }, { x: 24.1, y: 6.4, r: 1.00 },
+    { x: 5.4, y: 9.8, r: 0.98 }, { x: 12.6, y: 9.1, r: 1.08 }, { x: 19.7, y: 10.3, r: 0.96 }, { x: 26.8, y: 11.7, r: 1.02 },
+    { x: 3.9, y: 16.3, r: 0.96 }, { x: 9.8, y: 15.4, r: 1.04 }, { x: 16.4, y: 16.8, r: 1.12 }, { x: 23.2, y: 15.9, r: 0.97 }, { x: 28.1, y: 18.2, r: 0.94 },
+    { x: 6.2, y: 22.1, r: 1.02 }, { x: 13.1, y: 22.8, r: 0.96 }, { x: 20.5, y: 22.3, r: 1.06 }, { x: 26.2, y: 23.9, r: 0.95 },
+    { x: 10.4, y: 27.5, r: 0.98 }, { x: 17.3, y: 27.9, r: 1.04 }, { x: 23.1, y: 27.2, r: 0.95 }
+  ];
+  const COAL_EMBERS = [
+    { x: 8.5, y: 12.2, phase: 0.0, rad: 4.8 }, { x: 21.8, y: 19.4, phase: 2.1, rad: 5.2 },
+    { x: 14.2, y: 25.2, phase: 4.3, rad: 4.5 }, { x: 22.5, y: 8.6, phase: 1.2, rad: 4.2 }, { x: 6.8, y: 20.5, phase: 3.5, rad: 4.0 }
+  ];
+
+  function bakeCoalTile(fi) {
+    const c = makeCanvas(CELL, CELL), ctx = c.getContext("2d"), img = ctx.createImageData(CELL, CELL), d = img.data;
+    const animAngle = (fi / COAL_FRAMES) * Math.PI * 2;
+    const cBorder = hexToRgb("#08090c"), cCrevice = hexToRgb("#0d0c0e"), cCoalDark = hexToRgb("#16171b");
+    const cCoalMid = hexToRgb("#22242a"), cCoalHi = hexToRgb("#31343c"), cCoalSpec = hexToRgb("#41454f");
+    const cEmberLow = hexToRgb("#541108"), cEmberMid = hexToRgb("#8f1f0c"), cEmberHot = hexToRgb("#cc3812");
+    for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
+      if (!isOctInside(x, y)) continue;
+      if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
+      let d1 = 999, d2 = 999, best = COAL_CHUNKS[0];
+      for (let i = 0; i < COAL_CHUNKS.length; i++) {
+        const ch = COAL_CHUNKS[i], dist = Math.hypot(x - ch.x, y - ch.y) / ch.r;
+        if (dist < d1) { d2 = d1; d1 = dist; best = ch; } else if (dist < d2) d2 = dist;
+      }
+      const seam = d2 - d1, grit = hash2D(x, y, 53);
+      let rgb = cCoalMid;
+      if (seam < 0.78) {
+        let glow = 0;
+        for (let i = 0; i < COAL_EMBERS.length; i++) {
+          const em = COAL_EMBERS[i], ed = Math.hypot(x - em.x, y - em.y);
+          if (ed < em.rad) glow = Math.max(glow, (1 - ed / em.rad) * (0.65 + 0.35 * Math.sin(animAngle + em.phase)));
+        }
+        const heat = glow + (Math.hypot(x - 15.5, y - 15.5) > 10.5 ? 0.28 : 0) + (0.78 - seam) * 0.4 + (grit - 0.5) * 0.25;
+        rgb = heat > 0.96 ? cEmberHot : heat > 0.66 ? cEmberMid : heat > 0.42 ? cEmberLow : cCrevice;
+      } else {
+        const lx = x - best.x, ly = y - best.y;
+        rgb = (lx < -0.4 && ly < -0.4 && d1 < 2.2) ? (grit > 0.62 ? cCoalSpec : cCoalHi) : (lx + ly < 0.6 && d1 < 2.9) ? (grit < 0.22 ? cCoalDark : cCoalMid) : cCoalDark;
+      }
+      setPx(d, CELL, x, y, rgb);
+    }
+    ctx.putImageData(img, 0, 0); return c;
+  }
+
+  const MAGMA_SHADOWS = [
+    { x: 8.5, y: 9.0, rx: 8.0, ry: 6.2, phase: 0.4 }, { x: 23.0, y: 11.5, rx: 7.0, ry: 7.2, phase: 2.3 },
+    { x: 13.0, y: 23.2, rx: 8.2, ry: 5.8, phase: 4.1 }, { x: 23.8, y: 23.8, rx: 6.2, ry: 5.5, phase: 1.5 }, { x: 7.0, y: 20.0, rx: 5.6, ry: 6.0, phase: 3.2 }
+  ];
+  const MAGMA_BUBBLES = [
+    { x: 11.5, y: 13.0, maxR: 2.6, offset: 0.00 }, { x: 21.0, y: 18.5, maxR: 2.8, offset: 0.34 }, { x: 16.0, y: 22.5, maxR: 2.3, offset: 0.68 }
+  ];
+
+  function bakeLavaTile(fi) {
+    const c = makeCanvas(CELL, CELL), ctx = c.getContext("2d"), img = ctx.createImageData(CELL, CELL), d = img.data;
+    const u = fi / LAVA_FRAMES, angle = u * Math.PI * 2;
+    const cBorder = hexToRgb("#0a0506"), cAbyss = hexToRgb("#290503"), cShadow = hexToRgb("#540b03"), cDeepRed = hexToRgb("#941600");
+    const cMagmaRed = hexToRgb("#cf2c00"), cOrange = hexToRgb("#fa5e00"), cGold = hexToRgb("#ffaa00"), cHotCore = hexToRgb("#fff275");
+    for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
+      if (!isOctInside(x, y)) continue;
+      if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
+      const rimCool = Math.max(0, (Math.hypot(x - 15.5, y - 15.5) - 8.2) / 8.5) * 0.38;
+      let heat = 0.67 - rimCool + Math.sin(x * 0.24 + y * 0.17 + angle) * 0.11 + Math.cos(x * 0.19 - y * 0.26 - angle) * 0.11 + (hash2D(x, y, 91) - 0.5) * 0.11;
+      let shadowAmt = 0;
+      for (let i = 0; i < MAGMA_SHADOWS.length; i++) {
+        const s = MAGMA_SHADOWS[i], nd = Math.hypot((x - (s.x + Math.cos(angle + s.phase) * 1.1)) / s.rx, (y - (s.y + Math.sin(angle + s.phase) * 0.9)) / s.ry);
+        if (nd < 1.0) shadowAmt = Math.max(shadowAmt, (1 - nd * nd) * (0.44 + 0.08 * Math.sin(angle + s.phase)));
+      }
+      heat -= shadowAmt;
+      for (let i = 0; i < MAGMA_BUBBLES.length; i++) {
+        const b = MAGMA_BUBBLES[i], life = (u + b.offset) % 1; if (life >= 0.44) continue;
+        const p = life / 0.44, dist = Math.hypot(x - b.x, y - b.y);
+        if (p < 0.72) {
+          const swell = Math.sin((p / 0.72) * Math.PI * 0.5), curR = 0.7 + b.maxR * swell;
+          if (dist <= curR + 0.9) {
+            if (dist > curR - 0.45 && (x - b.x) + (y - b.y) > 0.5) heat -= 0.22 * swell;
+            else if (dist <= curR) {
+              const dome = 1 - (dist / curR) * (dist / curR);
+              const glint = Math.hypot(x - (b.x - 0.55), y - (b.y - 0.55)) < curR * 0.45 ? 0.16 : 0;
+              heat = Math.max(heat, 0.52 + dome * (0.36 * swell + 0.14) + glint * swell);
+            }
+          }
+        } else {
+          const pt = (p - 0.72) / 0.28, popR = b.maxR * (0.95 + pt * 0.18);
+          if (dist < popR - 0.7) heat -= 0.36 * (1 - pt);
+          else if (Math.abs(dist - popR) <= 0.65) heat = Math.max(heat, 0.96 - pt * 0.38);
+        }
+      }
+      setPx(d, CELL, x, y, heat > 0.90 ? cHotCore : heat > 0.72 ? cGold : heat > 0.54 ? cOrange : heat > 0.38 ? cMagmaRed : heat > 0.24 ? cDeepRed : heat > 0.12 ? cShadow : cAbyss);
+    }
+    ctx.putImageData(img, 0, 0); return c;
+  }
+
+  // Dual-Bus Trace Matrix motherboard traces, gold vias & surface-mount SMD chips
+  const CIRCUIT_TRACES = [
+    [[11, 1], [3, 9]], [[14, 1], [9, 6], [9, 12], [2, 12]], [[17, 1], [12, 6], [12, 14], [2, 14]],
+    [[22, 2], [16, 8], [16, 12], [29, 12]], [[29, 16], [19, 16], [13, 22], [13, 30]],
+    [[29, 19], [21, 19], [16, 24], [16, 30]], [[2, 20], [7, 20], [10, 23], [10, 30]], [[28, 23], [21, 30]]
+  ].map((pts) => {
+    const pixels = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [x0, y0] = pts[i], [x1, y1] = pts[i + 1], steps = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0));
+      for (let s = 0; s <= steps; s++) {
+        const px = Math.round(x0 + ((x1 - x0) * s) / Math.max(1, steps)), py = Math.round(y0 + ((y1 - y0) * s) / Math.max(1, steps));
+        if (!pixels.length || pixels[pixels.length - 1][0] !== px || pixels[pixels.length - 1][1] !== py) pixels.push([px, py]);
+      }
+    }
+    return pixels;
+  });
+
+  function bakeCircuitTile(fi) {
+    const c = makeCanvas(CELL, CELL), ctx = c.getContext("2d"), img = ctx.createImageData(CELL, CELL), d = img.data;
+    const u = fi / CIRCUIT_FRAMES;
+    const cBorder = hexToRgb("#040905"), cPcbDeep = hexToRgb("#042a0a"), cPcbBase = hexToRgb("#084b14");
+    const cPcbWeave = hexToRgb("#0a5918"), cPcbHi = hexToRgb("#0f6b1f");
+    const cTrSh = hexToRgb("#05330c"), cTrBase = hexToRgb("#158a24"), cTrHi = hexToRgb("#28b83a");
+    const cPulse = hexToRgb("#6dff82"), cPulseHot = hexToRgb("#dcffe2");
+    const cGoldDk = hexToRgb("#8a6614"), cGold = hexToRgb("#d4a428"), cGoldHi = hexToRgb("#f7d463"), cHole = hexToRgb("#071209");
+    const cIcOut = hexToRgb("#0b0d10"), cIcTop = hexToRgb("#272d36"), cSilv = hexToRgb("#aeb8c7"), cSilvHi = hexToRgb("#e6edf7");
+
+    const okPx = (x, y) => x >= 0 && y >= 0 && x < CELL && y < CELL && isOctInside(x, y) && !isOctBorder(x, y);
+
+    for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
+      if (!isOctInside(x, y)) continue;
+      if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
+      const od = octDist(x, y);
+      const tl = (x === 1 || y === 1 || (od >= 21.5 && x + y < 31));
+      const br = (x === CELL - 2 || y === CELL - 2 || (od >= 21.5 && x + y >= 31));
+      if (tl) { setPx(d, CELL, x, y, cPcbHi); continue; }
+      if (br) { setPx(d, CELL, x, y, cPcbDeep); continue; }
+      const weave = ((x & 1) === 0 && (y & 1) === 0) || hash2D(x, y, 17) > 0.86;
+      setPx(d, CELL, x, y, weave ? cPcbWeave : cPcbBase);
+    }
+
+    // Copper trace drop shadows + animated traveling pulses
+    CIRCUIT_TRACES.forEach((pts) => pts.forEach(([tx, ty]) => { if (okPx(tx, ty + 1)) setPx(d, CELL, tx, ty + 1, cTrSh); }));
+    CIRCUIT_TRACES.forEach((pts, ti) => {
+      const pp = ((u + ti * 0.21) % 1) * (pts.length + 10) - 5, on = (ti % 2) === 0;
+      pts.forEach(([tx, ty], i) => {
+        if (!okPx(tx, ty)) return;
+        const dp = Math.abs(i - pp);
+        setPx(d, CELL, tx, ty, (on && dp < 0.85) ? cPulseHot : (on && dp < 2.1) ? cPulse : (on && dp < 3.4) ? cTrHi : cTrBase);
+      });
+    });
+
+    // Gold-plated through-hole vias
+    const vias = [[6, 16], [24, 9], [19, 25], [13, 8]];
+    for (let i = 0; i < vias.length; i++) {
+      const [vx, vy] = vias[i];
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const tx = vx + dx, ty = vy + dy;
+        if (!okPx(tx, ty)) continue;
+        setPx(d, CELL, tx, ty, (dx === 0 && dy === 0) ? cHole : (dx + dy < 0) ? cGoldHi : (dx + dy > 0) ? cGoldDk : cGold);
+      }
+    }
+
+    // Flat surface-mount SMD micro-components
+    const smds = [[19, 4, true, true], [5, 22, false, false], [24, 14, true, false]];
+    for (let i = 0; i < smds.length; i++) {
+      const [x0, y0, horiz, goldCaps] = smds[i];
+      const capHi = goldCaps ? cGoldHi : cSilvHi, capDk = goldCaps ? cGold : cSilv;
+      if (horiz) {
+        for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 4; dx++) {
+          if (okPx(x0 + dx, y0 + dy)) setPx(d, CELL, x0 + dx, y0 + dy, (dx === 0 || dx === 3) ? (dy === 0 ? capHi : capDk) : (dy === 0 ? cIcTop : cIcOut));
+        }
+      } else {
+        for (let dy = 0; dy < 4; dy++) for (let dx = 0; dx < 2; dx++) {
+          if (okPx(x0 + dx, y0 + dy)) setPx(d, CELL, x0 + dx, y0 + dy, (dy === 0 || dy === 3) ? (dx === 0 ? capHi : capDk) : (dx === 0 ? cIcTop : cIcOut));
+        }
+      }
+    }
+    ctx.putImageData(img, 0, 0); return c;
+  }
+
+  function bakeMagnetTile(fi) {
+    const c = makeCanvas(CELL, CELL), ctx = c.getContext("2d"), img = ctx.createImageData(CELL, CELL), d = img.data;
+    const u = fi / MAGNET_FRAMES;
+    const R_BASIN = 10.2, R_CORE = 6.4;
+    const cBd = hexToRgb("#07090e");
+    const DK = ["#0d1017","#171c27","#222a39","#313b4f","#455168"].map(hexToRgb);
+    const SV = ["#3d4654","#5a6578","#7e8ba0","#a8b5c7","#d4e0ed","#f0f6fc"].map(hexToRgb);
+    const RD = ["#47090e","#7d121c","#b81d29","#df343f","#ff6668","#ffb3ad"].map(hexToRgb);
+    const BL = ["#091347","#122680","#1e46bd","#356be8","#6ca0ff","#b8d6ff"].map(hexToRgb);
+    const FLX_R = hexToRgb("#ff7a8a"), FLX_R2 = hexToRgb("#ffd1d8");
+    const FLX_B = hexToRgb("#7cb2ff"), FLX_B2 = hexToRgb("#d4e6ff");
+    const cGrate = hexToRgb("#3a3f4a"), cGrateHi = hexToRgb("#59606e");
+    const lerpRgb = (a, b, t) => {
+      const k = Math.max(0, Math.min(1, t));
+      return [Math.round(a[0] + (b[0] - a[0]) * k), Math.round(a[1] + (b[1] - a[1]) * k), Math.round(a[2] + (b[2] - a[2]) * k)];
+    };
+    const brushed = (x, y) => (hash2D(x, y, 41) - 0.5) * 0.24 + (Math.abs((x - y) + 3) < 4 ? 0.24 : 0);
+    const pick = (pal, v) => pal[Math.max(0, Math.min(pal.length - 1, Math.floor(v * pal.length)))];
+    const ringInten = (r, p) => {
+      const startR = R_BASIN + 0.85, endR = R_CORE - 0.55, wr = startR - p * (startR - endR);
+      const edgeFade = Math.min(1, Math.max(0, (R_BASIN + 0.35 - r) / 1.0)) * Math.min(1, Math.max(0, (r - (R_CORE - 0.25)) / 0.85));
+      const timeFade = Math.sin(p * Math.PI), diff = r - wr, sigma = 0.62;
+      return Math.exp(-(diff * diff) / (2 * sigma * sigma)) * (0.25 + 0.75 * timeFade) * (0.35 + 0.65 * edgeFade);
+    };
+
+    for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
+      if (!isOctInside(x, y)) continue;
+      if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBd); continue; }
+      const dx = x - 15.5, dy = y - 15.5, adx = Math.abs(dx), ady = Math.abs(dy);
+      const r = Math.hypot(dx, dy), diag = dx + dy, od = octDist(x, y);
+
+      // 1. Outer chamfered red (top-left) & blue (bottom-right) steel pole housing
+      if (r >= R_BASIN) {
+        if (r < R_BASIN + 1.15) { setPx(d, CELL, x, y, diag < 0 ? DK[0] : SV[3]); continue; }
+        if (Math.abs(diag) <= 1.30) { setPx(d, CELL, x, y, Math.abs(diag) < 0.50 ? SV[3] : DK[0]); continue; }
+        const pal = diag < 0 ? RD : BL;
+        const bevel = (x === 1 || y === 1 || (od >= 21.5 && x + y < 31)) ? 0.25
+                    : (x === 30 || y === 30 || (od >= 21.5 && x + y >= 31)) ? -0.25 : 0;
+        const isTab = (adx <= 2.3 && ady >= 12.2) || (ady <= 2.3 && adx >= 12.2);
+        setPx(d, CELL, x, y, isTab ? SV[3] : pick(pal, 0.50 + brushed(x, y) * 0.35 + bevel));
+        continue;
+      }
+
+      // 2. Solid non-blinking reversed split core (Blue top-left, Red bottom-right)
+      if (r <= R_CORE) {
+        if (r > R_CORE - 1.10) {
+          const baseCol = diag < 0 ? SV[4] : DK[2];
+          const absorb = Math.max(ringInten(R_CORE + 0.15, u), ringInten(R_CORE + 0.15, (u + 0.5) % 1));
+          setPx(d, CELL, x, y, lerpRgb(baseCol, diag < 0 ? FLX_R : FLX_B, absorb * 0.35));
+          continue;
+        }
+        if (Math.abs(diag) <= 0.72) { setPx(d, CELL, x, y, DK[0]); continue; }
+        const pal = diag > 0 ? RD : BL, innerR = R_CORE - 1.10;
+        const bevel = (r > innerR - 1.0) ? (diag < 0 ? 0.20 : -0.22) : 0;
+        setPx(d, CELL, x, y, pick(pal, 0.54 + brushed(x, y) * 0.30 + bevel));
+        continue;
+      }
+
+      // 3. Recessed flux trench with smooth dual inward rings flowing UNDER a thin Fan-style wire grate
+      const nearLipSh = r > R_BASIN - 1.25 && diag < 0;
+      const nearCoreSh = r < R_CORE + 1.1 && diag > 0;
+      const baseWell = (nearLipSh || nearCoreSh) ? DK[0] : ((x + y) & 1 ? DK[0] : DK[1]);
+      const inten = Math.max(ringInten(r, u), ringInten(r, (u + 0.5) % 1));
+      const midGlow = diag < 0 ? FLX_R : FLX_B, hiGlow = diag < 0 ? FLX_R2 : FLX_B2;
+      let col = inten <= 0.03 ? baseWell : inten < 0.68 ? lerpRgb(baseWell, midGlow, inten / 0.68) : lerpRgb(midGlow, hiGlow, (inten - 0.68) / 0.32);
+
+      // Thin criss-cross wire grate over the recessed basin (matches Fan Tile grate)
+      if (x % 4 === 0 || y % 4 === 0) {
+        const gBase = ((x + y) % 8 === 0) ? cGrateHi : cGrate;
+        col = lerpRgb(gBase, midGlow, inten * 0.18);
+      }
+      setPx(d, CELL, x, y, col);
+    }
+    ctx.putImageData(img, 0, 0); return c;
+  }
+
+  function bakeSoilTile(fi) {
+    const c = makeCanvas(CELL, CELL), ctx = c.getContext("2d"), img = ctx.createImageData(CELL, CELL), d = img.data;
+    const ang = (fi / EARTH_FRAMES) * Math.PI * 2;
+    const okPx = (x, y) => x >= 0 && y >= 0 && x < CELL && y < CELL && isOctInside(x, y) && !isOctBorder(x, y);
+    const cBorder = hexToRgb("#0a0704");
+    const SOIL = ["#2c1507","#42220d","#592f14","#713f1c","#895128","#a0653a","#b77b4e"].map(hexToRgb);
+    const soilShade = (v) => SOIL[v < 0.16 ? 0 : v < 0.30 ? 1 : v < 0.46 ? 2 : v < 0.62 ? 3 : v < 0.76 ? 4 : v < 0.89 ? 5 : 6];
+    const G = ["#132b09","#1e4210","#2d6319","#438722","#61ad2f","#86cf42","#b2eb65"].map(hexToRgb);
+    const ST_DK = hexToRgb("#504b45"), ST_MD = hexToRgb("#7d776f"), ST_HI = hexToRgb("#b4aea3");
+    const ST2_DK = hexToRgb("#5d5348"), ST2_MD = hexToRgb("#8c8071"), ST2_HI = hexToRgb("#c4b9a8");
+    const BK_DK = hexToRgb("#4c2e15"), BK_MD = hexToRgb("#855a30"), BK_LT = hexToRgb("#b58854"), BK_HI = hexToRgb("#dbba88");
+    const FL_HI = hexToRgb("#ffb3d9"), FL_MD = hexToRgb("#ff6eb0"), FL_DK = hexToRgb("#d93d84"), FL_CT = hexToRgb("#ffe86e");
+
+    // 1. Textured warm topsoil base (static)
+    for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
+      if (!isOctInside(x, y)) continue;
+      if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
+      const od = octDist(x, y);
+      const tl = (x === 1 || y === 1 || (od >= 21.5 && x + y < 31)) ? 0.18 : 0;
+      const br = (x === 30 || y === 30 || (od >= 21.5 && x + y >= 31)) ? -0.22 : 0;
+      const clod = (smoothNoise2D(x, y, 5.2, 29) - 0.5) * 0.30;
+      const grit = (hash2D(x, y, 70) - 0.5) * 0.14;
+      const spec = hash2D(x, y, 102) < 0.04 ? -0.14 : (hash2D(x, y, 118) > 0.96 ? 0.12 : 0);
+      const dir = ((15.5 - x) + (15.5 - y)) * 0.005;
+      setPx(d, CELL, x, y, soilShade(0.45 + tl + br + clod + grit + spec + dir));
+    }
+
+    // Gentle travelling wind breeze at (x, y): soft 0..+1.15px tip sway
+    const breezeAt = (x, y) => (Math.sin(ang - (x * 0.14 + y * 0.05)) * 0.5 + 0.5) * 1.15;
+
+    // Helper: zoomed-in curved crisp grass blade clipped cleanly inside the top edge (tips finish at y >= 3)
+    const drawBigBlade = (bx, by, h, bend, wideBase, tone, onDirt) => {
+      const effH = Math.min(h, Math.max(2, by - 2)); // never disappears under top edge
+      const effBend = bend + breezeAt(bx, by);
+      const shCol = onDirt ? SOIL[0] : G[0];
+      if (okPx(bx, by + 1)) setPx(d, CELL, bx, by + 1, shCol);
+      if (wideBase && okPx(bx + 1, by + 1)) setPx(d, CELL, bx + 1, by + 1, shCol);
+      const ramp = tone === 0 ? [0, 1, 2, 2, 3] : tone === 1 ? [1, 2, 3, 4, 5] : [1, 3, 4, 5, 6];
+      const shSide = effBend >= 0 ? 1 : -1;
+      const inSafe = (tx, ty) => okPx(tx, ty) && ty >= 2;
+      for (let i = 0; i < effH; i++) {
+        const t = i / Math.max(1, effH - 1), x = Math.round(bx + effBend * t * t), y = by - i;
+        const isWide = wideBase && t < 0.52;
+        const sx = isWide ? (shSide > 0 ? x + 2 : x - 1) : (x + shSide);
+        if (i > 0 && i < effH - 1 && inSafe(sx, y)) setPx(d, CELL, sx, y, shCol);
+      }
+      for (let i = 0; i < effH; i++) {
+        const t = i / Math.max(1, effH - 1), x = Math.round(bx + effBend * t * t), y = by - i;
+        const ci = ramp[Math.min(ramp.length - 1, Math.floor(t * ramp.length))];
+        const isWide = wideBase && t < 0.52;
+        if (isWide) {
+          const cHi = G[Math.min(G.length - 1, ci + (tone === 2 && t > 0.2 ? 1 : 0))];
+          const cLo = G[Math.max(0, ci - 1)];
+          if (inSafe(x, y)) setPx(d, CELL, x, y, cHi);
+          if (inSafe(x + 1, y)) setPx(d, CELL, x + 1, y, cLo);
+        } else if (inSafe(x, y)) {
+          setPx(d, CELL, x, y, G[ci]);
+        }
+      }
+    };
+
+    // 2. Dense zero-dirt Wildwood grass clumps (top clump tucked cleanly below y >= 5 so top rim stays earthy)
+    const zones = [[9, 22, 8.2, 7.5], [16, 9.6, 6.8, 3.8]];
+    const mask = new Uint8Array(CELL * CELL), seed = 53;
+    for (let y = 5; y < CELL; y++) for (let x = 0; x < CELL; x++) {
+      if (!okPx(x, y)) continue;
+      const n = smoothNoise2D(x, y, 4.4, seed), f = hash2D(x, y, seed + 13);
+      let val = 0;
+      for (const [zx, zy, rx, ry] of zones) {
+        const nd = Math.hypot((x - zx) / rx, (y - zy) / ry) + (n - 0.5) * 0.42 + (f - 0.5) * 0.10;
+        if (nd < 1) val = Math.max(val, 1 - nd);
+      }
+      if (val > 0.18) { mask[y * CELL + x] = 1; setPx(d, CELL, x, y, f < 0.65 ? G[0] : G[1]); }
+      else if (val > 0.05) setPx(d, CELL, x, y, SOIL[0]);
+    }
+    const roots = [];
+    for (let by = 6; by < CELL - 1; by += 3) for (let bx = 2; bx < CELL - 2; bx += 3) {
+      const jx = bx + Math.round((hash2D(bx, by, seed + 41) - 0.5) * 2);
+      const jy = by + Math.round((hash2D(bx, by, seed + 47) - 0.5) * 2);
+      if (jy < 6 || !okPx(jx, jy) || !mask[jy * CELL + jx]) continue;
+      const r1 = hash2D(bx, by, seed + 61), r2 = hash2D(bx, by, seed + 73), r3 = hash2D(bx, by, seed + 89);
+      roots.push({ x: jx, y: jy, h: 5 + Math.floor(r1 * 3), bend: (r2 - 0.5) * 5.0, wide: r3 > 0.45, tone: r1 > 0.52 ? 2 : (r1 > 0.20 ? 1 : 0) });
+    }
+    roots.sort((a, b) => a.y - b.y);
+    for (const rt of roots) drawBigBlade(rt.x - 1, rt.y, Math.max(4, rt.h - 1), -rt.bend * 0.7, false, 0, false);
+    for (const rt of roots) drawBigBlade(rt.x, rt.y, rt.h, rt.bend, rt.wide, rt.tone, false);
+
+    // 3. Small faceted stones (static)
+    const drawStone = (cx, cy, size, warm) => {
+      const dk = warm ? ST2_DK : ST_DK, md = warm ? ST2_MD : ST_MD, hi = warm ? ST2_HI : ST_HI;
+      const pts = size === 0
+        ? [[0,1,SOIL[0]],[1,1,SOIL[0]],[0,-1,hi],[1,-1,md],[0,0,md],[1,0,dk]]
+        : [[-1,1,SOIL[0]],[0,1,SOIL[0]],[1,1,SOIL[0]],[-1,-1,hi],[0,-1,hi],[1,-1,md],[-1,0,md],[0,0,md],[1,0,dk]];
+      for (const [dx, dy, col] of pts) if (okPx(cx + dx, cy + dy)) setPx(d, CELL, cx + dx, cy + dy, col);
+    };
+    drawStone(12, 14, 1, true);
+    drawStone(25, 10, 1, false);
+    drawStone(19, 26, 0, false);
+
+    // 4. Chunky fallen wooden stick with Y-fork & shadow (static)
+    const sx = 20, sy = 19;
+    const stickSh = [[-5,4],[-4,4],[-3,3],[-2,3],[-1,2],[0,2],[1,1],[2,1],[3,0],[4,-1],[5,-1],[-1,0],[0,-1]];
+    const stickPx = [
+      [-5,3,BK_DK],[-4,3,BK_DK],[-3,2,BK_MD],[-2,2,BK_DK],[-1,1,BK_MD],[0,1,BK_DK],[1,0,BK_MD],[2,0,BK_DK],[3,-1,BK_MD],[4,-2,BK_DK],[5,-2,BK_DK],
+      [-5,2,BK_MD],[-4,2,BK_HI],[-3,1,BK_LT],[-2,1,BK_HI],[-1,0,BK_LT],[0,0,BK_HI],[1,-1,BK_MD],[2,-1,BK_HI],[3,-2,BK_LT],[4,-3,BK_HI],[5,-3,BK_LT],
+      [-1,-1,BK_MD],[-2,-2,BK_HI],[-2,-1,BK_DK],[-3,-3,BK_LT]
+    ];
+    for (const [dx, dy] of stickSh) if (okPx(sx + dx, sy + dy)) setPx(d, CELL, sx + dx, sy + dy, SOIL[0]);
+    for (const [dx, dy, col] of stickPx) if (okPx(sx + dx, sy + dy)) setPx(d, CELL, sx + dx, sy + dy, col);
+
+    // 5. Bold loose stray grass tufts on open dirt (gently swaying with the same breeze)
+    const drawTuft = (bx, by, style) => {
+      if (style === 0) {
+        drawBigBlade(bx - 1, by, 5, -2.2, false, 1, true);
+        drawBigBlade(bx + 1, by, 5, 2.4, false, 2, true);
+        drawBigBlade(bx, by + 1, 6, -0.6, true, 2, true);
+      } else if (style === 1) {
+        drawBigBlade(bx - 1, by, 6, -2.5, true, 2, true);
+        drawBigBlade(bx + 1, by, 4, 2.0, false, 1, true);
+      } else {
+        drawBigBlade(bx - 1, by, 4, -1.8, false, 1, true);
+        drawBigBlade(bx + 1, by, 6, 2.2, true, 2, true);
+      }
+    };
+    drawTuft(25, 16, 1);
+    drawTuft(23, 25, 2);
+    drawTuft(7, 13, 0);
+
+    // 6. Small pink meadow flower nestled off-center in lower-left grass (subtle 1px wind nod)
+    const fShift = Math.sin(ang - (8 * 0.14 + 22 * 0.05)) > 0.55 ? 1 : 0;
+    const fx = 8 + fShift, fy = 22;
+    if (okPx(8, 24)) setPx(d, CELL, 8, 24, G[0]);
+    for (const [dx, dy, col] of [[0,-1,FL_HI],[-1,0,FL_HI],[0,0,FL_CT],[1,0,FL_MD],[0,1,FL_DK]]) {
+      if (okPx(fx + dx, fy + dy)) setPx(d, CELL, fx + dx, fy + dy, col);
+    }
+
+    ctx.putImageData(img, 0, 0); return c;
+  }
+
+  function drawFishShadow(d, fx, fy, vx, vy, wag, fc, fs) {
+    const ln = Math.hypot(vx, vy) || 1, dx = vx / ln, dy = vy / ln, pxD = -dy, pyD = dx;
+    const pts = [[2.2,0,0],[1.4,0,1],[0.6,0,1],[0.6,0.75,0],[0.6,-0.75,0],[-0.3,0,1],[-0.3,0.75,0],[-0.3,-0.75,0],[-1.2,0.2*wag,1],[-2.1,0.55*wag,0],[-2.8,0.95*wag+0.75,0],[-2.8,0.95*wag-0.75,0]];
+    for (const [al, ac, cr] of pts) {
+      const rx = Math.round(fx + dx * al + pxD * ac), ry = Math.round(fy + dy * al + pyD * ac);
+      if (isOctInside(rx, ry) && !isOctBorder(rx, ry)) setPx(d, CELL, rx, ry, cr ? fc : fs);
+    }
+  }
+
+  function bakeOceanTile(fi) {
+    const c = makeCanvas(CELL, CELL), ctx = c.getContext("2d"), img = ctx.createImageData(CELL, CELL), d = img.data;
+    const ang = (fi / OCEAN_FRAMES) * Math.PI * 2;
+    const bd = hexToRgb("#040b14"), ed = hexToRgb("#04264a"), dp = hexToRgb("#053363"), md = hexToRgb("#084582"), lt = hexToRgb("#0c579e"), rp = hexToRgb("#146ec2");
+    const fc = hexToRgb("#021630"), fs = hexToRgb("#042347");
+    for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
+      if (!isOctInside(x, y)) continue;
+      if (isOctBorder(x, y)) { setPx(d, CELL, x, y, bd); continue; }
+      const isE = x === 1 || y === 1 || x === CELL - 2 || y === CELL - 2 || octDist(x, y) >= 21.5;
+      const wv = Math.sin(x * 0.28 + y * 0.42 - ang) * 0.5 + Math.cos(x * 0.19 - y * 0.35 + ang) * 0.35;
+      const v = (1 - Math.max(0, (Math.hypot(x - 15.5, y - 15.5) - 5) / 13) * 0.48) + wv * 0.22 + (hash2D(x, y, 83) - 0.5) * 0.08;
+      setPx(d, CELL, x, y, isE ? ed : v > 1.18 ? rp : v > 0.88 ? lt : v > 0.62 ? md : dp);
+    }
+    drawFishShadow(d, 13.5 + Math.cos(ang) * 5.8, 12.2 + Math.sin(ang) * 3.6, -Math.sin(ang) * 5.8, Math.cos(ang) * 3.6, Math.sin(ang * 4), fc, fs);
+    const a2 = -ang + 2.2;
+    drawFishShadow(d, 18.2 + Math.cos(a2) * 5.2, 20.6 + Math.sin(a2) * 3.2, Math.sin(a2) * 5.2, -Math.cos(a2) * 3.2, Math.sin(ang * 4 + 1.7), fc, fs);
+    ctx.putImageData(img, 0, 0); return c;
+  }
+
+  function bakeVoidTile() {
+    const c = makeCanvas(CELL, CELL), ctx = c.getContext("2d"), img = ctx.createImageData(CELL, CELL), d = img.data, v = hexToRgb("#020305");
+    for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) if (isOctInside(x, y)) setPx(d, CELL, x, y, v);
+    ctx.putImageData(img, 0, 0); return c;
+  }
+
+  function bakeVoidHalfSpace() {
+    const c = makeCanvas(HALF_DIAM, HALF_DIAM), ctx = c.getContext("2d"), img = ctx.createImageData(HALF_DIAM, HALF_DIAM), d = img.data, v = hexToRgb("#020305");
+    for (let y = 0; y < HALF_DIAM; y++) for (let x = 0; x < HALF_DIAM; x++) if (Math.abs(x - 7.5) + Math.abs(y - 7.5) <= 8) setPx(d, HALF_DIAM, x, y, v);
+    ctx.putImageData(img, 0, 0); return c;
+  }
+
+  function bakeHalfSpace() {
+    const c = makeCanvas(HALF_DIAM, HALF_DIAM), ctx = c.getContext("2d"), img = ctx.createImageData(HALF_DIAM, HALF_DIAM), d = img.data;
+    const bd = hexToRgb("#090b0f"), hi = hexToRgb("#4d5159"), mid = hexToRgb("#35383f"), lo = hexToRgb("#212429");
+    for (let y = 0; y < HALF_DIAM; y++) for (let x = 0; x < HALF_DIAM; x++) {
+      const md = Math.abs(x - 7.5) + Math.abs(y - 7.5); if (md > 8) continue;
+      setPx(d, HALF_DIAM, x, y, md >= 7 ? bd : md >= 5.8 ? (x + y < 15 ? hi : lo) : md <= 2 ? (x + y < 15 ? hi : mid) : mid);
+    }
+    ctx.putImageData(img, 0, 0); return c;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Cyber-Fighter Character Sprites (3D Front Idle, Back Idle, Same-Space Clash)
+  // & Front-Facing Stealth V-Brow Helmet Icons (2D Top-Down + HUD Swatches)
+  // ---------------------------------------------------------------------------
+  const CHAR_W = 36, CHAR_H = 42;
+  const CHAR_IDLE_BEAT = 11;
+  const CHAR_IDLE_TL = [1, 2, 2, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  const CHAR_IDLE_TOTAL = CHAR_IDLE_TL.length * CHAR_IDLE_BEAT;
+  const CLASH_SHOVE_TL = [0, 1];
+  const CLASH_SHOVE_BEAT = 7;
+  const HELMET_FRAMES = 8;
+
+  const CHAR_PALETTES = {
+    cyan: {
+      k: hexToRgb("#04070d"), 0: hexToRgb("#0b1220"), 1: hexToRgb("#162338"),
+      2: hexToRgb("#263957"), 3: hexToRgb("#3f5b82"), 4: hexToRgb("#6f93bf"),
+      d: hexToRgb("#0b4661"), n: hexToRgb("#00d2ff"), h: hexToRgb("#7cf5ff"), w: hexToRgb("#ebfeff"),
+      glowCss: "rgba(0, 210, 255, 0.24)", sparkCss: "#7cf5ff"
+    },
+    green: {
+      k: hexToRgb("#040a06"), 0: hexToRgb("#0b1a12"), 1: hexToRgb("#152c20"),
+      2: hexToRgb("#234433"), 3: hexToRgb("#396851"), 4: hexToRgb("#639b7e"),
+      d: hexToRgb("#0c4d2a"), n: hexToRgb("#18ee78"), h: hexToRgb("#82ffb8"), w: hexToRgb("#ecfff4"),
+      glowCss: "rgba(24, 238, 120, 0.22)", sparkCss: "#82ffb8"
+    },
+    red: {
+      k: hexToRgb("#0d0406"), 0: hexToRgb("#1c0d12"), 1: hexToRgb("#2e1820"),
+      2: hexToRgb("#462531"), 3: hexToRgb("#693949"), 4: hexToRgb("#965b6e"),
+      d: hexToRgb("#63101e"), n: hexToRgb("#ff2846"), h: hexToRgb("#ff7d90"), w: hexToRgb("#ffe8ec"),
+      glowCss: "rgba(255, 40, 70, 0.24)", sparkCss: "#ff7d90"
+    }
+  };
+  const P1_PAL_KEY = "cyan";
+  const P2_PAL_KEY = "red";
+
+  // 20x20 Option #2 Stealth V-Brow Helmet Icon (2D battlefield & HUD swatches)
+  const HELMET_2D_ROWS = [
+    ".......kkkkkk.......",
+    "......k344443k......",
+    ".....k23444432k.....",
+    "....k23n3223n32k....",
+    "...k123h2222h321k...",
+    "...k122n2112n221k...",
+    "..k12221111112221k..",
+    "..k110kk1111kk011k..",
+    ".k210kwwk00khhk012k.",
+    ".knh0khnnkknhhk0hnk.",
+    ".k210knhnnnnnhk012k.",
+    ".k100kdnnhhnndk001k.",
+    "..k110kkkkkkkk011k..",
+    "..k23210011001232k..",
+    "...k23210kk01232k...",
+    "....k1221221221k....",
+    ".....k12333321k.....",
+    "......k012210k......",
+    ".......kk00kk.......",
+    ".........kk........."
+  ];
+
+  // Finalized 36x42 Front-View Idle frames (locked head, Paint-edited)
+  const CHAR_FRONT_FRAMES = [
+    [
+      "....................................",
+      "....................................",
+      "....................................",
+      "....................................",
+      "............kkkkkkkkkk..............",
+      "............k3344whn30kk............",
+      "............k233whn44321k...........",
+      "............k223220234321k..........",
+      ".............k22nh02222221..........",
+      ".............kkknh0nnnhwwk..........",
+      "..............kknh0nnnhhnk..........",
+      "..............k12112nnnnk1..........",
+      "...............k1222d3331...........",
+      "...........kkkkk01dd3331k...........",
+      "..........k23432k1223322kk..........",
+      ".........k234nh2k234nhh232k.........",
+      ".........k122221k12nhwwh232k........",
+      "........k01n1n11k12nhwwhk12k........",
+      ".......k012n1k.k012dn21n1kkkkkk.....",
+      "......kk234n2k.k0121n11n0kk444kk....",
+      ".....k234nhn2k..k01dnhhn0k44443kk...",
+      ".....k2332221k..k01nhwwh1k44432hk...",
+      ".....k122221kk..k12222221kk342wnk...",
+      ".....khwh2213k..k123nh321k122hnk....",
+      ".....knhn2343k..k1222221k.kkkkk.....",
+      ".....k2224441k..k0122210k...........",
+      "......k13441k..k12n1k12n1k..........",
+      ".......kkkkk..k1210k..k1210kkk......",
+      ".............k23nn2k..k234n2nhk.....",
+      ".............34nhwhk...k234nhwhk....",
+      "............k322221k...k2332222.....",
+      "...........k321221k.....k23321k.....",
+      "..........232nhn21......k232nhnk....",
+      ".........232hhw221......k2322hwhk...",
+      "........k23222210k......k2322222....",
+      ".......k23432210k.......k23432221...",
+      "......k234322210k.......k234322221..",
+      ".....knhnhwhwhnhk.......knhnhnhwhwk.",
+      ".....k112222211kk.......k112222211k.",
+      "......kkkkkkkkkk.........kkkkkkkkk..",
+      "....................................",
+      "...................................."
+    ],
+    [
+      "....................................",
+      "....................................",
+      "....................................",
+      "....................................",
+      "............kkkkkkkkkk..............",
+      "............k3344whn30kk............",
+      "............k233whn44321k...........",
+      "............k223220234321k..........",
+      ".............k22nh02222221..........",
+      ".............kkknh0nnnhwwk..........",
+      "..............kknh0nnnhhnk..........",
+      "..............k12112nnnnk1..........",
+      "...............k1222d3331...........",
+      "...........kkkkk01dd3331k...........",
+      "..........k23432k11223322k..........",
+      ".........k234nh2k2234nhh22k.........",
+      ".........k122221k112nhwwh2kk........",
+      "........k01n1n11k112nhwwh2kk........",
+      ".......k012n1k.k0112dn21nkkkkkk.....",
+      "......kk234n2k.k0121n11n0kk444kk....",
+      ".....k234nhn2k..k01dnhhn0k44443kk...",
+      ".....k2332221k..k01nhwwh1k44432hk...",
+      ".....k122221kk..k12222221kk342wnk...",
+      ".....khwh2213k..k123nh321k122hnk....",
+      ".....knhn2343k..k1222221k.kkkkk.....",
+      ".....k2224441k..k0122210k...........",
+      "......k13441k..k12n1k12n1k..........",
+      ".......kkkkk..k1210k..k1210kkk......",
+      ".............k23nn2k..k234n2nhk.....",
+      ".............34nhwhk...k234nhwhk....",
+      "............k322221k...k2332222.....",
+      "...........k321221k.....k23321k.....",
+      "..........232nhn21......k232nhnk....",
+      ".........232hhw221......k2322hwhk...",
+      "........k23222210k......k2322222....",
+      ".......k23432210k.......k23432221...",
+      "......k234322210k.......k234322221..",
+      ".....knhnhwhwhnhk.......knhnhnhwhwk.",
+      ".....k112222211kk.......k112222211k.",
+      "......kkkkkkkkkk.........kkkkkkkkk..",
+      "....................................",
+      "...................................."
+    ],
+    [
+      "....................................",
+      "....................................",
+      "....................................",
+      "....................................",
+      "............kkkkkkkkkk..............",
+      "............k3344whn30kk............",
+      "............k233whn44321k...........",
+      "............k223220234321k..........",
+      ".............k22nh02222221..........",
+      ".............kkknh0nnnhwwk..........",
+      "..............kknh0nnnhhnk..........",
+      "..............k12112nnnnk1..........",
+      "...............k1222d3331...........",
+      "...........kkkkk01dd3331k...........",
+      "..........k23432k11223322k..........",
+      ".........k234nh2k2234nhh22k.........",
+      ".........k122221k112nhwwh2kk........",
+      "........k01n1n11k112nhwwh2kk........",
+      ".......kk012n1kk0112dn21nkkkkkk.....",
+      ".......kk234n2kk0121n11n0kk444kk....",
+      "......k234nhn2..k01dnhhn0k44443kk...",
+      "......k2332221..k01nhwwh1k44432hk...",
+      "......k122221k..k12222221kk342wnk...",
+      "......khwh2213k.k123nh321k122hnk....",
+      "......knhn2343k.k1222221k.kkkkk.....",
+      "......k2224441k.k0122210k...........",
+      ".......k13441k.k12n1k12n1k..........",
+      "........kkkkk.k1210k..k1210kkk......",
+      ".............k23nn2k..k234n2nhk.....",
+      ".............34nhwhk...k234nhwhk....",
+      "............k322221k...k2332222.....",
+      "...........k321221k.....k23321k.....",
+      "..........232nhn21......k232nhnk....",
+      ".........232hhw221......k2322hwhk...",
+      "........k23222210k......k2322222....",
+      ".......k23432210k.......k23432221...",
+      "......k234322210k.......k234322221..",
+      ".....knhnhwhwhnhk.......knhnhnhwhwk.",
+      ".....k112222211kk.......k112222211k.",
+      "......kkkkkkkkkk.........kkkkkkkkk..",
+      "....................................",
+      "...................................."
+    ],
+    [
+      "....................................",
+      "....................................",
+      "....................................",
+      "....................................",
+      "............kkkkkkkkkk..............",
+      "............k3344whn30kk............",
+      "............k233whn44321k...........",
+      "............k223220234321k..........",
+      ".............k22nh02222221..........",
+      ".............kkknh0nnnhwwk..........",
+      "..............kknh0nnnhhnk..........",
+      "..............k12112nnnnk1..........",
+      "...............k1222d3331...........",
+      "...........kkkkk01dd3331k...........",
+      "..........k23432k1223322kk..........",
+      ".........k234nh2k234nhh232k.........",
+      ".........k122221k12nhwwh232k........",
+      "........k01n1n11k12nhwwhk12k........",
+      "........k012n1kk012dn21n1kkkkkk.....",
+      ".......kk234n2kk0121n11n0kk444kk....",
+      "......k234nhn2..k01dnhhn0k44443kk...",
+      "......k2332221..k01nhwwh1k44432hk...",
+      "......k122221k..k12222221kk342wnk...",
+      "......khwh2213k.k123nh321k122hnk....",
+      "......knhn2343k.k1222221k.kkkkk.....",
+      "......k2224441k.k0122210k...........",
+      ".......k13441k.k12n1k12n1k..........",
+      "........kkkkk.k1210k..k1210kkk......",
+      ".............k23nn2k..k234n2nhk.....",
+      ".............34nhwhk...k234nhwhk....",
+      "............k322221k...k2332222.....",
+      "...........k321221k.....k23321k.....",
+      "..........232nhn21......k232nhnk....",
+      ".........232hhw221......k2322hwhk...",
+      "........k23222210k......k2322222....",
+      ".......k23432210k.......k23432221...",
+      "......k234322210k.......k234322221..",
+      ".....knhnhwhwhnhk.......knhnhnhwhwk.",
+      ".....k112222211kk.......k112222211k.",
+      "......kkkkkkkkkk.........kkkkkkkkk..",
+      "....................................",
+      "...................................."
+    ]
+  ];
+
+  // Finalized 36x42 Back-View Idle frames (latest Paint-edited v4)
+  const CHAR_BACK_FRAMES = [
+    [
+      "....................................",
+      "....................................",
+      "....................................",
+      "....................................",
+      "............kkkkkkkkkk..............",
+      "............k334444333kk............",
+      "............k2233333322wk...........",
+      "............k2222222222hwk..........",
+      ".............k1111112222hk..........",
+      ".............kk1n11n2222nk..........",
+      "..............k1n12n2222nk..........",
+      "..............k12n22n2221k..........",
+      "...............k12222221k...........",
+      "...........kkkkk01dnhnd1kkkkk.......",
+      "..........k23432k1233332k23432k.....",
+      ".........k234nh2k1n2332n2k2hn43k....",
+      ".........k122221k1h1221h1k12221k....",
+      "........k01n1n11k1n1221n1k11n10k....",
+      ".......k012n1k.k01n1221n1k.k1n20k...",
+      "......kk234n2k.k012n22n20k.k2n43kk..",
+      ".....k234nhn2k..k01222210...k2nhn4k.",
+      ".....k2332221k...knhwwhk....k12223k.",
+      ".....k122221kk...1222222....kk1221k.",
+      ".....kh222343k...122222k....k312whk.",
+      ".....kn234443k...k2222kk....k342nhk.",
+      ".....k2234331k..kkk22kk0k...k14422k.",
+      "......k13441k..kkkk1k1kkkk..k14431k.",
+      ".......kkkkk..k1kkkk..kkkk1k.kkkkk..",
+      ".............k23kkkk..kkkk21k.......",
+      "............k132221k...k23221k......",
+      "...........k1232221k...k233221k.....",
+      "...........k2kkkkkk.....kkkkk21k....",
+      "..........k2322221k.....k2322221k...",
+      ".........k2322222k......k23222221k..",
+      "........k23222210k......k2322222kk..",
+      ".......k2kkkkkk0k.......kkkkkkkk1k..",
+      "......k234322210k.......k234322221k.",
+      ".....knhnhwhwhnhk.......knhnhnhwhwk.",
+      ".....k112222211kk.......k112222211k.",
+      "......kkkkkkkkkk.........kkkkkkkkk..",
+      "....................................",
+      "...................................."
+    ],
+    [
+      "....................................",
+      "....................................",
+      "....................................",
+      "....................................",
+      "............kkkkkkkkkk..............",
+      "............k334444333kk............",
+      "............k2233333322wk...........",
+      "............k2222222222hwk..........",
+      ".............k1111112222hk..........",
+      ".............kk1n11n2222nk..........",
+      "..............k1n12n2222nk..........",
+      "..............k12n22n2221k..........",
+      "...............k12222221k...........",
+      "...........kkkkk01dnhnd1kkkkk.......",
+      "..........k23432k1233332k23432k.....",
+      ".........k234nh2k1n3333n2k2hn43k....",
+      ".........k122221k1h1221h1k12221k....",
+      "........k01n1n11k1n1221n1k11n10k....",
+      ".......k012n1k.k01n1221n1k.k1n20k...",
+      "......kk234n2k.k012n22n20k.k2n43kk..",
+      ".....k234nhn2k..k01222210...k2nhn4k.",
+      ".....k2332221k...0nhwwhk....k12223k.",
+      ".....k122221kk...1222222....kk1221k.",
+      ".....kh222343k...122222k....k312whk.",
+      ".....kn234443k...k2222kk....k342nhk.",
+      ".....k2234331k..kkk22kk0k...k14422k.",
+      "......k13441k..kkkk1k1kkkk..k14431k.",
+      ".......kkkkk..k1kkkk..kkkk1k.kkkkk..",
+      ".............k23kkkk..kkkk21k.......",
+      "............k132221k...k23221k......",
+      "...........k1232221k...k233221k.....",
+      "...........k2kkkkkk.....kkkkk21k....",
+      "..........k2322221k.....k2322221k...",
+      ".........k2322222kk.....k23222221k..",
+      "........k23222210k......k2322222kk..",
+      ".......k2kkkkkk0k.......kkkkkkkk1k..",
+      "......k234322210k.......k234322221k.",
+      ".....knhnhwhwhnhk.......knhnhnhwhwk.",
+      ".....k112222211kk.......k112222211k.",
+      "......kkkkkkkkkk.........kkkkkkkkk..",
+      "....................................",
+      "...................................."
+    ],
+    [
+      "....................................",
+      "....................................",
+      "....................................",
+      "....................................",
+      ".............kkkkkkkkkk.............",
+      ".............k334444333kk...........",
+      ".............k2233333322wk..........",
+      ".............k2222222222hwk.........",
+      "..............k1111112222hk.........",
+      "..............kk1n11n2222nk.........",
+      "...............k1n12n2222nk.........",
+      "...............k12n22n2221k.........",
+      "................k12222221k..........",
+      "...........kkkkk01dnhnd1kkkkk.......",
+      "..........k23432k1233332k23432k.....",
+      ".........k234nh2k1n3333n2k2hn43k....",
+      ".........k122221k1h1221h1k12221k....",
+      "........k01n1n11k1n1221n1k11n10k....",
+      "........k012n1kk01n1221n1kk1n20k....",
+      ".......kk234n2kk012n22n20kk2n43kk...",
+      "......k234nhn2k.k01222210..k2nhn4k..",
+      "......k2332221k..0nhwwhk...k12223k..",
+      "......k122221kk..1222222...kk1221k..",
+      "......kh222343k..122222k...k312whk..",
+      "......kn234443k..k2222kk...k342nhk..",
+      "......k2234331k.kkk22kk0k..k14422k..",
+      ".......k13441k.kkkk1k1kkkk.k14431k..",
+      "........kkkkk.k1kkkk..kkkk1kkkkkk...",
+      ".............k23kkkk..kkkk21k.......",
+      "............k132221k...k23221k......",
+      "...........k1232221k...k233221k.....",
+      "...........k2kkkkkk.....kkkkk21k....",
+      "..........k2322221k.....k2322221k...",
+      ".........k2322222kk.....k23222221k..",
+      "........k23222210k......k2322222kk..",
+      ".......k2kkkkkk0k.......kkkkkkkk1k..",
+      "......k234322210k.......k234322221k.",
+      ".....knhnhwhwhnhk.......knhnhnhwhwk.",
+      ".....k112222211kk.......k112222211k.",
+      "......kkkkkkkkkk.........kkkkkkkkk..",
+      "....................................",
+      "...................................."
+    ],
+    [
+      "....................................",
+      "....................................",
+      "....................................",
+      "....................................",
+      ".............kkkkkkkkkk.............",
+      ".............k334444333kk...........",
+      ".............k2233333322wk..........",
+      ".............k2222222222hwk.........",
+      "..............k1111112222hk.........",
+      "..............kk1n11n2222nk.........",
+      "...............k1n12n2222nk.........",
+      "...............k12n22n2221k.........",
+      "................k12222221k..........",
+      "...........kkkkk01dnhnd1kkkkk.......",
+      "..........k23432k1233332k23432k.....",
+      ".........k234nh2k1n2332n2k2hn43k....",
+      ".........k122221k1h1221h1k12221k....",
+      "........k01n1n11k1n1221n1k11n10k....",
+      "........k012n1kk01n1221n1kk1n20k....",
+      ".......kk234n2kk012n22n20kk2n43kk...",
+      "......k234nhn2k.k01222210..k2nhn4k..",
+      "......k2332221k..0nhwwhk...k12223k..",
+      "......k122221kk..1222222...kk1221k..",
+      "......kh222343k..122222k...k312whk..",
+      "......kn234443k..k2222kk...k342nhk..",
+      "......k2234331k.kkk22kk0k..k14422k..",
+      ".......k13441k.kkkk1k1kkkk.k14431k..",
+      "........kkkkk.k1kkkk..kkkk1kkkkkk...",
+      ".............k23kkkk..kkkk21k.......",
+      "............k132221k...k23221k......",
+      "...........k1232221k...k233221k.....",
+      "...........k2kkkkkk.....kkkkk21k....",
+      "..........k2322221k.....k2322221k...",
+      ".........k2322222kk.....k23222221k..",
+      "........k23222210k......k2322222kk..",
+      ".......k2kkkkkk0k.......kkkkkkkk1k..",
+      "......k234322210k.......k234322221k.",
+      ".....knhnhwhwhnhk.......knhnhnhwhwk.",
+      ".....k112222211kk.......k112222211k.",
+      "......kkkkkkkkkk.........kkkkkkkkk..",
+      "....................................",
+      "...................................."
+    ]
+  ];
+
+  // Finalized 36x42 Same-Space Wario Shoulder-Bash Clash sprite (v16)
+  const CHAR_CLASH_ROWS = [
+    "....................................",
+    "....................................",
+    "....................................",
+    "....................................",
+    ".................kkkkkkkkkk.........",
+    ".................k3344whn30kk.......",
+    ".................k233whn44321k......",
+    "........kkkkk....k223220234321k.....",
+    ".......k44443kk...k22nh02222221.....",
+    "......k44432whk...kkknh0nnnhwwk.....",
+    "......k342whnhk....kknh0nnnhhnk.....",
+    "......k122hn21k...kk12112nnnnk1.....",
+    "......k234nh21k..k23k1222d3331.kkkk.",
+    "......k234nhn2k.k234k01dd3331kk2343k",
+    "......k2332221kkk01nk1223322k234nh2k",
+    ".......k232222121012k1223321k234nh2k",
+    "........kkkkkkk121kk1111kkkkk233221k",
+    "...............kkkkk11k44443kk22221k",
+    "................k1101k44432whk01n12k",
+    "................k0110k342whnhk012n2k",
+    ".................k010kk234nh2k234n2k",
+    ".................k0111k234nhn234nh2k",
+    "..................k122kk23322233221k",
+    "..................k123nhkkkkkkkkkkk.",
+    ".................k1222221k..........",
+    "................k0122210k...........",
+    "...............k12n1k12n1k..........",
+    "..............k1210k..k1210kkk......",
+    ".............k23nn2k..k234n2nhk.....",
+    "............k34nhwhk...k234nhwhk....",
+    "............k322221k...k2332222k....",
+    "...........k321221k.....k23321k.....",
+    "..........k232nhn21.....k232nhnk....",
+    "..........k232hhw21.....k2322hwhk...",
+    ".........k23222210k.....k2322222k...",
+    "........k23432210k......k23432221k..",
+    "........k234322210k.....k234322221k.",
+    ".......knhnhwhwhnhk.....knhnhnhwhwk.",
+    ".......k112222211kk.....k112222211k.",
+    "........kkkkkkkkkk.......kkkkkkkkk..",
+    "....................................",
+    "...................................."
+  ];
+
+  function bakePixelGrid(rows, palKey, hum = 0.14, flipX = false) {
+    const h = rows.length, w = rows[0].length;
+    const pal = CHAR_PALETTES[palKey];
+    const c = makeCanvas(w, h), ctx2 = c.getContext("2d"), img = ctx2.createImageData(w, h), d = img.data;
+    for (let y = 0; y < h; y++) {
+      const row = rows[y];
+      for (let x = 0; x < w; x++) {
+        const ch = row[x];
+        if (!ch || ch === ".") continue;
+        let col = pal[ch];
+        if (ch === "n") col = lerpRgb(pal.n, pal.h, hum);
+        else if (ch === "h") col = lerpRgb(pal.h, pal.w, hum * 0.85);
+        setPx(d, w, flipX ? (w - 1 - x) : x, y, col, 255);
+      }
+    }
+    ctx2.putImageData(img, 0, 0);
+    return c;
+  }
+
+  function bakeHelmetTileIcon(palKey, frameIdx) {
+    const phase = (frameIdx / HELMET_FRAMES) * Math.PI * 2;
+    const hum = (Math.sin(phase) * 0.5 + 0.5) * 0.24;
+    const icon = bakePixelGrid(HELMET_2D_ROWS, palKey, hum, false);
+    const c = makeCanvas(CELL, CELL), ctx2 = c.getContext("2d");
+    ctx2.imageSmoothingEnabled = false;
+    ctx2.drawImage(icon, 6, 6);
+    return c;
+  }
+
+  function bakeFighterSet(palKey) {
+    return {
+      front: CHAR_FRONT_FRAMES.map((rows) => ({
+        r: bakePixelGrid(rows, palKey, 0.14, false),
+        l: bakePixelGrid(rows, palKey, 0.14, true)
+      })),
+      back: CHAR_BACK_FRAMES.map((rows) => ({
+        r: bakePixelGrid(rows, palKey, 0.14, false),
+        l: bakePixelGrid(rows, palKey, 0.14, true)
+      })),
+      clash: {
+        r: bakePixelGrid(CHAR_CLASH_ROWS, palKey, 0.16, false),
+        l: bakePixelGrid(CHAR_CLASH_ROWS, palKey, 0.16, true)
+      }
+    };
+  }
+
+  function drawClashSparks(targetCtx, cx, cy, pxScale, p1PalKey, p2PalKey, sparkStep) {
+    const p1c = CHAR_PALETTES[p1PalKey].sparkCss;
+    const p2c = CHAR_PALETTES[p2PalKey].sparkCss;
+    const s = Math.max(1, pxScale);
+    const sparkSets = [
+      [[0, -2, "#ffffff"], [-1, -4, p1c], [1, -3, p2c], [0, 2, "#ffffff"], [-2, 1, p1c]],
+      [[0, -1, "#ffffff"], [1, -5, p2c], [-2, -3, p1c], [2, 1, p2c], [0, 3, "#ffffff"]],
+      [[0, 0, "#ffffff"], [-1, -3, "#ffffff"], [2, -4, p2c], [-1, 2, p1c], [1, 3, p2c]],
+      [[0, -2, "#ffffff"], [0, -5, "#ffffff"], [-2, -1, p1c], [2, -2, p2c]]
+    ];
+    const pts = sparkSets[sparkStep % sparkSets.length];
+    targetCtx.save();
+    for (let i = 0; i < pts.length; i++) {
+      const pt = pts[i];
+      targetCtx.fillStyle = pt[2];
+      targetCtx.fillRect(cx + pt[0] * pxScale - s * 0.5, cy + pt[1] * pxScale - s * 0.5, s, s);
+    }
+    targetCtx.restore();
+  }
+
+  function bakeBoardFrame() {
+    const pad = 2;
+    const inner = GRID_SIZE * CELL + HALF_DIAM;
+    const fw = inner + pad * 2;
+    const c = makeCanvas(fw, fw), ctx = c.getContext("2d"), img = ctx.createImageData(fw, fw), d = img.data;
+    const cBlack = hexToRgb("#06070a");
+    const cWall = hexToRgb("#32343a");
+    for (let fy = 0; fy < fw; fy++) {
+      for (let fx = 0; fx < fw; fx++) {
+        let col = cBlack;
+        if (fx >= pad && fy >= pad && fx < fw - pad && fy < fw - pad) {
+          const ix = fx - pad, iy = fy - pad;
+          const inWallBand = ix < 7 || iy < 7 || ix > inner - 8 || iy > inner - 8;
+          if (inWallBand) {
+            const hc = Math.max(0, Math.min(GRID_SIZE, Math.round((ix - 7.5) / CELL)));
+            const hr = Math.max(0, Math.min(GRID_SIZE, Math.round((iy - 7.5) / CELL)));
+            const md = Math.abs(ix - (hc * CELL + 7.5)) + Math.abs(iy - (hr * CELL + 7.5));
+            if (md > 9.0) col = cWall;
+          }
+        }
+        setPx(d, fw, fx, fy, col);
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    return c;
+  }
+
+  // Segment distance helper for multi-branch pixel-art cracks & circuit traces
+  function distToSegment(px, py, x1, y1, x2, y2) {
+    const dx = x2 - x1, dy = y2 - y1;
+    const lenSq = dx * dx + dy * dy || 1;
+    const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+    return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+  }
+
+  function minSegmentsDist(x, y, segs) {
+    let best = 999;
+    for (let i = 0; i < segs.length; i++) {
+      const s = segs[i];
+      const dist = distToSegment(x, y, s[0], s[1], s[2], s[3]);
+      if (dist < best) best = dist;
+    }
+    return best;
+  }
+
+  // Faceted Stress Cells: 15-cell dark-gray Voronoi crack web for Cracked Concrete
+  const CRACKED_STRESS_CELLS = [
+    [8.0, 5.0], [16.0, 4.5], [23.5, 6.0],
+    [5.0, 12.5], [12.0, 11.5], [19.5, 11.0], [26.5, 13.5],
+    [6.5, 20.0], [13.5, 18.0], [20.5, 19.0], [27.0, 21.0],
+    [10.0, 26.5], [17.0, 25.5], [23.0, 27.0], [15.5, 14.5]
+  ];
+
+  function voronoiCellInfo(x, y, pts) {
+    let d1 = 999, d2 = 999, idx = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const dist = Math.hypot(x - pts[i][0], y - pts[i][1]);
+      if (dist < d1) { d2 = d1; d1 = dist; idx = i; }
+      else if (dist < d2) { d2 = dist; }
+    }
+    return { seam: d2 - d1, idx };
+  }
+
+  function bakeCrackedTile(crumbling = false) {
+    const c = makeCanvas(CELL, CELL), ctx = c.getContext("2d"), img = ctx.createImageData(CELL, CELL), d = img.data;
+    const cBorder = hexToRgb("#090b0f");
+    const cVoid = hexToRgb("#040508"), cVoidEd = hexToRgb("#171920");
+    const cGrayCore = hexToRgb("#3a3e46"), cGrayMid = hexToRgb("#494e57");
+    const cLipHi = hexToRgb("#cdd1d8"), cLipSoft = hexToRgb("#c2c6ce");
+
+    for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
+      if (!isOctInside(x, y)) continue;
+      if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
+
+      const od = octDist(x, y);
+      if (crumbling) {
+        if (x <= 1 || y <= 1 || x >= CELL - 2 || y >= CELL - 2 || od >= 21.5) {
+          setPx(d, CELL, x, y, sampleExpansionConcrete(x, y, -0.10));
+          continue;
+        }
+        const info = voronoiCellInfo(x, y, CRACKED_STRESS_CELLS);
+        if (info.seam <= 1.25) {
+          setPx(d, CELL, x, y, info.seam <= 0.78 ? cVoid : cVoidEd);
+          continue;
+        }
+        if (voronoiCellInfo(x - 1, y - 1, CRACKED_STRESS_CELLS).seam <= 1.05) {
+          setPx(d, CELL, x, y, cLipHi);
+          continue;
+        }
+        if (info.seam <= 1.75) {
+          setPx(d, CELL, x, y, cGrayCore);
+          continue;
+        }
+        const cellTint = (hash2D(info.idx, 7, 53) - 0.5) * 0.22;
+        setPx(d, CELL, x, y, sampleExpansionConcrete(x, y, -0.09 + cellTint));
+        continue;
+      }
+
+      if (x <= 2 || y <= 2 || x >= CELL - 3 || y >= CELL - 3 || od >= 20.5) {
+        setPx(d, CELL, x, y, sampleExpansionConcrete(x, y, -0.02));
+        continue;
+      }
+
+      const info = voronoiCellInfo(x, y, CRACKED_STRESS_CELLS);
+      if (info.seam <= 0.74) {
+        setPx(d, CELL, x, y, info.seam <= 0.38 ? cGrayCore : cGrayMid);
+        continue;
+      }
+      if (voronoiCellInfo(x - 1, y - 1, CRACKED_STRESS_CELLS).seam <= 0.52) {
+        setPx(d, CELL, x, y, cLipSoft);
+        continue;
+      }
+      // Darken concrete right around the cracks for a subtly sunken-in appearance
+      const sinkShift = info.seam <= 1.30 ? -0.17 : info.seam <= 1.80 ? -0.10 : 0;
+      const cellTint = (hash2D(info.idx, 7, 53) - 0.5) * 0.14;
+      setPx(d, CELL, x, y, sampleExpansionConcrete(x, y, -0.02 + cellTint + sinkShift));
+    }
+    ctx.putImageData(img, 0, 0); return c;
+  }
+
+  function bakeMetalTile() {
+    const c = makeCanvas(CELL, CELL), ctx = c.getContext("2d"), img = ctx.createImageData(CELL, CELL), d = img.data;
+    const cBorder = hexToRgb("#090b0f"), cGroove = hexToRgb("#1c2028");
+    const cUnderDk = hexToRgb("#282e38"), cUnder = hexToRgb("#37404e");
+    const cMid = hexToRgb("#9ba8bc"), cLight = hexToRgb("#c4cfde"), cHi = hexToRgb("#e2eaf4"), cSpec = hexToRgb("#f6faff");
+    const bolts = [[8.5, 8.0], [22.5, 8.0], [8.5, 23.0], [22.5, 23.0]];
+
+    for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
+      if (!isOctInside(x, y)) continue;
+      if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
+
+      const dx = x - 15.5, dy = y - 15.5, od = octDist(x, y);
+      const maxA = Math.max(Math.abs(dx), Math.abs(dy));
+      if (x === 1 || y === 1 || (od >= 21.5 && x + y < 31)) { setPx(d, CELL, x, y, cSpec); continue; }
+      if (x === CELL - 2 || y === CELL - 2 || (od >= 21.5 && x + y >= 31)) { setPx(d, CELL, x, y, cGroove); continue; }
+
+      // Twin-Slab Blast Door: two massive beveled bright-steel slabs locked over a dark recessed seam
+      let col = ((x ^ y) & 1) ? cUnderDk : cUnder;
+      const onCollar = od >= 19.8 || maxA >= 13.0;
+      const inTopSlab = y >= 3 && y <= 13 && x >= 3 && x <= 28 && od <= 19.4;
+      const inBotSlab = y >= 18 && y <= 28 && x >= 3 && x <= 28 && od <= 19.4;
+      const inClamp = Math.abs(dx) >= 4.0 && Math.abs(dx) <= 7.5 && Math.abs(dy) <= 3.0;
+
+      if (onCollar) col = (x + y < 31) ? cLight : cMid;
+      if (inTopSlab || inBotSlab) {
+        col = (Math.abs((x + y) - 24) <= 2 || Math.abs((x + y) - 38) <= 1.5) ? cSpec : cHi;
+        if (y === 3 || y === 18 || x === 3) col = cSpec;
+        else if (y === 13 || y === 28 || x === 28) col = cGroove;
+        else if (y === 12 || y === 27) col = cMid;
+      }
+      if (inClamp) {
+        if (Math.abs(dy) >= 2.2) col = dy < 0 ? cSpec : cGroove;
+        else col = cLight;
+      }
+      for (let i = 0; i < bolts.length; i++) {
+        const bdx = x - bolts[i][0], bdy = y - bolts[i][1], br = Math.hypot(bdx, bdy);
+        if (br <= 2.1) {
+          col = br >= 1.5 ? (bdx + bdy < 0 ? cGroove : cSpec) : (bdx + bdy < -0.25 ? cSpec : cMid);
+        }
+      }
+      setPx(d, CELL, x, y, col);
+    }
+    ctx.putImageData(img, 0, 0); return c;
+  }
+
+  function wrapCloudDx(x, cx) {
+    let dx = x - cx;
+    while (dx > CELL / 2) dx -= CELL;
+    while (dx < -CELL / 2) dx += CELL;
+    return dx;
+  }
+
+  function bakeCloudTile(fi) {
+    const c = makeCanvas(CELL, CELL), ctx = c.getContext("2d"), img = ctx.createImageData(CELL, CELL), d = img.data;
+    const cBorder = hexToRgb("#0c0f14");
+    const cW = hexToRgb("#ffffff"), cHi = hexToRgb("#f1f6fb"), cMid = hexToRgb("#d7e3f0");
+    const cSh = hexToRgb("#adc0d6"), cDeep = hexToRgb("#849cb8");
+    const layers = [
+      [[5, 7, 7.2, 0.4, 0], [16, 5, 8.0, 0.5, 2], [27, 8, 7.0, 0.4, 4]],
+      [[2, 16, 7.6, 0.4, 1], [12, 14, 8.6, 0.5, 3], [22, 15, 8.0, 0.4, 5], [30, 17, 6.8, 0.3, 2]],
+      [[7, 25, 8.2, 0.3, 0.5], [18, 24, 8.8, 0.4, 2.5], [28, 26, 7.6, 0.3, 4.5]]
+    ];
+    const phase = (fi / CELL) * Math.PI * 2;
+    for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
+      if (!isOctInside(x, y)) continue;
+      if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
+      let col = cDeep;
+      for (let li = 0; li < layers.length; li++) {
+        const puffs = layers[li];
+        for (let pi = 0; pi < puffs.length; pi++) {
+          const [pcx, pcy, pr, bobAmp, bobPh] = puffs[pi];
+          const cx = (pcx + fi) % CELL;
+          const cy = pcy + Math.sin(phase + bobPh) * bobAmp;
+          const dx = wrapCloudDx(x, cx), dy = y - cy;
+          const dist = Math.hypot(dx, dy);
+          if (dist <= pr) {
+            const light = (-dx * 0.38 - dy * 0.88) / pr;
+            col = light > 0.22 ? cW : light > -0.10 ? cHi : light > -0.40 ? cMid : light > -0.66 ? cSh : cDeep;
+          }
+        }
+      }
+      setPx(d, CELL, x, y, col);
+    }
+    ctx.putImageData(img, 0, 0); return c;
+  }
+
+  // Frosted Skate Rink (Ice) & Scratched Thin Crust (Thin Ice)
+  const ICE_SKATE_SCRATCHES = [
+    [5.0, 11.0, 19.0, 7.5],
+    [10.0, 19.5, 26.0, 15.0],
+    [7.0, 24.0, 20.0, 22.0],
+    [13.0, 13.5, 24.5, 9.5]
+  ];
+  const THIN_ICE_CELLS = [
+    [8.5, 5.0], [17.0, 4.5], [24.0, 7.0],
+    [5.5, 12.5], [13.0, 11.5], [21.0, 12.5], [27.0, 15.5],
+    [6.5, 21.0], [14.0, 19.0], [21.5, 20.5],
+    [10.5, 26.5], [18.0, 26.5], [24.0, 25.5]
+  ];
+
+  function bakeIceBase(withCrack, crumbling = false) {
+    const c = makeCanvas(CELL, CELL), ctx = c.getContext("2d"), img = ctx.createImageData(CELL, CELL), d = img.data;
+    const cBorder = hexToRgb("#07101c");
+    const cSea0 = hexToRgb("#052a54"), cSea1 = hexToRgb("#083e75"), cSea2 = hexToRgb("#0c5396");
+    const cWat1 = hexToRgb("#12477d"), cWat2 = hexToRgb("#2165a3");
+    const cIce0 = hexToRgb("#3985cc"), cIce1 = hexToRgb("#58a8ea"), cIce2 = hexToRgb("#7ec4fb"), cIce3 = hexToRgb("#a8ddff");
+    const cFrost = hexToRgb("#d5f1ff"), cSheen = hexToRgb("#ebf9ff"), cWhite = hexToRgb("#ffffff");
+
+    for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
+      if (!isOctInside(x, y)) continue;
+      if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
+
+      const od = octDist(x, y);
+      const tl1 = (x === 1 || y === 1 || (od >= 21.5 && x + y < 31));
+      const br1 = (x === CELL - 2 || y === CELL - 2 || (od >= 21.5 && x + y >= 31));
+
+      if (withCrack && crumbling) {
+        if (tl1) { setPx(d, CELL, x, y, cIce2); continue; }
+        if (br1) { setPx(d, CELL, x, y, cSea0); continue; }
+        const inf = voronoiCellInfo(x, y, THIN_ICE_CELLS);
+        let rgb;
+        if (inf.seam <= 1.35) {
+          if (inf.seam <= 0.82) {
+            const wv = Math.sin(x * 0.30 + y * 0.40) * 0.5 + Math.cos(x * 0.21 - y * 0.33) * 0.35;
+            rgb = wv > 0.35 ? cSea2 : wv > -0.20 ? cSea1 : cSea0;
+          } else {
+            rgb = cWat1;
+          }
+        } else if (voronoiCellInfo(x - 1, y - 1, THIN_ICE_CELLS).seam <= 1.10) {
+          rgb = cWhite;
+        } else if (inf.seam <= 1.75) {
+          rgb = cFrost;
+        } else {
+          const r = Math.hypot(x - 15.5, y - 15.5);
+          const shardShift = (hash2D(inf.idx, 7, 53) - 0.5) * 0.18;
+          const sd = 0.46 - Math.max(0, 1 - r / 13.0) * 0.40 + shardShift + (smoothNoise2D(x, y, 6.0, 17) - 0.5) * 0.14;
+          rgb = sd < 0.18 ? cSea1 : sd < 0.32 ? cWat1 : sd < 0.46 ? cWat2 : sd < 0.58 ? cIce0 : cIce2;
+        }
+        setPx(d, CELL, x, y, rgb);
+        continue;
+      }
+
+      if (tl1) { setPx(d, CELL, x, y, cWhite); continue; }
+      if (br1) { setPx(d, CELL, x, y, withCrack ? cIce0 : cIce0); continue; }
+      const tl2 = (x === 2 || y === 2 || (od >= 20.5 && x + y < 31));
+      const br2 = (x === CELL - 3 || y === CELL - 3 || (od >= 20.5 && x + y >= 31));
+      if (tl2) { setPx(d, CELL, x, y, cFrost); continue; }
+      if (br2) { setPx(d, CELL, x, y, withCrack ? cIce1 : cIce1); continue; }
+
+      if (withCrack) {
+        // Brighter, icier stable Thin Ice state so crumbling swap into dark ocean seams pops dramatically
+        const dx = x - 15.5, dy = y - 15.5, r = Math.hypot(dx, dy);
+        const cornerFrost = od >= 17.0 + (smoothNoise2D(x, y, 3.5, 29) - 0.5) * 2.4;
+        const inf = voronoiCellInfo(x, y, THIN_ICE_CELLS);
+        let rgb;
+        if (inf.seam <= 0.64) rgb = inf.seam <= 0.32 ? cWat2 : cSheen;
+        else if (voronoiCellInfo(x - 1, y - 1, THIN_ICE_CELLS).seam <= 0.50) rgb = cWhite;
+        else if (cornerFrost) rgb = (x + y < 31) ? cSheen : cFrost;
+        else if (minSegmentsDist(x, y, ICE_SKATE_SCRATCHES) <= 0.44 && hash2D(x, y, 17) > 0.25) rgb = cFrost;
+        else {
+          const shade = 0.72 - Math.max(0, 1 - r / 13.5) * 0.34 + (smoothNoise2D(x, y, 6.0, 17) - 0.5) * 0.16;
+          rgb = shade < 0.38 ? cIce0 : shade < 0.52 ? cIce1 : shade < 0.66 ? cIce2 : cIce3;
+        }
+        setPx(d, CELL, x, y, rgb);
+      } else {
+        const cornerFrost = od >= 16.5 + (smoothNoise2D(x, y, 3.5, 29) - 0.5) * 2.6;
+        let rgb;
+        if (cornerFrost) {
+          rgb = (x + y < 31) ? cSheen : cFrost;
+        } else {
+          const scratch = minSegmentsDist(x, y, ICE_SKATE_SCRATCHES);
+          if (scratch <= 0.45) rgb = cWhite;
+          else if (scratch <= 0.95 && hash2D(x, y, 13) > 0.4) rgb = cSheen;
+          else {
+            const sheen = Math.abs((x - y) + 1.0) <= 3.5;
+            const v = 0.58 + (smoothNoise2D(x, y, 6.0, 17) - 0.5) * 0.18 + (sheen ? 0.18 : 0);
+            rgb = v > 0.78 ? cFrost : v > 0.58 ? cIce3 : v > 0.42 ? cIce2 : cIce1;
+          }
+        }
+        setPx(d, CELL, x, y, rgb);
+      }
+    }
+    ctx.putImageData(img, 0, 0); return c;
+  }
+
+  function bakeTrainingMatTile() {
+    const c = makeCanvas(CELL, CELL), ctx = c.getContext("2d"), img = ctx.createImageData(CELL, CELL), d = img.data;
+    const cBorder = hexToRgb("#090b0f");
+    const straw = ["#8a733e", "#a38a4d", "#bda35e", "#d4bc74", "#e6d18a", "#f2e1a4"].map(hexToRgb);
+    const blueDk = hexToRgb("#16233b"), blueMd = hexToRgb("#213659"), blueHi = hexToRgb("#324e7a");
+    const blueDeep = hexToRgb("#0e1728"), blueLip = hexToRgb("#101a2e"), brass = hexToRgb("#d9b355");
+    for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
+      if (!isOctInside(x, y)) continue;
+      if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
+      const od = Math.abs(x - 15.5) + Math.abs(y - 15.5);
+      // North & South indigo-blue lacquered frame bands (no east/west side frames)
+      if (y <= 4 || y >= 27) {
+        let col = ((x ^ y) & 2) ? blueMd : blueDk;
+        if (y === 1 || (od >= 21.5 && x + y < 31)) col = blueHi;
+        else if (y === 30 || (od >= 21.5 && x + y >= 31)) col = blueDeep;
+        if (y === 4 || y === 27) col = blueLip;
+        if ((x === 9 || x === 22) && (y === 2 || y === 29)) col = brass;
+        setPx(d, CELL, x, y, col); continue;
+      }
+      // Woven golden-straw bamboo tatami mat spanning open east-to-west
+      const rib = (y & 1) ? 0.10 : -0.09;
+      const stitch = (((x + ((y & 1) ? 2 : 0)) % 4) === 0) ? -0.10 : 0.03;
+      const mottle = (smoothNoise2D(x, y, 6.5, 88) - 0.5) * 0.18;
+      const grain = (hash2D(x >> 1, y, 141) - 0.5) * 0.12;
+      const light = ((15.5 - x) + (15.5 - y)) * 0.0045;
+      const t = Math.max(0, Math.min(1, 0.54 + rib + stitch + mottle + grain + light));
+      let col = straw[Math.min(straw.length - 1, Math.floor(t * straw.length))];
+      if (x === 1 || (od >= 21.5 && x + y < 31)) col = lerpRgb(col, hexToRgb("#fff5cc"), 0.40);
+      else if (x === 30 || (od >= 21.5 && x + y >= 31)) col = lerpRgb(col, hexToRgb("#473715"), 0.48);
+      if (y === 5) col = lerpRgb(col, hexToRgb("#2e200e"), 0.36);
+      else if (y === 26) col = lerpRgb(col, hexToRgb("#fff2bd"), 0.22);
+      setPx(d, CELL, x, y, col);
+    }
+    ctx.putImageData(img, 0, 0); return c;
+  }
+
+  function bakeBounceTile() {
+    const c = makeCanvas(CELL, CELL), ctx = c.getContext("2d"), img = ctx.createImageData(CELL, CELL), d = img.data;
+    const cBorder = hexToRgb("#0a050a"), cNotch = hexToRgb("#260618"), cDk = hexToRgb("#8a064b");
+    const cMid = hexToRgb("#c80b6e"), cHi = hexToRgb("#ee2b93"), cWhite = hexToRgb("#ffffff");
+    for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
+      if (!isOctInside(x, y)) continue;
+      if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
+      const dx = x - 15.5, dy = y - 15.5, od = octDist(x, y);
+      const isOuterRing = x <= 2 || y <= 2 || x >= CELL - 3 || y >= CELL - 3 || od >= 20.5;
+      let rgb = cMid;
+      if (isOuterRing) {
+        const notch = ((Math.floor(x / 3) + Math.floor(y / 3)) & 1) === 0;
+        rgb = notch ? cNotch : cDk;
+      } else {
+        if (x === 3 || y === 3 || (od >= 19.2 && x + y < 31)) rgb = cHi;
+        else if (x === CELL - 4 || y === CELL - 4 || (od >= 19.2 && x + y >= 31)) rgb = cDk;
+        if (Math.max(Math.abs(dx), Math.abs(dy)) <= 6.2 && Math.abs(Math.abs(dx) - Math.abs(dy)) <= 1.3) {
+          rgb = cWhite;
+        }
+      }
+      setPx(d, CELL, x, y, rgb);
+    }
+    ctx.putImageData(img, 0, 0); return c;
+  }
+
+  function bakeMistTile(fi) {
+    const c = makeCanvas(CELL, CELL), ctx = c.getContext("2d"), img = ctx.createImageData(CELL, CELL), d = img.data;
+    const ang = (fi / MIST_FRAMES) * Math.PI * 2;
+    const cBorder = hexToRgb("#08090d");
+    const cFloor = hexToRgb("#202328"), cFloorShade = hexToRgb("#1a1d22");
+    const cFloorLo = hexToRgb("#121418"), cFloorHi = hexToRgb("#2d3139");
+    const cM0 = hexToRgb("#343b47"), cM1 = hexToRgb("#5e697c"), cM2 = hexToRgb("#9ba8be"), cM3 = hexToRgb("#dfe7f4");
+    for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
+      if (!isOctInside(x, y)) continue;
+      if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
+      const od = octDist(x, y);
+      // Reversed bevel (shadow top/left, light catch bottom/right) for a sunken-in pit look
+      let baseCol = cFloor;
+      if (x === 1 || y === 1 || (od >= 21.5 && x + y < 31)) baseCol = cFloorLo;
+      else if (x === CELL - 2 || y === CELL - 2 || (od >= 21.5 && x + y >= 31)) baseCol = cFloorHi;
+      else if (x === 2 || y === 2 || (od >= 20.4 && x + y < 31)) baseCol = cFloorShade;
+
+      // Full-space seamless rolling cloud sheet (exact 32px periodic tiling)
+      const phx = (x / CELL) * Math.PI * 2;
+      const phy = (y / CELL) * Math.PI * 2;
+      const w1 = Math.sin(phx - ang + Math.sin(phy + ang) * 0.65) * 0.5 + 0.5;
+      const w2 = Math.cos(phx * 2 - ang + phy) * 0.5 + 0.5;
+      const w3 = Math.sin(phy * 2 + phx - ang) * 0.5 + 0.5;
+      const dither = ((x + y) & 1) ? 0.055 : -0.055;
+      const v = w1 * 0.52 + w2 * 0.30 + w3 * 0.18 + dither;
+      setPx(d, CELL, x, y, v > 0.78 ? cM3 : v > 0.56 ? cM2 : v > 0.35 ? cM1 : v > 0.21 ? cM0 : baseCol);
+    }
+    ctx.putImageData(img, 0, 0); return c;
+  }
+
+  function bakeAshTile() {
+    const c = makeCanvas(CELL, CELL), ctx = c.getContext("2d"), img = ctx.createImageData(CELL, CELL), d = img.data;
+    const cBorder = hexToRgb("#0a0b0e"), cBase = hexToRgb("#9da1a8"), cHi = hexToRgb("#bcc0c7"), cDk = hexToRgb("#777b82");
+    const cSpeckDk = hexToRgb("#4d5057"), cSpeckLt = hexToRgb("#d6dae0");
+    const chunks = [[8, 9, 2.2], [20, 7, 1.9], [14, 16, 2.5], [24, 18, 2.1], [9, 23, 2.0], [18, 25, 1.8]];
+    for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
+      if (!isOctInside(x, y)) continue;
+      if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
+      const od = octDist(x, y), n = hash2D(x, y, 67);
+      let rgb = n < 0.14 ? cDk : n > 0.88 ? cSpeckLt : n > 0.72 ? cHi : cBase;
+      if (x === 1 || y === 1 || (od >= 21.5 && x + y < 31)) rgb = cHi;
+      else if (x === CELL - 2 || y === CELL - 2 || (od >= 21.5 && x + y >= 31)) rgb = cDk;
+      for (let i = 0; i < chunks.length; i++) {
+        const dist = Math.hypot((x - chunks[i][0]) * 0.85, y - chunks[i][1]);
+        if (dist < chunks[i][2]) rgb = (x - chunks[i][0] + y - chunks[i][1]) < -0.5 ? cDk : cSpeckDk;
+      }
+      setPx(d, CELL, x, y, rgb);
+    }
+    ctx.putImageData(img, 0, 0); return c;
+  }
+
+  function bakeSandTile(fi) {
+    const c = makeCanvas(CELL, CELL), ctx = c.getContext("2d"), img = ctx.createImageData(CELL, CELL), d = img.data;
+    const cBorder = hexToRgb("#0c0a06"), s0 = hexToRgb("#9c7c3c"), s1 = hexToRgb("#ba9952"), s2 = hexToRgb("#d8ba72");
+    const s3 = hexToRgb("#ecd494"), s4 = hexToRgb("#f8e8ba"), sAir = hexToRgb("#fff4d4");
+    const ang = (fi / SAND_FRAMES) * Math.PI * 2;
+    const front = (fi / SAND_FRAMES) * 44 - 6;
+
+    for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
+      if (!isOctInside(x, y)) continue;
+      if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
+      // Two broad, sweeping golden desert dunes
+      const curve = x + Math.sin(y * 0.20) * 3.4;
+      const dune = Math.sin(curve * 0.38 - 0.6) * 0.68 + Math.cos(curve * 0.19 + y * 0.10) * 0.20;
+      const grit = (hash2D(x, y, 29) - 0.5) * 0.20;
+      const rim = (x === CELL - 2 || y === CELL - 2 || (octDist(x, y) >= 21.5 && x + y >= 31)) ? -0.34 : 0;
+      const v = dune + grit + rim;
+      let col = v > 0.52 ? s4 : v > 0.16 ? s3 : v > -0.22 ? s2 : v > -0.56 ? s1 : s0;
+
+      // Subtle periodic diagonal wind gust sweeping a whisper-thin sand haze across the dunes
+      const diag = x * 0.85 + y * 0.35;
+      const dist = Math.abs(diag - front);
+      if (dist < 4.5) {
+        const gust = Math.max(0, 1 - dist / 4.5);
+        const streak = Math.sin(y * 0.65 - x * 0.15 + ang) * 0.5 + 0.5;
+        if (gust * streak > 0.58 && ((x + y) & 1) === 0) {
+          col = [
+            Math.round(col[0] + (sAir[0] - col[0]) * 0.45),
+            Math.round(col[1] + (sAir[1] - col[1]) * 0.45),
+            Math.round(col[2] + (sAir[2] - col[2]) * 0.45)
+          ];
+        }
+      }
+      setPx(d, CELL, x, y, col);
+    }
+
+    // A few tiny lifted sand grains riding the passing wind gust
+    for (let i = 0; i < 4; i++) {
+      const gx = Math.round(front - i * 1.4 + (i % 2) * 2);
+      const gy = 6 + i * 6 + Math.round(Math.sin(fi * 0.35 + i) * 1);
+      if (gx >= 2 && gx < CELL - 2 && gy >= 2 && gy < CELL - 2 && isOctInside(gx, gy) && !isOctBorder(gx, gy)) {
+        setPx(d, CELL, gx, gy, sAir);
+      }
+    }
+    ctx.putImageData(img, 0, 0); return c;
+  }
+
+  function bakeGlassTile() {
+    const c = makeCanvas(CELL, CELL), ctx = c.getContext("2d"), img = ctx.createImageData(CELL, CELL), d = img.data;
+    const cBorder = hexToRgb("#071412"), cEdge = hexToRgb("#5fd9b8"), cBase = hexToRgb("#8bf7d7");
+    const cLt = hexToRgb("#b2ffe8"), cWhite = hexToRgb("#ffffff");
+    for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
+      if (!isOctInside(x, y)) continue;
+      if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
+      const od = octDist(x, y), sum = x + y;
+      let rgb = cBase;
+      if (x === 1 || y === 1 || (od >= 21.5 && sum < 31)) rgb = cLt;
+      else if (x === CELL - 2 || y === CELL - 2 || (od >= 21.5 && sum >= 31)) rgb = cEdge;
+      if (Math.abs(sum - 30.5) <= 1.4 || Math.abs(sum - 37.5) <= 0.85 || Math.abs(sum - 23.0) <= 0.75) rgb = cWhite;
+      else if (Math.abs(sum - 30.5) <= 2.3) rgb = cLt;
+      setPx(d, CELL, x, y, rgb);
+    }
+    ctx.putImageData(img, 0, 0); return c;
+  }
+
+  function bakeFanTile(fi) {
+    const c = makeCanvas(CELL, CELL), ctx = c.getContext("2d"), img = ctx.createImageData(CELL, CELL), d = img.data;
+    const rot = (fi / FAN_FRAMES) * (Math.PI / 2); // 4-fold symmetry seamless loop
+    const cBorder = hexToRgb("#08090c"), cPit = hexToRgb("#111318"), cHousing = hexToRgb("#262930");
+    const cBladeDk = hexToRgb("#7c828d"), cBlade = hexToRgb("#aeb5c0"), cBladeHi = hexToRgb("#d6dce6");
+    const cGrate = hexToRgb("#3a3f4a"), cGrateHi = hexToRgb("#59606e");
+    for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
+      if (!isOctInside(x, y)) continue;
+      if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
+      const dx = x - 15.5, dy = y - 15.5, r = Math.hypot(dx, dy);
+      let rgb = r > 12.6 ? cHousing : cPit;
+      if (r <= 3.1) {
+        rgb = dx + dy < -0.5 ? cBladeHi : cBladeDk;
+      } else if (r <= 12.2) {
+        const ang = Math.atan2(dy, dx) + rot;
+        const sector = ((ang % (Math.PI / 2)) + Math.PI / 2) % (Math.PI / 2);
+        const bladeSpan = 0.72 + (r / 12.2) * 0.25;
+        if (sector < bladeSpan) {
+          rgb = sector < 0.22 ? cBladeHi : sector > bladeSpan - 0.18 ? cBladeDk : cBlade;
+        }
+      }
+      // Criss-cross wire safety grate on top
+      if (x % 4 === 0 || y % 4 === 0) {
+        rgb = ((x + y) % 8 === 0) ? cGrateHi : cGrate;
+      }
+      setPx(d, CELL, x, y, rgb);
+    }
+    ctx.putImageData(img, 0, 0); return c;
+  }
+
+  // Counter-Flow Diamond Dark Tile: brushed dark gunmetal + central diamond ring + counter-flowing pink/purple PCB traces
+  const DARK_TRACES_A = [
+    [13, 2, 13, 6], [13, 6, 15.5, 8.5],
+    [18, 29, 18, 25], [18, 25, 15.5, 22.5],
+    [2, 18, 6, 18], [6, 18, 8.5, 15.5],
+    [29, 13, 25, 13], [25, 13, 22.5, 15.5]
+  ];
+  const DARK_TRACES_B = [
+    [18, 2, 18, 5], [18, 5, 22, 9],
+    [13, 29, 13, 26], [13, 26, 9, 22],
+    [2, 13, 5, 13], [5, 13, 9, 9],
+    [29, 18, 26, 18], [26, 18, 22, 22]
+  ];
+
+  function lerpRgb(a, b, t) {
+    return [
+      Math.round(a[0] + (b[0] - a[0]) * t),
+      Math.round(a[1] + (b[1] - a[1]) * t),
+      Math.round(a[2] + (b[2] - a[2]) * t)
+    ];
+  }
+
+  function bakeDarkTile(fi) {
+    const c = makeCanvas(CELL, CELL), ctx = c.getContext("2d"), img = ctx.createImageData(CELL, CELL), d = img.data;
+    const ang = (fi / DARK_FRAMES) * Math.PI * 2;
+    const cBorder = hexToRgb("#040407"), cGroove = hexToRgb("#06070b");
+    const cObsDk = hexToRgb("#0a0b10"), cObs = hexToRgb("#11131b"), cObsMid = hexToRgb("#191d28"), cObsHi = hexToRgb("#282d3d");
+    const cPurp = hexToRgb("#9d4edd"), cPink = hexToRgb("#ff2a9d");
+    const cPurpHot = hexToRgb("#e6b8ff"), cPinkHot = hexToRgb("#ffa3d8");
+    const cPurpDim = hexToRgb("#3b1260"), cPinkDim = hexToRgb("#610f40");
+
+    const sA = 0.5 + 0.5 * Math.sin(ang);
+    const sB = 1 - sA;
+    const neonA = lerpRgb(cPurp, cPink, sA), neonHotA = lerpRgb(cPurpHot, cPinkHot, sA), neonDimA = lerpRgb(cPurpDim, cPinkDim, sA);
+    const neonB = lerpRgb(cPurp, cPink, sB), neonHotB = lerpRgb(cPurpHot, cPinkHot, sB), neonDimB = lerpRgb(cPurpDim, cPinkDim, sB);
+
+    for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
+      if (!isOctInside(x, y)) continue;
+      if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
+
+      const od = octDist(x, y), r = Math.hypot(x - 15.5, y - 15.5);
+      // Brushed dark gunmetal with crisp bevel
+      let col;
+      if (x === 1 || y === 1 || (od >= 21.5 && x + y < 31)) col = cObsHi;
+      else if (x === CELL - 2 || y === CELL - 2 || (od >= 21.5 && x + y >= 31)) col = cGroove;
+      else col = ((x - y) & 3) === 0 ? cObsMid : ((x - y) & 1) ? cObs : cObsDk;
+
+      const pIn  = 0.5 + 0.5 * Math.sin(r * 0.44 + ang * 2);
+      const pOut = 0.5 + 0.5 * Math.sin(r * 0.44 - ang * 2);
+      const dA = minSegmentsDist(x, y, DARK_TRACES_A);
+      const dB = minSegmentsDist(x, y, DARK_TRACES_B);
+
+      if (dA <= 0.55) col = pIn > 0.76 ? neonHotA : neonA;
+      else if (dB <= 0.55) col = pOut > 0.76 ? neonHotB : neonB;
+      else if (dA <= 1.2) col = neonDimA;
+      else if (dB <= 1.2) col = neonDimB;
+
+      if (Math.abs(od - 7.5) <= 0.68) col = pOut > 0.8 ? neonHotA : neonA;
+      else if (Math.abs(od - 7.5) <= 1.5 && od > 7.5) col = neonDimA;
+      else if (od < 6.8) col = od < 2.2 ? neonHotB : (od < 3.4 ? neonDimB : cObsDk);
+
+      setPx(d, CELL, x, y, col);
+    }
+    ctx.putImageData(img, 0, 0); return c;
+  }
+
+  const sprites = {
+    boardFrame: bakeBoardFrame(),
+    concrete: bakeConcreteTile(),
+    cracked: bakeCrackedTile(false),
+    crackedCrumbling: bakeCrackedTile(true),
+    voidTile: bakeVoidTile(),
+    metal: bakeMetalTile(),
+    cloudFrames: Array.from({ length: CLOUD_FRAMES }, (_, i) => bakeCloudTile(i)),
+    ice: bakeIceBase(false, false),
+    thin_ice: bakeIceBase(true, false),
+    thinIceCrumbling: bakeIceBase(true, true),
+    bounce: bakeBounceTile(),
+    mistFrames: Array.from({ length: MIST_FRAMES }, (_, i) => bakeMistTile(i)),
+    earthFrames: Array.from({ length: EARTH_FRAMES }, (_, i) => bakeSoilTile(i)),
+    ash: bakeAshTile(),
+    sandFrames: Array.from({ length: SAND_FRAMES }, (_, i) => bakeSandTile(i)),
+    glass: bakeGlassTile(),
+    coalFrames: Array.from({ length: COAL_FRAMES }, (_, i) => bakeCoalTile(i)),
+    lavaFrames: Array.from({ length: LAVA_FRAMES }, (_, i) => bakeLavaTile(i)),
+    magnetFrames: Array.from({ length: MAGNET_FRAMES }, (_, i) => bakeMagnetTile(i)),
+    circuitFrames: Array.from({ length: CIRCUIT_FRAMES }, (_, i) => bakeCircuitTile(i)),
+    oceanFrames: Array.from({ length: OCEAN_FRAMES }, (_, i) => bakeOceanTile(i)),
+    fanFrames: Array.from({ length: FAN_FRAMES }, (_, i) => bakeFanTile(i)),
+    darkFrames: Array.from({ length: DARK_FRAMES }, (_, i) => bakeDarkTile(i)),
+    training_mat: bakeTrainingMatTile(),
+    voidHalf: bakeVoidHalfSpace(),
+    half: bakeHalfSpace(),
+    p1HelmetFrames: Array.from({ length: HELMET_FRAMES }, (_, i) => bakeHelmetTileIcon(P1_PAL_KEY, i)),
+    p2HelmetFrames: Array.from({ length: HELMET_FRAMES }, (_, i) => bakeHelmetTileIcon(P2_PAL_KEY, i)),
+    p1: bakeHelmetTileIcon(P1_PAL_KEY, 0),
+    p2: bakeHelmetTileIcon(P2_PAL_KEY, 0),
+    fighters: {
+      p1: bakeFighterSet(P1_PAL_KEY),
+      p2: bakeFighterSet(P2_PAL_KEY)
+    }
+  };
+
+  function getTileSprite(type, idx) {
+    if (type === "coal") return sprites.coalFrames[idx.coal];
+    if (type === "lava") return sprites.lavaFrames[idx.lava];
+    if (type === "circuit") return sprites.circuitFrames[idx.circuit];
+    if (type === "magnet") return sprites.magnetFrames[idx.magnet];
+    if (type === "ocean") return sprites.oceanFrames[idx.ocean];
+    if (type === "mist") return sprites.mistFrames[idx.mist];
+    if (type === "fan") return sprites.fanFrames[idx.fan];
+    if (type === "dark") return sprites.darkFrames[idx.dark];
+    if (type === "cracked") return sprites.cracked;
+    if (type === "cracked_crumbling") return sprites.crackedCrumbling;
+    if (type === "void") return sprites.voidTile;
+    if (type === "metal") return sprites.metal;
+    if (type === "cloud") return sprites.cloudFrames[idx.cloud];
+    if (type === "ice") return sprites.ice;
+    if (type === "thin_ice") return sprites.thin_ice;
+    if (type === "thin_ice_crumbling") return sprites.thinIceCrumbling;
+    if (type === "bounce") return sprites.bounce;
+    if (type === "training_mat") return sprites.training_mat;
+    if (type === "earth") return sprites.earthFrames[idx.earth];
+    if (type === "ash") return sprites.ash;
+    if (type === "sand") return sprites.sandFrames[idx.sand];
+    if (type === "glass") return sprites.glass;
+    return sprites.concrete;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Turn, Movement, Magnet Pull & Battle Card Combat
+  // ---------------------------------------------------------------------------
+  function animateUnitAlongPath(unitId, path, speed, onDone) {
+    state.busy = true;
+    hideEntityTooltip();
+    state.activePathAnim = { unitId, path, segIdx: 0, progress: 0, speed, onDone };
+    refreshReachable();
+    syncUI();
+  }
+
+  function triggerCrumbleAt(row, col) {
+    const t = tileAt(row, col);
+    if (t !== "cracked" && t !== "thin_ice") return;
+    const k = tileKey(row, col);
+    if (state.crumbleTimers.has(k)) return;
+    const target = t === "cracked" ? "void" : "ocean";
+    state.crumbleTimers.set(k, { row, col, roundsLeft: 2, target, source: t });
+    pushLog(`${coordLabel(row, col)} (${TILE_META[t].label}) started crumbling — becomes ${TILE_META[target].label} in 2 rounds!`);
+  }
+
+  function tickCrumbleTimers() {
+    if (state.crumbleTimers.size === 0) return;
+    let changed = false;
+    state.crumbleTimers.forEach((entry, key) => {
+      entry.roundsLeft--;
+      if (entry.roundsLeft <= 0) {
+        state.grid[entry.row][entry.col] = entry.target;
+        state.crumbleTimers.delete(key);
+        changed = true;
+        pushLog(`${coordLabel(entry.row, entry.col)} crumbled into a ${TILE_META[entry.target].label}!`);
+        if (!state.hitFx) {
+          state.hitFx = {
+            row: entry.row,
+            col: entry.col,
+            text: entry.target === "void" ? "CRUMBLED!" : "SHATTERED!",
+            fxType: entry.target === "void" ? "abyss" : "dodge",
+            framesLeft: 44,
+            maxFrames: 44
+          };
+        }
+      }
+    });
+  }
+
+  function applyLavaDamage(unit, reasonText) {
+    unit.hp = Math.max(0, unit.hp - LAVA_DMG);
+    state.hitFx = {
+      row: unit.row,
+      col: unit.col,
+      text: `LAVA -${LAVA_DMG}`,
+      fxType: "lava",
+      framesLeft: 44,
+      maxFrames: 44
+    };
+    pushLog(`${unit.name} ${reasonText} a Lava Tile — took ${LAVA_DMG} Lava DMG! (${unit.hp}/${unit.maxHp} HP)`);
+    if (unit.hp <= 0) {
+      const victorId = opponentIdOf(unit.id);
+      state.winnerId = victorId;
+      pushLog(`${state.units[victorId].name} wins the battle!`);
+      return true;
+    }
+    return false;
+  }
+
+  function stepPathAnimation() {
+    const anim = state.activePathAnim;
+    if (!anim) return;
+
+    anim.progress += anim.speed;
+    if (anim.progress >= 1) {
+      anim.progress = 0;
+      const prev = anim.path[anim.segIdx];
+      anim.segIdx++;
+      const arrived = anim.path[anim.segIdx];
+      const u = state.units[anim.unitId];
+      const dr = Math.sign(arrived.row - prev.row);
+      const dc = Math.sign(arrived.col - prev.col);
+      if (dr !== 0 || dc !== 0) {
+        u.lastMoveDir = { dr, dc };
+      }
+      u.row = arrived.row;
+      u.col = arrived.col;
+
+      if (tileAt(arrived.row, arrived.col) === "lava") {
+        const died = applyLavaDamage(u, "stepped onto");
+        if (died) {
+          state.activePathAnim = null;
+          state.magnetBeam = null;
+          state.busy = false;
+          refreshReachable();
+          syncUI();
+          return;
+        }
+        syncUI();
+      }
+
+      if (anim.segIdx >= anim.path.length - 1) {
+        const done = anim.onDone;
+        state.activePathAnim = null;
+        state.busy = false;
+        if (done) done();
+      }
+    }
+  }
+
+  function getUnitDrawPos(unitId) {
+    const anim = state.activePathAnim;
+    if (anim && anim.unitId === unitId) {
+      const a = anim.path[anim.segIdx];
+      const b = anim.path[anim.segIdx + 1];
+      const t = anim.progress;
+      const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      return {
+        x: ORIGIN_X + (a.col + (b.col - a.col) * ease) * CELL,
+        y: ORIGIN_Y + (a.row + (b.row - a.row) * ease) * CELL,
+        shared: false
+      };
+    }
+    const u = state.units[unitId];
+    const shared = areSharingSpace();
+    const shove = shared && state.animate
+      ? (CLASH_SHOVE_TL[Math.floor(state.tick / CLASH_SHOVE_BEAT) % CLASH_SHOVE_TL.length] - 0.5)
+      : 0;
+    const offsetX = shared ? (unitId === "p1" ? -8.2 : 8.2) + shove : 0;
+    return {
+      x: ORIGIN_X + u.col * CELL + offsetX,
+      y: ORIGIN_Y + u.row * CELL,
+      shared
+    };
+  }
+
+  function resolveEndOfTurnIceSlide(unitId, onComplete) {
+    const u = state.units[unitId];
+    const t = tileAt(u.row, u.col);
+    if (t !== "ice" && t !== "thin_ice") { onComplete(); return; }
+
+    const isSolidIce = t === "ice";
+    const tileLabel = TILE_META[t].label;
+
+    // Ending your turn on a solid Ice Tile triggers -1 MBL next turn (even after sliding off)
+    if (isSolidIce && u.stats.mbl > 1) {
+      u.mblSlowPending = true;
+      u.mblSlowSource = "Ice";
+    }
+
+    const dir = u.lastMoveDir;
+    if (!dir) {
+      if (isSolidIce) {
+        pushLog(`${u.name} ended turn on an ${tileLabel}${u.stats.mbl > 1 ? " — MBL -1 on next turn start!" : "."}`);
+      }
+      onComplete();
+      return;
+    }
+
+    const sr = u.row + dir.dr;
+    const sc = u.col + dir.dc;
+    if (sr < 0 || sr >= GRID_SIZE || sc < 0 || sc >= GRID_SIZE) {
+      pushLog(`${u.name} ended turn on a ${tileLabel} (blocked by border wall)${isSolidIce && u.stats.mbl > 1 ? " — MBL -1 next turn!" : "."}`);
+      onComplete();
+      return;
+    }
+
+    const fromCoord = coordLabel(u.row, u.col);
+    const toCoord = coordLabel(sr, sc);
+    state.busy = true;
+    state.hitFx = {
+      row: u.row,
+      col: u.col,
+      text: "SLIDE!",
+      fxType: "dodge",
+      framesLeft: 34,
+      maxFrames: 34
+    };
+    syncUI();
+
+    scheduleTimeout(() => {
+      animateUnitAlongPath(
+        unitId,
+        [{ row: u.row, col: u.col }, { row: sr, col: sc }],
+        0.15,
+        () => {
+          state.inspectedTile = { row: sr, col: sc };
+          pushLog(`${u.name} slid on ${TILE_META[t].short} ${fromCoord} → ${toCoord}!${isSolidIce && u.stats.mbl > 1 ? " (MBL -1 next turn)" : ""}`);
+          state.busy = true;
+          syncUI();
+          scheduleTimeout(onComplete, 220);
+        }
+      );
+    }, 160);
+  }
+
+  function pullUnitIntoMagnet(unitId, magnet, onComplete) {
+    const u = state.units[unitId];
+    const fromCoord = coordLabel(u.row, u.col);
+    const toCoord = coordLabel(magnet.row, magnet.col);
+    state.busy = true;
+    state.magnetBeam = { fromRow: u.row, fromCol: u.col, toRow: magnet.row, toCol: magnet.col };
+    syncUI();
+
+    scheduleTimeout(() => {
+      animateUnitAlongPath(
+        unitId,
+        [{ row: u.row, col: u.col }, { row: magnet.row, col: magnet.col }],
+        0.16,
+        () => {
+          state.magnetBeam = null;
+          state.inspectedTile = { row: magnet.row, col: magnet.col };
+          pushLog(`Magnet pulled ${u.name} ${fromCoord} → ${toCoord}!`);
+          state.busy = true;
+          syncUI();
+          scheduleTimeout(onComplete, 300);
+        }
+      );
+    }, 220);
+  }
+
+  function resolveEndOfTurnMagnet(unitId, onComplete) {
+    const u = state.units[unitId];
+    const magnets = findCardinalMagnets(u.row, u.col);
+    if (magnets.length === 0) { onComplete(); return; }
+    if (magnets.length === 1) { pullUnitIntoMagnet(unitId, magnets[0], onComplete); return; }
+
+    // 2+ adjacent Magnet Tiles: let the player choose which one pulls them!
+    state.busy = false;
+    state.magnetChoice = { unitId, options: magnets, onComplete };
+    const listStr = magnets.map((m) => coordLabel(m.row, m.col)).join(" / ");
+    pushLog(`Multiple Magnets adjacent (${listStr}) — click a highlighted Magnet Tile to choose pull!`);
+    syncUI();
+  }
+
+  function moveActiveUnitTo(row, col) {
+    if (state.busy || state.winnerId || isCardModalOpen()) return;
+    const entry = state.reachable.get(tileKey(row, col));
+    if (!entry) return;
+
+    const mover = state.units[state.activeSide];
+    const fromLabel = coordLabel(mover.row, mover.col);
+    const toLabel = coordLabel(row, col);
+    mover.mpHalf -= entry.costHalf;
+
+    animateUnitAlongPath(mover.id, entry.path, 0.11, () => {
+      pushLog(`${mover.name} moved ${fromLabel} → ${toLabel} (${formatMp(entry.costHalf)} MP).`);
+      state.inspectedTile = { row, col };
+      refreshReachable();
+      syncUI();
+    });
+  }
+
+  function mustDownloadToEndTurn(unit) {
+    return (
+      unit.hand.length < HAND_MAX_SIZE &&
+      unit.stagedDownloads.length === 0 &&
+      unit.deck.length > 0
+    );
+  }
+
+  function endActiveTurn(forceEnd = false) {
+    if (state.busy || state.winnerId || state.pendingAttack || state.magnetChoice) return;
+    const endingId = state.activeSide;
+    const endingUnit = state.units[endingId];
+    if (!forceEnd && mustDownloadToEndTurn(endingUnit)) return;
+
+    // Lock in any staged card downloads now that the turn is ending
+    if (endingUnit.stagedDownloads.length > 0) {
+      const sorted = [...endingUnit.stagedDownloads].sort((a, b) => b - a);
+      const lockedNames = [];
+      sorted.forEach((idx) => {
+        if (idx >= 0 && idx < endingUnit.deck.length) {
+          const [cardId] = endingUnit.deck.splice(idx, 1);
+          endingUnit.downloading.push(cardId);
+          lockedNames.unshift(BATTLE_CARDS[cardId].name);
+        }
+      });
+      endingUnit.stagedDownloads = [];
+      if (lockedNames.length > 0) {
+        pushLog(`${endingUnit.name} locked in download: ${lockedNames.join(" & ")} (arrives next turn).`);
+      }
+    }
+
+    state.quickStepActive = false;
+    state.quickStepHandIndex = null;
+    state.quickStepDeckIndex = null;
+    state.quickStepQuickDrawHandIndex = null;
+    state.quickStepRecallInfo = null;
+    state.touchPendingMove = null;
+    state.touchEntityTooltipId = null;
+    closeCardModal();
+    hideEntityTooltip();
+    hideCursorTooltip();
+    state.busy = true;
+    state.reachable = new Map();
+    syncUI();
+
+    resolveEndOfTurnIceSlide(endingId, () => {
+      resolveEndOfTurnMagnet(endingId, () => {
+        // Clear ending player's active MBL slow (lasts strictly for that one turn)
+        endingUnit.mblPenalty = 0;
+        endingUnit.mblPenaltySource = null;
+
+        // Apply end-of-turn tile effect on the space the ending unit finishes on
+        const endTile = tileAt(endingUnit.row, endingUnit.col);
+        if (endTile === "ocean") {
+          if (endingUnit.stats.mbl > 1) {
+            endingUnit.mblSlowPending = true;
+            endingUnit.mblSlowSource = "Ocean";
+            pushLog(`${endingUnit.name} ended turn in an Ocean Space — MBL -1 on next turn start!`);
+          } else {
+            pushLog(`${endingUnit.name} ended turn in an Ocean Space (MBL is already 1 — no penalty).`);
+          }
+        } else if (endTile === "void") {
+          const abyssDmg = calcAbyssDamage(endingUnit);
+          endingUnit.hp = Math.max(0, endingUnit.hp - abyssDmg);
+          state.hitFx = {
+            row: endingUnit.row,
+            col: endingUnit.col,
+            text: `ABYSS -${abyssDmg}`,
+            fxType: "abyss",
+            framesLeft: 50,
+            maxFrames: 50
+          };
+          pushLog(`${endingUnit.name} ended turn on a Void Space — took ${abyssDmg} Abyss DMG! (${endingUnit.hp}/${endingUnit.maxHp} HP)`);
+          if (endingUnit.hp <= 0) {
+            const victorId = opponentIdOf(endingId);
+            state.winnerId = victorId;
+            pushLog(`${state.units[victorId].name} wins the battle!`);
+            state.busy = false;
+            refreshReachable();
+            syncUI();
+            return;
+          }
+        }
+
+        const nextId = opponentIdOf(endingId);
+        const roundCompleted = nextId === "p1";
+        state.turnNumber++;
+        if (roundCompleted) {
+          state.roundCount++;
+          pushLog(`--- Round ${state.roundCount} completed ---`);
+          // Cracked Tiles & Thin Ice crumble by Rounds (so players always get their next turn to move off)
+          tickCrumbleTimers();
+        }
+
+        state.activeSide = nextId;
+        state.hasAttackedThisTurn = false;
+        const nextUnit = state.units[nextId];
+        // Clear any leftover Brace defense buff when that player's next turn starts
+        if (nextUnit.defenseBuff > 0) {
+          nextUnit.defenseBuff = 0;
+        }
+        // Activate Ocean Space / Ice Tile MBL -1 penalty on turn start
+        const standingCold = isOnTileType(nextUnit, "ocean") || isOnTileType(nextUnit, "ice");
+        if (nextUnit.mblSlowPending || standingCold) {
+          const src = nextUnit.mblSlowSource || (isOnTileType(nextUnit, "ice") ? "Ice" : "Ocean");
+          nextUnit.mblSlowPending = false;
+          nextUnit.mblSlowSource = null;
+          if (nextUnit.stats.mbl > 1) {
+            nextUnit.mblPenalty = 1;
+            nextUnit.mblPenaltySource = src;
+            pushLog(`${nextUnit.name} is slowed by ${src} (-1 MBL this turn: effective MBL ${effectiveStat(nextUnit, "mbl")})!`);
+          }
+        }
+        // Cracked & Thin Ice begin crumbling if a player starts their turn on them
+        triggerCrumbleAt(nextUnit.row, nextUnit.col);
+        // Lava Tile burn on turn start (30 damage)
+        if (isOnTileType(nextUnit, "lava")) {
+          if (applyLavaDamage(nextUnit, "started turn on")) {
+            state.busy = false;
+            refreshReachable();
+            syncUI();
+            return;
+          }
+        }
+        // Complete any locked-in card downloads into Hand (takes 1 turn to finish)
+        if (nextUnit.downloading.length > 0) {
+          const arrivedNames = [];
+          while (nextUnit.downloading.length > 0 && nextUnit.hand.length < HAND_MAX_SIZE) {
+            const dlCardId = nextUnit.downloading.shift();
+            nextUnit.hand.push(dlCardId);
+            arrivedNames.push(BATTLE_CARDS[dlCardId].name);
+          }
+          if (arrivedNames.length > 0) {
+            pushLog(`${nextUnit.name} downloaded ${arrivedNames.join(" & ")} into Hand (${nextUnit.hand.length}/${HAND_MAX_SIZE})!`);
+          }
+        }
+        const gained = earnTurnMp(nextUnit);
+        beginTurnDownloadBudget(nextUnit);
+        if (gained > 0) {
+          pushLog(`${nextUnit.name} turn: +${formatMp(gained)} MP (${formatMp(nextUnit.mpHalf)}/9 MP) · DL limit: ${nextUnit.dlBudget}.`);
+        }
+        state.busy = false;
+        refreshReachable();
+        syncUI();
+      });
+    });
+  }
+
+  function toggleStageDownload(deckIndex) {
+    if (state.busy || state.winnerId || state.pendingAttack) return;
+    const activeUnit = state.units[state.activeSide];
+    if (deckIndex < 0 || deckIndex >= activeUnit.deck.length) return;
+
+    const existingPos = activeUnit.stagedDownloads.indexOf(deckIndex);
+    if (existingPos !== -1) {
+      activeUnit.stagedDownloads.splice(existingPos, 1);
+      hideCursorTooltip();
+      renderCardModal();
+      syncUI();
+      return;
+    }
+
+    if (
+      activeUnit.stagedDownloads.length >= activeUnit.dlBudget ||
+      activeUnit.hand.length + activeUnit.stagedDownloads.length >= HAND_MAX_SIZE
+    ) {
+      return;
+    }
+
+    activeUnit.stagedDownloads.push(deckIndex);
+    hideCursorTooltip();
+    renderCardModal();
+    syncUI();
+  }
+
+  function discardFromHand(unit, handIndex) {
+    if (handIndex < 0 || handIndex >= unit.hand.length) return null;
+    const [entry] = unit.hand.splice(handIndex, 1);
+    const cardId = handCardId(entry);
+    const copyKind = handCopyKind(entry);
+    if (!copyKind && cardId) unit.discard.push(cardId);
+    return cardId;
+  }
+
+  function discardFromDeck(unit, deckIndex) {
+    if (deckIndex < 0 || deckIndex >= unit.deck.length) return null;
+    const [cardId] = unit.deck.splice(deckIndex, 1);
+    unit.stagedDownloads = unit.stagedDownloads
+      .filter((i) => i !== deckIndex)
+      .map((i) => (i > deckIndex ? i - 1 : i));
+    unit.discard.push(cardId);
+    return cardId;
+  }
+
+  function getDeckCardGroups(unit, filterFn) {
+    const map = new Map();
+    unit.deck.forEach((cardId, idx) => {
+      if (filterFn && !filterFn(cardId, idx)) return;
+      const staged = unit.stagedDownloads.includes(idx);
+      let entry = map.get(cardId);
+      if (!entry) {
+        entry = { cardId, count: 0, pickDeckIdx: idx, pickIsStaged: staged };
+        map.set(cardId, entry);
+      } else if (entry.pickIsStaged && !staged) {
+        entry.pickDeckIdx = idx;
+        entry.pickIsStaged = false;
+      }
+      entry.count++;
+    });
+    return Array.from(map.values());
+  }
+
+  function isRetrievalCard(cardId) {
+    return Boolean(BATTLE_CARDS[cardId] && BATTLE_CARDS[cardId].isRetrieval);
+  }
+
+  function getEligibleReturnDiscardIndices(unit) {
+    const out = [];
+    unit.discard.forEach((cid, idx) => {
+      if (!isRetrievalCard(cid)) out.push(idx);
+    });
+    return out;
+  }
+
+  function getDiscardCardGroups(unit, filterFn) {
+    const map = new Map();
+    unit.discard.forEach((cardId, idx) => {
+      if (filterFn && !filterFn(cardId, idx)) return;
+      let entry = map.get(cardId);
+      if (!entry) {
+        entry = { cardId, count: 0, pickDiscardIdx: idx };
+        map.set(cardId, entry);
+      }
+      entry.count++;
+    });
+    return Array.from(map.values());
+  }
+
+  function consumeRetrievalSource(unit, src) {
+    if (!src) return;
+    if (src.mode === "hand") {
+      discardFromHand(unit, src.handIdx);
+    } else if (src.mode === "quick_draw") {
+      discardFromHand(unit, src.qdHandIdx);
+      discardFromDeck(unit, src.deckIdx);
+    }
+  }
+
+  function recycleDiscardIndex(unit, discardIdx) {
+    if (discardIdx < 0 || discardIdx >= unit.discard.length) return null;
+    const [cid] = unit.discard.splice(discardIdx, 1);
+    unit.discard.push(cid);
+    return cid;
+  }
+
+  function isCardPlayableOnTurn(unit, cardId) {
+    const card = BATTLE_CARDS[cardId];
+    if (!card) return false;
+    if (card.kind === "utility") return getDeckCardGroups(unit, (cid) => cid !== "quick_draw").length > 0;
+    if (card.id === "card_return") return getEligibleReturnDiscardIndices(unit).length > 0;
+    if (card.id === "emergency_recall") {
+      return getDiscardCardGroups(unit, (cid) => !isRetrievalCard(cid)).length > 0;
+    }
+    if (card.kind === "movement") return getCardinalNeighbors(unit.row, unit.col).length > 0;
+    if (card.kind === "defense") return !state.hasAttackedThisTurn;
+    if (card.kind === "melee") {
+      const target = state.units[opponentIdOf(unit.id)];
+      return getMeleeStrikeInfo(unit, target, card).canHit;
+    }
+    return false;
+  }
+
+  function playHandCard(handIndex) {
+    if (state.busy || state.winnerId || state.pendingAttack) return;
+    const activeUnit = state.units[state.activeSide];
+    if (isOnTileType(activeUnit, "void")) return;
+    const entry = activeUnit.hand[handIndex];
+    const cardId = handCardId(entry);
+    const copyKind = handCopyKind(entry);
+    if (copyKind === "practice") return; // Practice Copies can ONLY be used as Reactions
+    const card = BATTLE_CARDS[cardId];
+    if (!card) return;
+
+    if (card.kind === "utility") {
+      const deckChoices = getDeckCardGroups(activeUnit, (cid) => cid !== "quick_draw");
+      if (deckChoices.length === 0) return;
+      state.quickDrawHandIndex = handIndex;
+      state.quickDrawFromRecall = null;
+      state.modalMode = "quick_draw";
+      hideCursorTooltip();
+      renderCardModal();
+      return;
+    }
+
+    if (card.id === "card_return") {
+      if (getEligibleReturnDiscardIndices(activeUnit).length === 0) return;
+      state.retrievalSource = { mode: "hand", handIdx: handIndex };
+      state.returnSelectedIndices = [];
+      state.modalMode = "card_return";
+      hideCursorTooltip();
+      renderCardModal();
+      return;
+    }
+
+    if (card.id === "emergency_recall") {
+      if (getDiscardCardGroups(activeUnit, (cid) => !isRetrievalCard(cid)).length === 0) return;
+      state.retrievalSource = { mode: "hand", handIdx: handIndex };
+      state.modalMode = "emergency_recall";
+      hideCursorTooltip();
+      renderCardModal();
+      return;
+    }
+
+    if (card.kind === "movement") {
+      if (getCardinalNeighbors(activeUnit.row, activeUnit.col).length === 0) return;
+      closeCardModal();
+      state.quickStepActive = true;
+      state.quickStepHandIndex = handIndex;
+      state.quickStepDeckIndex = null;
+      state.quickStepQuickDrawHandIndex = null;
+      state.quickStepRecallInfo = null;
+      refreshReachable();
+      syncUI();
+      return;
+    }
+
+    if (card.kind === "defense") {
+      if (state.hasAttackedThisTurn) return;
+      discardFromHand(activeUnit, handIndex);
+      const baseBuff = calcBaseBlockPower(card, activeUnit);
+      activeUnit.defenseBuff = baseBuff;
+      const effBuff = effectiveDefenseBuff(activeUnit);
+      closeCardModal();
+      state.hitFx = {
+        row: activeUnit.row,
+        col: activeUnit.col,
+        text: `DEF +${effBuff}`,
+        fxType: "block",
+        framesLeft: 44,
+        maxFrames: 44
+      };
+      const reinfNote = isOnTileType(activeUnit, "metal") ? " (2× Reinforced!)" : "";
+      const vanNote = copyKind === "illusory" ? "Illusory Copy vanished" : "discarded";
+      pushLog(`${activeUnit.name} activated ${card.name} (+${effBuff} DEF Buff${reinfNote}, ${vanNote}) and ended their turn.`);
+      endActiveTurn(true);
+      return;
+    }
+
+    if (card.kind === "melee") {
+      const targetId = opponentIdOf(state.activeSide);
+      const targetUnit = state.units[targetId];
+      const strike = getMeleeStrikeInfo(activeUnit, targetUnit, card);
+      if (!strike.canHit) return;
+
+      discardFromHand(activeUnit, handIndex);
+      state.hasAttackedThisTurn = true;
+      closeCardModal();
+
+      if (strike.isLunge && strike.path) {
+        const fromLabel = coordLabel(activeUnit.row, activeUnit.col);
+        const toLabel = coordLabel(targetUnit.row, targetUnit.col);
+        const pxDist = formatMp(strike.costHalf);
+        animateUnitAlongPath(activeUnit.id, strike.path, 0.22, () => {
+          pushLog(`${activeUnit.name} lunged ${fromLabel} → ${toLabel} (${pxDist}px, 0 MP) with ${card.name}!`);
+          state.inspectedTile = { row: targetUnit.row, col: targetUnit.col };
+          openReactionPrompt(state.activeSide, targetId, cardId);
+        });
+      } else {
+        openReactionPrompt(state.activeSide, targetId, cardId);
+      }
+    }
+  }
+
+  function confirmCardReturn() {
+    if (state.busy || state.winnerId || state.pendingAttack) return;
+    const activeUnit = state.units[state.activeSide];
+    const src = state.retrievalSource;
+    if (!src) return;
+    const eligible = getEligibleReturnDiscardIndices(activeUnit);
+    const needed = Math.min(2, eligible.length);
+    if (needed === 0 || state.returnSelectedIndices.length !== needed) return;
+
+    // Pull chosen non-Retrieval cards from Discard BEFORE discarding Card Return (and Quick Draw if chained)
+    const sorted = [...state.returnSelectedIndices].sort((a, b) => b - a);
+    const returnedNames = [];
+    sorted.forEach((dIdx) => {
+      const [cid] = activeUnit.discard.splice(dIdx, 1);
+      if (cid) {
+        activeUnit.deck.push(cid);
+        returnedNames.unshift(BATTLE_CARDS[cid].name);
+      }
+    });
+    consumeRetrievalSource(activeUnit, src);
+    closeCardModal();
+    state.hitFx = {
+      row: activeUnit.row,
+      col: activeUnit.col,
+      text: `DECK +${returnedNames.length}`,
+      fxType: "dodge",
+      framesLeft: 42,
+      maxFrames: 42
+    };
+    const viaStr = src.mode === "quick_draw" ? "Quick Draw → Card Return" : "Card Return";
+    pushLog(`${activeUnit.name} sacrificed ${viaStr} to return ${returnedNames.join(" & ")} from Discard back into Deck!`);
+    refreshReachable();
+    syncUI();
+  }
+
+  function playEmergencyRecallCard(discardIdx) {
+    if (state.busy || state.winnerId || state.pendingAttack) return;
+    const activeUnit = state.units[state.activeSide];
+    if (isOnTileType(activeUnit, "void")) return;
+    const src = state.retrievalSource;
+    if (!src) return;
+    const cardId = activeUnit.discard[discardIdx];
+    const card = BATTLE_CARDS[cardId];
+    if (!card || card.isRetrieval) return;
+
+    if (card.kind === "utility") {
+      const deckChoices = getDeckCardGroups(activeUnit, (cid) => cid !== "quick_draw");
+      if (deckChoices.length === 0) return;
+      state.quickDrawFromRecall = { source: src, discardIdx };
+      state.quickDrawHandIndex = null;
+      state.modalMode = "quick_draw";
+      hideCursorTooltip();
+      renderCardModal();
+      return;
+    }
+
+    if (card.kind === "movement") {
+      if (getCardinalNeighbors(activeUnit.row, activeUnit.col).length === 0) return;
+      closeCardModal();
+      state.quickStepActive = true;
+      state.quickStepHandIndex = null;
+      state.quickStepDeckIndex = null;
+      state.quickStepQuickDrawHandIndex = null;
+      state.quickStepRecallInfo = { source: src, discardIdx, qdDeckIdx: null };
+      refreshReachable();
+      syncUI();
+      return;
+    }
+
+    if (card.kind === "defense") {
+      if (state.hasAttackedThisTurn) return;
+      recycleDiscardIndex(activeUnit, discardIdx);
+      consumeRetrievalSource(activeUnit, src);
+      const baseBuff = calcBaseBlockPower(card, activeUnit);
+      activeUnit.defenseBuff = baseBuff;
+      const effBuff = effectiveDefenseBuff(activeUnit);
+      closeCardModal();
+      state.hitFx = {
+        row: activeUnit.row,
+        col: activeUnit.col,
+        text: `DEF +${effBuff}`,
+        fxType: "block",
+        framesLeft: 44,
+        maxFrames: 44
+      };
+      const reinfNote = isOnTileType(activeUnit, "metal") ? " (2× Reinforced!)" : "";
+      const viaStr = src.mode === "quick_draw" ? "Quick Draw → Emergency Recall" : "Emergency Recall";
+      pushLog(`${activeUnit.name} sacrificed ${viaStr} to recall ${card.name} (+${effBuff} DEF Buff${reinfNote}) and ended their turn.`);
+      endActiveTurn(true);
+      return;
+    }
+
+    if (card.kind === "melee") {
+      const targetId = opponentIdOf(state.activeSide);
+      const targetUnit = state.units[targetId];
+      const strike = getMeleeStrikeInfo(activeUnit, targetUnit, card);
+      if (!strike.canHit) return;
+
+      recycleDiscardIndex(activeUnit, discardIdx);
+      consumeRetrievalSource(activeUnit, src);
+      state.hasAttackedThisTurn = true;
+      closeCardModal();
+
+      const viaStr = src.mode === "quick_draw" ? "Quick Draw → Emergency Recall" : "Emergency Recall";
+      if (strike.isLunge && strike.path) {
+        const fromLabel = coordLabel(activeUnit.row, activeUnit.col);
+        const toLabel = coordLabel(targetUnit.row, targetUnit.col);
+        const pxDist = formatMp(strike.costHalf);
+        animateUnitAlongPath(activeUnit.id, strike.path, 0.22, () => {
+          pushLog(`${activeUnit.name} sacrificed ${viaStr} to lunge ${fromLabel} → ${toLabel} (${pxDist}px, 0 MP) with ${card.name}!`);
+          state.inspectedTile = { row: targetUnit.row, col: targetUnit.col };
+          openReactionPrompt(state.activeSide, targetId, cardId);
+        });
+      } else {
+        pushLog(`${activeUnit.name} sacrificed ${viaStr} to attack with ${card.name} from Discard!`);
+        openReactionPrompt(state.activeSide, targetId, cardId);
+      }
+    }
+  }
+
+  function playQuickDrawFromDeck(deckIndex) {
+    if (state.busy || state.winnerId || state.pendingAttack) return;
+    const activeUnit = state.units[state.activeSide];
+    if (isOnTileType(activeUnit, "void")) return;
+    const qdHandIdx = state.quickDrawHandIndex;
+    const fromRecall = state.quickDrawFromRecall;
+    if (!fromRecall && (qdHandIdx === null || handCardId(activeUnit.hand[qdHandIdx]) !== "quick_draw")) return;
+    const cardId = activeUnit.deck[deckIndex];
+    const card = BATTLE_CARDS[cardId];
+    if (!card || card.kind === "utility") return;
+
+    if (card.id === "card_return") {
+      if (getEligibleReturnDiscardIndices(activeUnit).length === 0) return;
+      state.retrievalSource = { mode: "quick_draw", qdHandIdx, deckIdx: deckIndex };
+      state.returnSelectedIndices = [];
+      state.modalMode = "card_return";
+      hideCursorTooltip();
+      renderCardModal();
+      return;
+    }
+
+    if (card.id === "emergency_recall") {
+      if (getDiscardCardGroups(activeUnit, (cid) => !isRetrievalCard(cid)).length === 0) return;
+      state.retrievalSource = { mode: "quick_draw", qdHandIdx, deckIdx: deckIndex };
+      state.modalMode = "emergency_recall";
+      hideCursorTooltip();
+      renderCardModal();
+      return;
+    }
+
+    if (card.kind === "movement") {
+      if (getCardinalNeighbors(activeUnit.row, activeUnit.col).length === 0) return;
+      closeCardModal();
+      state.quickStepActive = true;
+      state.quickStepHandIndex = null;
+      if (fromRecall) {
+        state.quickStepDeckIndex = null;
+        state.quickStepQuickDrawHandIndex = null;
+        state.quickStepRecallInfo = { source: fromRecall.source, discardIdx: fromRecall.discardIdx, qdDeckIdx: deckIndex };
+      } else {
+        state.quickStepDeckIndex = deckIndex;
+        state.quickStepQuickDrawHandIndex = qdHandIdx;
+        state.quickStepRecallInfo = null;
+      }
+      refreshReachable();
+      syncUI();
+      return;
+    }
+
+    if (card.kind === "defense") {
+      if (state.hasAttackedThisTurn) return;
+      if (fromRecall) {
+        recycleDiscardIndex(activeUnit, fromRecall.discardIdx);
+        consumeRetrievalSource(activeUnit, fromRecall.source);
+        discardFromDeck(activeUnit, deckIndex);
+      } else {
+        discardFromHand(activeUnit, qdHandIdx);
+        discardFromDeck(activeUnit, deckIndex);
+      }
+      const baseBuff = calcBaseBlockPower(card, activeUnit);
+      activeUnit.defenseBuff = baseBuff;
+      const effBuff = effectiveDefenseBuff(activeUnit);
+      closeCardModal();
+      state.hitFx = {
+        row: activeUnit.row,
+        col: activeUnit.col,
+        text: `DEF +${effBuff}`,
+        fxType: "block",
+        framesLeft: 44,
+        maxFrames: 44
+      };
+      const reinfNote = isOnTileType(activeUnit, "metal") ? " (2× Reinforced!)" : "";
+      const viaStr = fromRecall ? "Emergency Recall → Quick Draw" : "Quick Draw";
+      pushLog(`${activeUnit.name} sacrificed ${viaStr} to activate ${card.name} from Deck (+${effBuff} DEF Buff${reinfNote}) and ended their turn.`);
+      endActiveTurn(true);
+      return;
+    }
+
+    if (card.kind === "melee") {
+      const targetId = opponentIdOf(state.activeSide);
+      const targetUnit = state.units[targetId];
+      const strike = getMeleeStrikeInfo(activeUnit, targetUnit, card);
+      if (!strike.canHit) return;
+
+      if (fromRecall) {
+        recycleDiscardIndex(activeUnit, fromRecall.discardIdx);
+        consumeRetrievalSource(activeUnit, fromRecall.source);
+        discardFromDeck(activeUnit, deckIndex);
+      } else {
+        discardFromHand(activeUnit, qdHandIdx);
+        discardFromDeck(activeUnit, deckIndex);
+      }
+      state.hasAttackedThisTurn = true;
+      closeCardModal();
+
+      const viaStr = fromRecall ? "Emergency Recall → Quick Draw" : "Quick Draw";
+      if (strike.isLunge && strike.path) {
+        const fromLabel = coordLabel(activeUnit.row, activeUnit.col);
+        const toLabel = coordLabel(targetUnit.row, targetUnit.col);
+        const pxDist = formatMp(strike.costHalf);
+        animateUnitAlongPath(activeUnit.id, strike.path, 0.22, () => {
+          pushLog(`${activeUnit.name} sacrificed ${viaStr} to lunge ${fromLabel} → ${toLabel} (${pxDist}px, 0 MP) with ${card.name} from Deck!`);
+          state.inspectedTile = { row: targetUnit.row, col: targetUnit.col };
+          openReactionPrompt(state.activeSide, targetId, cardId);
+        });
+      } else {
+        pushLog(`${activeUnit.name} sacrificed ${viaStr} to attack with ${card.name} from Deck!`);
+        openReactionPrompt(state.activeSide, targetId, cardId);
+      }
+    }
+  }
+
+  function executeQuickStepMove(row, col) {
+    const activeUnit = state.units[state.activeSide];
+    const valid = getCardinalNeighbors(activeUnit.row, activeUnit.col).some((n) => n.row === row && n.col === col);
+    if (!valid) {
+      state.quickStepActive = false;
+      state.quickStepHandIndex = null;
+      state.quickStepDeckIndex = null;
+      state.quickStepQuickDrawHandIndex = null;
+      state.quickStepRecallInfo = null;
+      refreshReachable();
+      syncUI();
+      return;
+    }
+
+    const fromLabel = coordLabel(activeUnit.row, activeUnit.col);
+    const toLabel = coordLabel(row, col);
+    const startedOnFog = isOnTileType(activeUnit, "mist");
+    const recallInfo = state.quickStepRecallInfo;
+    const viaQuickDraw = state.quickStepDeckIndex !== null && state.quickStepQuickDrawHandIndex !== null;
+    const usedCopyKind = (!recallInfo && !viaQuickDraw && state.quickStepHandIndex !== null)
+      ? handCopyKind(activeUnit.hand[state.quickStepHandIndex])
+      : null;
+
+    if (recallInfo) {
+      recycleDiscardIndex(activeUnit, recallInfo.discardIdx);
+      consumeRetrievalSource(activeUnit, recallInfo.source);
+      if (recallInfo.qdDeckIdx !== null) discardFromDeck(activeUnit, recallInfo.qdDeckIdx);
+    } else if (viaQuickDraw) {
+      discardFromHand(activeUnit, state.quickStepQuickDrawHandIndex);
+      discardFromDeck(activeUnit, state.quickStepDeckIndex);
+    } else if (state.quickStepHandIndex !== null) {
+      discardFromHand(activeUnit, state.quickStepHandIndex);
+    }
+    state.quickStepActive = false;
+    state.quickStepHandIndex = null;
+    state.quickStepDeckIndex = null;
+    state.quickStepQuickDrawHandIndex = null;
+    state.quickStepRecallInfo = null;
+
+    // Fog Space: using a real Movement card as a normal action grants an Illusory Copy in Hand!
+    let gainedIllusory = false;
+    if (startedOnFog && !usedCopyKind && activeUnit.hand.length < HAND_MAX_SIZE) {
+      activeUnit.hand.push({ id: "quick_step", copyKind: "illusory" });
+      gainedIllusory = true;
+    }
+
+    animateUnitAlongPath(activeUnit.id, [{ row: activeUnit.row, col: activeUnit.col }, { row, col }], 0.16, () => {
+      const fogNote = gainedIllusory ? " Fog Space created an Illusory Copy in Hand!" : "";
+      const vanNote = usedCopyKind === "illusory" ? "Illusory Copy vanished" : "discarded";
+      pushLog(
+        recallInfo
+          ? `${activeUnit.name} sacrificed Emergency Recall to use Quick Step: ${fromLabel} → ${toLabel} (0 MP).${fogNote}`
+          : viaQuickDraw
+            ? `${activeUnit.name} sacrificed Quick Draw to use Quick Step from Deck: ${fromLabel} → ${toLabel} (0 MP).${fogNote}`
+            : `${activeUnit.name} used Quick Step: ${fromLabel} → ${toLabel} (0 MP, ${vanNote}).${fogNote}`
+      );
+      if (gainedIllusory) {
+        state.hitFx = { row, col, text: "ILLUSORY!", fxType: "dodge", framesLeft: 42, maxFrames: 42 };
+      }
+      state.inspectedTile = { row, col };
+      refreshReachable();
+      syncUI();
+    });
+  }
+
+  function openReactionPrompt(attackerId, defenderId, atkCardId) {
+    if (state.statsEditorUnitId) closeStatsModal();
+    state.pendingAttack = { attackerId, defenderId, atkCardId, phase: "choose" };
+    hideEntityTooltip();
+    renderReactionChoose();
+    reactOverlayEl.classList.add("open");
+    reactOverlayEl.setAttribute("aria-hidden", "false");
+    refreshReachable();
+    syncUI();
+  }
+
+  function closeReactionOverlay() {
+    state.pendingAttack = null;
+    reactOverlayEl.classList.remove("open");
+    reactOverlayEl.setAttribute("aria-hidden", "true");
+    refreshReachable();
+    syncUI();
+  }
+
+  function renderReactionChoose() {
+    const pa = state.pendingAttack;
+    if (!pa) return;
+    const attacker = state.units[pa.attackerId];
+    const defender = state.units[pa.defenderId];
+    const atkCard = BATTLE_CARDS[pa.atkCardId];
+    const atkDmg = calcCardDamage(atkCard, attacker);
+
+    reactModalEl.className = "deck-modal react-modal " + (defender.id === "p1" ? "def-p1" : "def-p2");
+    document.getElementById("react-title").textContent = `${defender.name} — React!`;
+    const defTileBonuses = [];
+    if (isOnTileType(defender, "mist")) defTileBonuses.push("Fog Space: +2 DODGE PRB");
+    if (isOnTileType(defender, "metal")) defTileBonuses.push("Reinforced: +2 BLOCK PRB");
+    if (isOnTileType(defender, "training_mat")) defTileBonuses.push("Training Mat: +2 COUNTER PRB");
+    if (isOnTileType(defender, "void")) defTileBonuses.push("Void Space: Actions Locked");
+    document.getElementById("react-sub").textContent =
+      `COUNTER uses TAC ${effectiveStat(defender, "tac")} · DODGE uses MBL ${effectiveStat(defender, "mbl")} · BLOCK uses TGH ${effectiveStat(defender, "tgh")}`
+      + (defTileBonuses.length ? ` · ${defTileBonuses.join(" · ")}` : "");
+
+    const body = document.getElementById("react-body");
+    body.innerHTML = "";
+
+    const incoming = document.createElement("div");
+    incoming.className = "react-incoming";
+    incoming.innerHTML = `
+      <span>Incoming: <strong>${attacker.name}'s ${atkCard.name}</strong> (${atkDmg} DMG · ${atkCard.statLabel} ${effectiveStat(attacker, atkCard.statKey)})</span>
+      <span class="card-tag-pill style-${atkCard.counterStyle.toLowerCase()}">${atkCard.counterStyle}</span>
+    `;
+    body.appendChild(incoming);
+
+    const grid = document.createElement("div");
+    grid.className = "deck-cards";
+    if (isOnTileType(defender, "void")) {
+      const voidMsg = document.createElement("div");
+      voidMsg.className = "empty-pile-msg";
+      voidMsg.textContent = `${defender.name} is standing on a Void Space — cannot perform reactions! Only moving and downloading are allowed on Void Spaces.`;
+      grid.appendChild(voidMsg);
+    } else if (defender.hand.length === 0) {
+      const emptyMsg = document.createElement("div");
+      emptyMsg.className = "empty-pile-msg";
+      emptyMsg.textContent = `${defender.name}'s Hand is empty — no Reaction cards available! Download cards from your Deck to react.`;
+      grid.appendChild(emptyMsg);
+    } else {
+      const reactHandEntries = defender.hand
+        .map((entry, handIdx) => {
+          const defCardId = handCardId(entry);
+          const copyKind = handCopyKind(entry);
+          return { defCardId, copyKind, handIdx, defCard: BATTLE_CARDS[defCardId] };
+        })
+        .filter((e) => e.defCard && Boolean(e.defCard.reactionKind));
+
+      if (reactHandEntries.length === 0) {
+        const emptyMsg = document.createElement("div");
+        emptyMsg.className = "empty-pile-msg";
+        emptyMsg.textContent = `${defender.name} has no Reaction cards in Hand!`;
+        grid.appendChild(emptyMsg);
+      } else reactHandEntries.forEach(({ defCardId, copyKind, handIdx, defCard }) => {
+        if (defCard.kind === "utility") {
+          const deckReacts = getDeckCardGroups(defender, (cid) => {
+            const c = BATTLE_CARDS[cid];
+            return c && ["COUNTER", "DODGE", "BLOCK"].includes(c.reactionKind);
+          });
+          const totalAvail = deckReacts.reduce((sum, g) => sum + g.count, 0);
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "battle-card card-utility" + (copyKind ? ` card-${copyKind}` : "");
+          btn.disabled = totalAvail === 0;
+          btn.innerHTML = `
+            ${cardTagsHtml(defCard)}
+            ${copyKind ? `<div class="card-tags-row">${copyTagPillHtml(copyKind)}</div>` : ""}
+            <span class="card-name">${defCard.name}</span>
+            <span class="prb-badge util">DECK REACT</span>
+            <span class="card-desc">Sacrifice to instantly react with any Reaction card still in your Deck (${totalAvail} left).</span>
+            <span class="card-cta" style="color:#e9d5ff">${totalAvail > 0 ? "▶ PICK FROM DECK" : "No Reactions in Deck"}</span>
+          `;
+          btn.addEventListener("click", () => {
+            pa.phase = "quick_draw_choose";
+            pa.quickDrawHandIndex = handIdx;
+            renderReactionQuickDraw();
+          });
+          grid.appendChild(btn);
+          return;
+        }
+
+        if (defCard.id === "emergency_recall") {
+          const discReacts = getDiscardCardGroups(defender, (cid) => {
+            const c = BATTLE_CARDS[cid];
+            return c && !c.isRetrieval && ["COUNTER", "DODGE", "BLOCK"].includes(c.reactionKind);
+          });
+          const totalAvail = discReacts.reduce((sum, g) => sum + g.count, 0);
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "battle-card card-retrieval";
+          btn.disabled = totalAvail === 0;
+          btn.innerHTML = `
+            ${cardTagsHtml(defCard)}
+            <span class="card-name">${defCard.name}</span>
+            <span class="prb-badge retr">DISCARD REACT</span>
+            <span class="card-desc">Sacrifice to instantly react with a non-Retrieval Reaction card from Discard (${totalAvail} left).</span>
+            <span class="card-cta" style="color:#99f6e4">${totalAvail > 0 ? "▶ PICK FROM DISCARD" : "No Reactions in Discard"}</span>
+          `;
+          btn.addEventListener("click", () => {
+            pa.phase = "recall_choose";
+            pa.recallHandIndex = handIdx;
+            renderReactionRecall();
+          });
+          grid.appendChild(btn);
+          return;
+        }
+
+        const calc = computeReactionPrb(attacker, atkCard, defender, defCard);
+        const prbClass = calc.prb > 0 ? "pos" : calc.prb < 0 ? "neg" : "neu";
+
+        let cardExtraCls = copyKind ? ` card-${copyKind}` : "";
+        let detailLine = "";
+        const spendLbl = copyKind ? "VANISHES" : "DISCARDS";
+        let ctaText = `▶ REACT (${spendLbl})`;
+
+        if (defCard.reactionKind === "COUNTER") {
+          const defDmg = calcCardDamage(defCard, defender);
+          const advText = calc.styleAdv > 0 ? " (+2)" : calc.styleAdv < 0 ? " (-2)" : "";
+          const matNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
+          detailLine = `${prbRuleText(calc.prb)}<br/>TAC · Counter DMG: <strong>${defDmg}</strong>${advText}${matNote}`;
+          ctaText = `▶ COUNTER (${spendLbl})`;
+        } else if (defCard.reactionKind === "DODGE") {
+          cardExtraCls += " card-dodge";
+          const fogNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
+          detailLine = `${prbRuleText(calc.prb)}<br/>MBL · Evade &amp; move 1 cardinal${fogNote}`;
+          ctaText = `▶ DODGE (${spendLbl})`;
+        } else if (defCard.reactionKind === "BLOCK") {
+          cardExtraCls += " card-block";
+          const blk = calcReactionBlockPower(defCard, defender);
+          const chip = Math.max(0, atkDmg - blk);
+          const reinfNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
+          detailLine = `${prbRuleText(calc.prb)}<br/>TGH · Blocks <strong>${blk}</strong> DMG (${chip > 0 ? chip + " chip" : "0 chip"})${reinfNote}`;
+          ctaText = `▶ BLOCK (${spendLbl})`;
+        }
+
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "battle-card" + cardExtraCls;
+        btn.innerHTML = `
+          ${cardTagsHtml(defCard)}
+          ${copyKind ? `<div class="card-tags-row">${copyTagPillHtml(copyKind)}</div>` : ""}
+          <span class="card-name">${defCard.name}</span>
+          <span class="prb-badge ${prbClass}">${formatPrb(calc.prb)}</span>
+          <span class="card-desc">${detailLine}</span>
+          <span class="card-cta">${ctaText}</span>
+        `;
+        btn.addEventListener("click", () => startReactionClash(defCardId, handIdx));
+        grid.appendChild(btn);
+      });
+    }
+    body.appendChild(grid);
+
+    const foot = document.createElement("div");
+    foot.className = "react-footer";
+    const skipBtn = document.createElement("button");
+    skipBtn.type = "button";
+    const effDef = effectiveDefenseBuff(defender);
+    if (effDef > 0) {
+      const remChip = Math.max(0, atkDmg - effDef);
+      skipBtn.className = "take-hit-btn braced";
+      skipBtn.textContent = remChip > 0
+        ? `Guard with Brace Buff (${effDef} DEF → -${remChip} chip)`
+        : `Guard with Brace Buff (${effDef} DEF → 0 DMG!)`;
+    } else {
+      skipBtn.className = "take-hit-btn";
+      skipBtn.textContent = `Take Hit (-${atkDmg} HP, No Reaction)`;
+    }
+    skipBtn.addEventListener("click", () => {
+      closeReactionOverlay();
+      applyDamageHit(attacker, defender, atkCard, "attack");
+    });
+    foot.appendChild(skipBtn);
+    body.appendChild(foot);
+  }
+
+  function renderReactionQuickDraw() {
+    const pa = state.pendingAttack;
+    if (!pa) return;
+    const attacker = state.units[pa.attackerId];
+    const defender = state.units[pa.defenderId];
+    const atkCard = BATTLE_CARDS[pa.atkCardId];
+    const atkDmg = calcCardDamage(atkCard, attacker);
+
+    document.getElementById("react-title").textContent = `${defender.name} — Quick Draw Reaction`;
+    document.getElementById("react-sub").textContent =
+      `Sacrifice Quick Draw to instantly react with any Reaction card still in your Deck (both go to Discard).`;
+
+    const body = document.getElementById("react-body");
+    body.innerHTML = "";
+
+    const incoming = document.createElement("div");
+    incoming.className = "react-incoming";
+    incoming.innerHTML = `
+      <span>Incoming: <strong>${attacker.name}'s ${atkCard.name}</strong> (${atkDmg} DMG · ${atkCard.statLabel} ${effectiveStat(attacker, atkCard.statKey)})</span>
+      <span class="card-tag-pill style-${atkCard.counterStyle.toLowerCase()}">${atkCard.counterStyle}</span>
+    `;
+    body.appendChild(incoming);
+
+    const grid = document.createElement("div");
+    grid.className = "deck-cards";
+    const groups = getDeckCardGroups(defender, (cid) => {
+      const c = BATTLE_CARDS[cid];
+      return c && ["COUNTER", "DODGE", "BLOCK"].includes(c.reactionKind);
+    });
+
+    if (groups.length === 0) {
+      const emptyMsg = document.createElement("div");
+      emptyMsg.className = "empty-pile-msg";
+      emptyMsg.textContent = "No Reaction cards remaining in Deck.";
+      grid.appendChild(emptyMsg);
+    } else {
+      groups.forEach((grp) => {
+        const defCard = BATTLE_CARDS[grp.cardId];
+        const calc = computeReactionPrb(attacker, atkCard, defender, defCard);
+        const prbClass = calc.prb > 0 ? "pos" : calc.prb < 0 ? "neg" : "neu";
+
+        let cardExtraCls = "";
+        let detailLine = "";
+        let ctaText = "▶ REACT (FROM DECK)";
+
+        if (defCard.reactionKind === "COUNTER") {
+          const defDmg = calcCardDamage(defCard, defender);
+          const advText = calc.styleAdv > 0 ? " (+2)" : calc.styleAdv < 0 ? " (-2)" : "";
+          const matNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
+          detailLine = `${prbRuleText(calc.prb)}<br/>TAC · Counter DMG: <strong>${defDmg}</strong>${advText}${matNote}`;
+          ctaText = "▶ COUNTER (QUICK DRAW)";
+        } else if (defCard.reactionKind === "DODGE") {
+          cardExtraCls = " card-dodge";
+          const fogNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
+          detailLine = `${prbRuleText(calc.prb)}<br/>MBL · Evade &amp; move 1 cardinal${fogNote}`;
+          ctaText = "▶ DODGE (QUICK DRAW)";
+        } else if (defCard.reactionKind === "BLOCK") {
+          cardExtraCls = " card-block";
+          const blk = calcReactionBlockPower(defCard, defender);
+          const chip = Math.max(0, atkDmg - blk);
+          const reinfNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
+          detailLine = `${prbRuleText(calc.prb)}<br/>TGH · Blocks <strong>${blk}</strong> DMG (${chip > 0 ? chip + " chip" : "0 chip"})${reinfNote}`;
+          ctaText = "▶ BLOCK (QUICK DRAW)";
+        }
+
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "battle-card" + cardExtraCls;
+        btn.innerHTML = `
+          <div class="card-tags-row">
+            <span class="card-tag-pill tag-utility">DECK ×${grp.count}</span>
+            ${defCard.kind === "melee" ? `<span class="card-tag-pill style-${defCard.counterStyle.toLowerCase()}">${defCard.counterStyle}</span>` : `<span class="card-tag-pill ${defCard.reactionKind === "DODGE" ? "tag-dodge" : "tag-block"}">${defCard.reactionKind}</span>`}
+          </div>
+          <span class="card-name">${defCard.name}</span>
+          <span class="prb-badge ${prbClass}">${formatPrb(calc.prb)}</span>
+          <span class="card-desc">${detailLine}</span>
+          <span class="card-cta">${ctaText}</span>
+        `;
+        btn.addEventListener("click", () => startReactionClash(grp.cardId, null, {
+          quickDrawHandIdx: pa.quickDrawHandIndex,
+          deckIdx: grp.pickDeckIdx
+        }));
+        grid.appendChild(btn);
+      });
+    }
+    body.appendChild(grid);
+
+    const foot = document.createElement("div");
+    foot.className = "react-footer";
+    foot.style.justifyContent = "space-between";
+
+    const backBtn = document.createElement("button");
+    backBtn.type = "button";
+    backBtn.className = "qd-back-btn";
+    backBtn.textContent = "← Back to Hand";
+    backBtn.addEventListener("click", () => {
+      pa.phase = "choose";
+      pa.quickDrawHandIndex = null;
+      renderReactionChoose();
+    });
+    foot.appendChild(backBtn);
+
+    const skipBtn = document.createElement("button");
+    skipBtn.type = "button";
+    const effDef = effectiveDefenseBuff(defender);
+    if (effDef > 0) {
+      const remChip = Math.max(0, atkDmg - effDef);
+      skipBtn.className = "take-hit-btn braced";
+      skipBtn.textContent = remChip > 0
+        ? `Guard with Brace Buff (${effDef} DEF → -${remChip} chip)`
+        : `Guard with Brace Buff (${effDef} DEF → 0 DMG!)`;
+    } else {
+      skipBtn.className = "take-hit-btn";
+      skipBtn.textContent = `Take Hit (-${atkDmg} HP, No Reaction)`;
+    }
+    skipBtn.addEventListener("click", () => {
+      closeReactionOverlay();
+      applyDamageHit(attacker, defender, atkCard, "attack");
+    });
+    foot.appendChild(skipBtn);
+    body.appendChild(foot);
+  }
+
+  function renderReactionRecall() {
+    const pa = state.pendingAttack;
+    if (!pa) return;
+    const attacker = state.units[pa.attackerId];
+    const defender = state.units[pa.defenderId];
+    const atkCard = BATTLE_CARDS[pa.atkCardId];
+    const atkDmg = calcCardDamage(atkCard, attacker);
+
+    document.getElementById("react-title").textContent = `${defender.name} — Emergency Recall Reaction`;
+    document.getElementById("react-sub").textContent =
+      `Sacrifice Emergency Recall to instantly react with a non-Retrieval Reaction card from your Discard Pile.`;
+
+    const body = document.getElementById("react-body");
+    body.innerHTML = "";
+
+    const incoming = document.createElement("div");
+    incoming.className = "react-incoming";
+    incoming.innerHTML = `
+      <span>Incoming: <strong>${attacker.name}'s ${atkCard.name}</strong> (${atkDmg} DMG · ${atkCard.statLabel} ${effectiveStat(attacker, atkCard.statKey)})</span>
+      <span class="card-tag-pill style-${atkCard.counterStyle.toLowerCase()}">${atkCard.counterStyle}</span>
+    `;
+    body.appendChild(incoming);
+
+    const grid = document.createElement("div");
+    grid.className = "deck-cards";
+    const groups = getDiscardCardGroups(defender, (cid) => {
+      const c = BATTLE_CARDS[cid];
+      return c && !c.isRetrieval && ["COUNTER", "DODGE", "BLOCK"].includes(c.reactionKind);
+    });
+
+    if (groups.length === 0) {
+      const emptyMsg = document.createElement("div");
+      emptyMsg.className = "empty-pile-msg";
+      emptyMsg.textContent = "No eligible Reaction cards in Discard Pile.";
+      grid.appendChild(emptyMsg);
+    } else {
+      groups.forEach((grp) => {
+        const defCard = BATTLE_CARDS[grp.cardId];
+        const calc = computeReactionPrb(attacker, atkCard, defender, defCard);
+        const prbClass = calc.prb > 0 ? "pos" : calc.prb < 0 ? "neg" : "neu";
+
+        let cardExtraCls = "";
+        let detailLine = "";
+        let ctaText = "▶ REACT (RECALL)";
+
+        if (defCard.reactionKind === "COUNTER") {
+          const defDmg = calcCardDamage(defCard, defender);
+          const advText = calc.styleAdv > 0 ? " (+2)" : calc.styleAdv < 0 ? " (-2)" : "";
+          const matNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
+          detailLine = `${prbRuleText(calc.prb)}<br/>TAC · Counter DMG: <strong>${defDmg}</strong>${advText}${matNote}`;
+          ctaText = "▶ COUNTER (RECALL)";
+        } else if (defCard.reactionKind === "DODGE") {
+          cardExtraCls = " card-dodge";
+          const fogNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
+          detailLine = `${prbRuleText(calc.prb)}<br/>MBL · Evade &amp; move 1 cardinal${fogNote}`;
+          ctaText = "▶ DODGE (RECALL)";
+        } else if (defCard.reactionKind === "BLOCK") {
+          cardExtraCls = " card-block";
+          const blk = calcReactionBlockPower(defCard, defender);
+          const chip = Math.max(0, atkDmg - blk);
+          const reinfNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
+          detailLine = `${prbRuleText(calc.prb)}<br/>TGH · Blocks <strong>${blk}</strong> DMG (${chip > 0 ? chip + " chip" : "0 chip"})${reinfNote}`;
+          ctaText = "▶ BLOCK (RECALL)";
+        }
+
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "battle-card" + cardExtraCls;
+        btn.innerHTML = `
+          <div class="card-tags-row">
+            <span class="card-tag-pill tag-retrieval">DISC ×${grp.count}</span>
+            ${defCard.kind === "melee" ? `<span class="card-tag-pill style-${defCard.counterStyle.toLowerCase()}">${defCard.counterStyle}</span>` : `<span class="card-tag-pill ${defCard.reactionKind === "DODGE" ? "tag-dodge" : "tag-block"}">${defCard.reactionKind}</span>`}
+          </div>
+          <span class="card-name">${defCard.name}</span>
+          <span class="prb-badge ${prbClass}">${formatPrb(calc.prb)}</span>
+          <span class="card-desc">${detailLine}</span>
+          <span class="card-cta">${ctaText}</span>
+        `;
+        btn.addEventListener("click", () => startReactionClash(grp.cardId, null, {
+          kind: "recall",
+          recallHandIdx: pa.recallHandIndex,
+          discardIdx: grp.pickDiscardIdx
+        }));
+        grid.appendChild(btn);
+      });
+    }
+    body.appendChild(grid);
+
+    const foot = document.createElement("div");
+    foot.className = "react-footer";
+    foot.style.justifyContent = "space-between";
+
+    const backBtn = document.createElement("button");
+    backBtn.type = "button";
+    backBtn.className = "qd-back-btn";
+    backBtn.textContent = "← Back to Hand";
+    backBtn.addEventListener("click", () => {
+      pa.phase = "choose";
+      pa.recallHandIndex = null;
+      renderReactionChoose();
+    });
+    foot.appendChild(backBtn);
+
+    const skipBtn = document.createElement("button");
+    skipBtn.type = "button";
+    const effDef = effectiveDefenseBuff(defender);
+    if (effDef > 0) {
+      const remChip = Math.max(0, atkDmg - effDef);
+      skipBtn.className = "take-hit-btn braced";
+      skipBtn.textContent = remChip > 0
+        ? `Guard with Brace Buff (${effDef} DEF → -${remChip} chip)`
+        : `Guard with Brace Buff (${effDef} DEF → 0 DMG!)`;
+    } else {
+      skipBtn.className = "take-hit-btn";
+      skipBtn.textContent = `Take Hit (-${atkDmg} HP, No Reaction)`;
+    }
+    skipBtn.addEventListener("click", () => {
+      closeReactionOverlay();
+      applyDamageHit(attacker, defender, atkCard, "attack");
+    });
+    foot.appendChild(skipBtn);
+    body.appendChild(foot);
+  }
+
+  function startReactionClash(defCardId, defHandIndex, specialInfo = null) {
+    const pa = state.pendingAttack;
+    if (!pa || (pa.phase !== "choose" && pa.phase !== "quick_draw_choose" && pa.phase !== "recall_choose")) return;
+    pa.phase = "rolling";
+    pa.defCardId = defCardId;
+
+    const attacker = state.units[pa.attackerId];
+    const defender = state.units[pa.defenderId];
+    const atkCard = BATTLE_CARDS[pa.atkCardId];
+    const defCard = BATTLE_CARDS[defCardId];
+
+    const usedCopyKind = (!specialInfo && defHandIndex !== null) ? handCopyKind(defender.hand[defHandIndex]) : null;
+    const onTrainingMat = isOnTileType(defender, "training_mat");
+
+    // Used reaction card (and sacrificed Quick Draw / Emergency Recall) go to Discard Pile (temporary copies vanish!)
+    if (specialInfo && specialInfo.kind === "recall") {
+      recycleDiscardIndex(defender, specialInfo.discardIdx);
+      discardFromHand(defender, specialInfo.recallHandIdx);
+      pushLog(`${defender.name} sacrificed Emergency Recall to react with ${defCard.name} from Discard!`);
+    } else if (specialInfo) {
+      discardFromHand(defender, specialInfo.quickDrawHandIdx);
+      discardFromDeck(defender, specialInfo.deckIdx);
+      pushLog(`${defender.name} sacrificed Quick Draw to react with ${defCard.name} from Deck!`);
+    } else {
+      discardFromHand(defender, defHandIndex);
+      if (usedCopyKind) {
+        pushLog(`${defender.name}'s ${usedCopyKind === "practice" ? "Practice" : "Illusory"} Copy of ${defCard.name} vanished on use.`);
+      }
+    }
+    const calc = computeReactionPrb(attacker, atkCard, defender, defCard);
+
+    const kindTitle = defCard.reactionKind === "COUNTER"
+      ? "Counter Clash"
+      : defCard.reactionKind === "DODGE"
+        ? "Evasive Dodge"
+        : "Defensive Block";
+
+    document.getElementById("react-title").textContent = `${kindTitle} — ${formatPrb(calc.prb)}`;
+    document.getElementById("react-sub").textContent =
+      `${defender.name}'s ${defCard.name} (${defCard.reactionKind}) vs ${attacker.name}'s ${atkCard.name}`;
+
+    const body = document.getElementById("react-body");
+    const statDiffStr = calc.statDiff > 0 ? `+${calc.statDiff}` : String(calc.statDiff);
+    const totalMod = calc.styleAdv + calc.tileBonus;
+    const styleStepText = defCard.reactionKind === "COUNTER"
+      ? `${defCard.counterStyle} vs ${atkCard.counterStyle} (${calc.styleAdv > 0 ? "+" + calc.styleAdv : calc.styleAdv})${calc.tileBonus > 0 ? ` · ${calc.tileBonusLabel}` : ""} → <strong>${totalMod > 0 ? "+" + totalMod : totalMod}</strong>`
+      : calc.tileBonus > 0
+        ? `${calc.tileBonusLabel} → <strong>+${calc.tileBonus}</strong>`
+        : `${defCard.reactionKind} (No Mod) → <strong>0</strong>`;
+    const prbClass = calc.prb > 0 ? "pos" : calc.prb < 0 ? "neg" : "neu";
+
+    body.innerHTML = `
+      <div class="clash-box">
+        <div class="clash-steps">
+          <div class="clash-step">
+            <div class="clash-step-lbl">1. Stat Compare</div>
+            <div>Def ${calc.defStatLabel} (${calc.defStatVal}) vs Atk ${atkCard.statLabel} (${calc.atkStatVal}) → <strong>${statDiffStr}</strong></div>
+          </div>
+          <div class="clash-step">
+            <div class="clash-step-lbl">2. Matchup Mod</div>
+            <div>${styleStepText}</div>
+          </div>
+          <div class="clash-step">
+            <div class="clash-step-lbl">3. Defender PRB</div>
+            <div><span class="prb-badge ${prbClass}">${formatPrb(calc.prb)}</span></div>
+          </div>
+        </div>
+        <div class="clash-roll-stage">
+          <div id="clash-die" class="die-box">?</div>
+          <div class="roll-meta">
+            <div><strong>1d8 Roll</strong> · ${prbRuleText(calc.prb)}</div>
+            <div id="clash-roll-status">Rolling 1d8…</div>
+            <div id="clash-roll-history" class="roll-history"></div>
+          </div>
+        </div>
+        <div id="clash-outcome"></div>
+        <div id="clash-actions" class="react-footer"></div>
+      </div>
+    `;
+
+    const rolls = [];
+    let rerollCount = 0;
+    let succeeded = false;
+
+    function doRollAttempt() {
+      const dieEl = document.getElementById("clash-die");
+      const statusEl = document.getElementById("clash-roll-status");
+      const histEl = document.getElementById("clash-roll-history");
+      if (!dieEl || !state.pendingAttack) return;
+
+      dieEl.className = "die-box";
+      statusEl.textContent = rerollCount > 0 ? `Rerolling (attempt ${rerollCount + 1})…` : "Rolling 1d8…";
+
+      let spinSteps = 0;
+      function spinTick() {
+        if (!state.pendingAttack) return;
+        spinSteps++;
+        dieEl.textContent = String(1 + Math.floor(Math.random() * 8));
+        if (spinSteps < 8) {
+          scheduleTimeout(spinTick, 45);
+          return;
+        }
+
+        const rolled = 1 + Math.floor(Math.random() * 8);
+        dieEl.textContent = String(rolled);
+
+        if (rolled >= calc.rule.safeMin) {
+          rolls.push({ val: rolled, kind: "safe" });
+          dieEl.className = "die-box safe";
+          statusEl.textContent = `Rolled ${rolled} — SAFE! ${defCard.reactionKind} succeeds!`;
+          succeeded = true;
+          renderHistory(histEl, rolls);
+          finalizeClash();
+        } else if (calc.rule.reroll !== null && rolled === calc.rule.reroll) {
+          rerollCount++;
+          rolls.push({ val: rolled, kind: "reroll" });
+          renderHistory(histEl, rolls);
+          if (rerollCount >= 3) {
+            dieEl.className = "die-box fail";
+            statusEl.textContent = `Rolled ${rolled} three times in a row — ${defCard.reactionKind} fails!`;
+            succeeded = false;
+            finalizeClash();
+          } else {
+            dieEl.className = "die-box reroll";
+            statusEl.textContent = `Rolled ${rolled} — REROLL! (${rerollCount}/3)`;
+            scheduleTimeout(doRollAttempt, 650);
+          }
+        } else {
+          rolls.push({ val: rolled, kind: "fail" });
+          dieEl.className = "die-box fail";
+          statusEl.textContent = `Rolled ${rolled} — Not safe. ${defCard.reactionKind} fails!`;
+          succeeded = false;
+          renderHistory(histEl, rolls);
+          finalizeClash();
+        }
+      }
+
+      spinTick();
+    }
+
+    function renderHistory(el, list) {
+      el.innerHTML = list.map((r) => {
+        const icon = r.kind === "safe" ? "✓" : r.kind === "reroll" ? "↻" : "✕";
+        return `<span class="roll-chip ${r.kind}">Roll ${r.val} ${icon}</span>`;
+      }).join("");
+    }
+
+    function finalizeClash() {
+      if (!state.pendingAttack) return;
+      state.pendingAttack.phase = "done";
+      const outEl = document.getElementById("clash-outcome");
+      const actEl = document.getElementById("clash-actions");
+      const atkDmg = calcCardDamage(atkCard, attacker);
+      const rollSummary = rolls.map((r) => r.val).join("→");
+
+      actEl.innerHTML = "";
+
+      if (succeeded && defCard.reactionKind === "DODGE") {
+        const neighbors = getCardinalNeighbors(defender.row, defender.col);
+        outEl.className = "clash-outcome success";
+        outEl.textContent = `DODGE SUCCESS! ${defender.name} avoids all damage — choose a cardinal space to Quick Step into:`;
+
+        if (neighbors.length > 0) {
+          const dirRow = document.createElement("div");
+          dirRow.className = "dodge-dir-row";
+          neighbors.forEach((n) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "dodge-dir-btn";
+            btn.textContent = `${n.arrow} ${coordLabel(n.row, n.col)}`;
+            btn.addEventListener("click", () => {
+              const fromLabel = coordLabel(defender.row, defender.col);
+              const toLabel = coordLabel(n.row, n.col);
+              closeReactionOverlay();
+              pushLog(`Quick Step (${formatPrb(calc.prb)}, d8: ${rollSummary}) DODGED! ${defender.name} stepped ${fromLabel} → ${toLabel}.`);
+              state.hitFx = { row: defender.row, col: defender.col, text: "DODGED!", fxType: "dodge", framesLeft: 44, maxFrames: 44 };
+              animateUnitAlongPath(defender.id, [{ row: defender.row, col: defender.col }, { row: n.row, col: n.col }], 0.16, () => {
+                refreshReachable();
+                syncUI();
+              });
+            });
+            dirRow.appendChild(btn);
+          });
+          actEl.style.justifyContent = "center";
+          actEl.appendChild(dirRow);
+          return;
+        }
+      }
+
+      if (succeeded && defCard.reactionKind === "BLOCK") {
+        const blk = calcReactionBlockPower(defCard, defender);
+        const chip = Math.max(0, atkDmg - blk);
+        outEl.className = "clash-outcome success";
+        outEl.textContent = chip > 0
+          ? `BLOCK SUCCESS! ${defCard.name} blocks ${blk} DMG — ${defender.name} takes ${chip} chip DMG!`
+          : `BLOCK SUCCESS! ${defCard.name} (${blk} Power) completely negates ${atkCard.name} (${atkDmg} DMG)!`;
+
+        const contBtn = document.createElement("button");
+        contBtn.type = "button";
+        contBtn.className = "end-turn-btn";
+        contBtn.textContent = "Continue";
+        contBtn.addEventListener("click", () => {
+          closeReactionOverlay();
+          pushLog(`Brace for Impact (${formatPrb(calc.prb)}, d8: ${rollSummary}) BLOCKED ${blk} DMG!`);
+          applyBlockResult(attacker, defender, atkCard, chip);
+        });
+        actEl.appendChild(contBtn);
+        return;
+      }
+
+      let gainedPractice = false;
+      if (!succeeded && defCard.reactionKind === "COUNTER" && onTrainingMat && !usedCopyKind && defender.hand.length < HAND_MAX_SIZE) {
+        defender.hand.push({ id: defCardId, copyKind: "practice" });
+        gainedPractice = true;
+      }
+
+      if (succeeded && defCard.reactionKind === "COUNTER") {
+        const defDmg = calcCardDamage(defCard, defender);
+        outEl.className = "clash-outcome success";
+        outEl.textContent = `COUNTER SUCCESS! ${defender.name} avoids damage & hits ${attacker.name} with ${defCard.name} for ${defDmg} DMG!`;
+      } else {
+        outEl.className = "clash-outcome failed";
+        outEl.textContent = `${defCard.reactionKind} FAILED! ${attacker.name}'s ${atkCard.name} hits ${defender.name} for ${atkDmg} DMG!`
+          + (gainedPractice ? ` Training Mat granted a Practice Copy of ${defCard.name} (Reaction-only)!` : "");
+      }
+
+      const contBtn = document.createElement("button");
+      contBtn.type = "button";
+      contBtn.className = "end-turn-btn";
+      contBtn.textContent = "Continue";
+      contBtn.addEventListener("click", () => {
+        closeReactionOverlay();
+        if (succeeded) {
+          pushLog(`Counter (${formatPrb(calc.prb)}, d8: ${rollSummary}) SUCCEEDED!`);
+          applyDamageHit(defender, attacker, defCard, "counter");
+        } else {
+          pushLog(
+            `${defCard.reactionKind} (${formatPrb(calc.prb)}, d8: ${rollSummary}) FAILED.`
+            + (gainedPractice ? ` Training Mat granted ${defender.name} a Practice Copy of ${defCard.name} (Reaction-only)!` : "")
+          );
+          applyDamageHit(attacker, defender, atkCard, "attack");
+        }
+      });
+      actEl.appendChild(contBtn);
+    }
+
+    doRollAttempt();
+  }
+
+  function applyBlockResult(attacker, defender, atkCard, chipDmg) {
+    if (chipDmg > 0) {
+      defender.hp = Math.max(0, defender.hp - chipDmg);
+    }
+    state.hitFx = {
+      row: defender.row,
+      col: defender.col,
+      text: chipDmg > 0 ? `BLK -${chipDmg}` : "BLOCKED!",
+      fxType: "block",
+      framesLeft: 48,
+      maxFrames: 48
+    };
+    if (chipDmg > 0) {
+      pushLog(`${defender.name} took ${chipDmg} chip DMG (${defender.hp}/${defender.maxHp} HP).`);
+      if (defender.hp <= 0) {
+        state.winnerId = attacker.id;
+        pushLog(`${attacker.name} wins the battle!`);
+        refreshReachable();
+      }
+    } else {
+      pushLog(`${defender.name} negated all damage from ${atkCard.name}!`);
+    }
+    syncUI();
+  }
+
+  function applyDamageHit(dealer, victim, card, fxType) {
+    const rawDmg = calcCardDamage(card, dealer);
+    let finalDmg = rawDmg;
+    let absorbed = 0;
+
+    const effBuff = effectiveDefenseBuff(victim);
+    if (effBuff > 0) {
+      const mult = isOnTileType(victim, "metal") ? 2 : 1;
+      absorbed = Math.min(rawDmg, effBuff);
+      finalDmg = rawDmg - absorbed;
+      victim.defenseBuff = Math.max(0, victim.defenseBuff - Math.ceil(absorbed / mult));
+    }
+
+    victim.hp = Math.max(0, victim.hp - finalDmg);
+
+    const isBracedNegate = absorbed > 0 && finalDmg === 0;
+    state.hitFx = {
+      row: victim.row,
+      col: victim.col,
+      text: isBracedNegate
+        ? "BRACED! 0"
+        : absorbed > 0
+          ? `DEF -${finalDmg}`
+          : fxType === "counter"
+            ? `CTR -${finalDmg}`
+            : `-${finalDmg}`,
+      fxType: absorbed > 0 ? "block" : fxType,
+      framesLeft: 48,
+      maxFrames: 48
+    };
+
+    const verb = fxType === "counter" ? "countered with" : "hit with";
+    if (absorbed > 0) {
+      pushLog(`${victim.name}'s Brace Buff absorbed ${absorbed} DMG from ${card.name}! Took ${finalDmg} DMG (${victim.hp}/${victim.maxHp} HP).`);
+    } else {
+      pushLog(`${dealer.name} ${verb} ${card.name} for ${finalDmg} DMG! (${victim.name}: ${victim.hp}/${victim.maxHp} HP)`);
+    }
+
+    if (victim.hp <= 0) {
+      state.winnerId = dealer.id;
+      pushLog(`${dealer.name} wins the battle!`);
+      refreshReachable();
+    }
+
+    syncUI();
+  }
+
+  function openCardModal(mode) {
+    if (state.busy || state.winnerId || state.pendingAttack || state.magnetChoice) return;
+    const activeUnit = state.units[state.activeSide];
+    if (mode === "hand" && (activeUnit.hand.length === 0 || isOnTileType(activeUnit, "void"))) return;
+    if (state.statsEditorUnitId) closeStatsModal();
+    exitAdminBoardModes();
+    state.quickStepActive = false;
+    state.quickStepHandIndex = null;
+    state.quickStepDeckIndex = null;
+    state.quickStepQuickDrawHandIndex = null;
+    state.quickStepRecallInfo = null;
+    state.quickDrawHandIndex = null;
+    state.quickDrawFromRecall = null;
+    state.retrievalSource = null;
+    state.returnSelectedIndices = [];
+    state.touchPendingMove = null;
+    state.touchEntityTooltipId = null;
+    state.modalMode = mode;
+    hideEntityTooltip();
+    hideCursorTooltip();
+    hideModalCardInspect();
+    renderCardModal();
+    deckOverlayEl.classList.add("open");
+    deckOverlayEl.setAttribute("aria-hidden", "false");
+    refreshReachable();
+    syncUI();
+  }
+
+  function closeCardModal() {
+    state.modalMode = null;
+    state.quickDrawHandIndex = null;
+    state.quickDrawFromRecall = null;
+    state.retrievalSource = null;
+    state.returnSelectedIndices = [];
+    hideCursorTooltip();
+    hideModalCardInspect();
+    deckOverlayEl.classList.remove("open");
+    deckOverlayEl.setAttribute("aria-hidden", "true");
+  }
+
+  function buildCardInfoParts(cardId, user) {
+    const card = BATTLE_CARDS[cardId];
+    if (!card) return null;
+    let powerText = "";
+    let powerCls = "";
+    let descHtml = "";
+    if (card.kind === "melee") {
+      const dmg = calcCardDamage(card, user);
+      const beats = card.counterStyle === "CRUSH" ? "GUARD" : card.counterStyle === "GUARD" ? "RAPID" : "CRUSH";
+      const lungeInfo = card.lungeHalf > 0
+        ? `<br/>Lunging (${formatMp(card.lungeHalf)}px): target enemy within ${formatMp(card.lungeHalf)}px &amp; move into their space free (0 MP).`
+        : "";
+      powerText = `${dmg} DMG`;
+      descHtml = `Base ${card.baseDmg} + ${card.perStat}×${card.statLabel} (${effectiveStat(user, card.statKey)}).${lungeInfo}<br/>Reaction: COUNTER (${card.counterStyle}) uses TAC (${effectiveStat(user, "tac")}); +2 PRB vs ${beats}.`;
+    } else if (card.kind === "movement") {
+      powerText = "0 MP STEP";
+      powerCls = "dodge";
+      descHtml = `Move 1 cardinal space at no MP cost.<br/>Reaction: DODGE uses MBL (${effectiveStat(user, "mbl")}) to evade &amp; step 1 cardinal space.`;
+    } else if (card.kind === "utility") {
+      powerText = "PLAY FROM DECK";
+      powerCls = "utility";
+      descHtml = `Sacrifice to instantly play any playable card still in your Deck as if it were in your Hand.<br/>Reaction: Sacrifice to instantly react with any Reaction card still in your Deck.`;
+    } else if (card.id === "card_return") {
+      powerText = "RETURN 2 CARDS";
+      powerCls = "retrieval";
+      descHtml = `Sacrifice to bring 2 cards from your Discard Pile back into your Deck.<br/>Cannot be used on Retrieval cards.`;
+    } else if (card.id === "emergency_recall") {
+      powerText = "PLAY FROM DISCARD";
+      powerCls = "retrieval";
+      descHtml = `Sacrifice to draw a card from your Discard Pile and immediately use it (also usable as a Reaction).<br/>Cannot be used on Retrieval cards.`;
+    } else {
+      const preBlk = calcBlockPower(card, user);
+      const reactBlk = calcReactionBlockPower(card, user);
+      const reinf = isOnTileType(user, "metal") ? " · 2× Reinforced" : "";
+      powerText = `${reactBlk} BLOCK / +${preBlk} DEF${reinf}`;
+      powerCls = "block";
+      descHtml = `Normal: Gain guaranteed +${preBlk} DEF (${card.baseBlock}+${card.perStat}×TGH${reinf}) &amp; end turn (locked after attacking).<br/>Reaction: BLOCK (${reactBlk}) uses TGH (${effectiveStat(user, "tgh")})${isOnTileType(user, "metal") ? " · +2 PRB on Reinforced" : ""}.`;
+    }
+    return { card, powerText, powerCls, descHtml };
+  }
+
+  function showModalCardInspect(cardId, user, hintText) {
+    if (!deckInspectBarEl) return;
+    const info = buildCardInfoParts(cardId, user);
+    if (!info) return;
+    deckInspectBarEl.classList.remove("hidden");
+    deckInspectBarEl.innerHTML = `
+      <div class="dib-top">
+        <div class="dib-title-row">
+          ${cardTagsHtml(info.card)}
+          <span class="dib-name">${info.card.name}</span>
+          <span class="dib-power ${info.powerCls}">${info.powerText}</span>
+        </div>
+        <button type="button" class="dib-close" aria-label="Close card details">✕</button>
+      </div>
+      <div class="dib-desc">${info.descHtml}</div>
+      ${hintText ? `<div class="dib-hint">${hintText}</div>` : ""}
+    `;
+    const closeBtn = deckInspectBarEl.querySelector(".dib-close");
+    if (closeBtn) closeBtn.addEventListener("click", hideModalCardInspect);
+  }
+
+  function hideModalCardInspect() {
+    if (!deckInspectBarEl) return;
+    deckInspectBarEl.classList.add("hidden");
+    deckInspectBarEl.innerHTML = "";
+  }
+
+  function attachCardHoverTooltip(el, cardId, user, hintText) {
+    const onMove = (e) => {
+      if (lastPointerType === "touch") return;
+      showCardTooltip(cardId, user, hintText, e.clientX, e.clientY);
+    };
+    el.addEventListener("mouseenter", onMove);
+    el.addEventListener("mousemove", onMove);
+    el.addEventListener("mouseleave", hideCursorTooltip);
+  }
+
+  function appendTouchInfoButton(containerEl, cardId, user, hintText) {
+    const infoBtn = document.createElement("span");
+    infoBtn.className = "touch-info-btn";
+    infoBtn.setAttribute("role", "button");
+    infoBtn.setAttribute("tabindex", "0");
+    infoBtn.setAttribute("aria-label", `Inspect ${BATTLE_CARDS[cardId].name}`);
+    infoBtn.textContent = "i";
+    infoBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      showModalCardInspect(cardId, user, hintText);
+    });
+    containerEl.appendChild(infoBtn);
+  }
+
+  function renderCardModal() {
+    if (!state.modalMode) return;
+    const user = state.units[state.activeSide];
+    const titleEl = document.getElementById("deck-modal-title");
+    const subEl = document.getElementById("deck-modal-sub");
+    const dlBanner = document.getElementById("deck-dl-banner");
+    const grid = document.getElementById("deck-cards");
+    grid.innerHTML = "";
+
+    const dlLimit = user.dlBudget || 1;
+    if (user.stagedDownloads.length > 0 && (state.modalMode === "deck" || state.modalMode === "hand")) {
+      dlBanner.classList.remove("hidden");
+      dlBanner.innerHTML = "";
+      const lbl = document.createElement("span");
+      lbl.textContent = `⬇ Queued (${user.stagedDownloads.length}/${dlLimit}) — locks on End Turn:`;
+      const chips = document.createElement("div");
+      chips.className = "dl-chips";
+      user.stagedDownloads.forEach((dIdx) => {
+        const cid = user.deck[dIdx];
+        if (!cid) return;
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "dl-chip";
+        chip.title = "Click to de-select download";
+        chip.innerHTML = `<span>${BATTLE_CARDS[cid].name}</span><span>✕</span>`;
+        chip.addEventListener("click", () => toggleStageDownload(dIdx));
+        chips.appendChild(chip);
+      });
+      dlBanner.appendChild(lbl);
+      dlBanner.appendChild(chips);
+    } else {
+      dlBanner.classList.add("hidden");
+      dlBanner.innerHTML = "";
+    }
+
+    if (state.modalMode === "deck") {
+      grid.className = "deck-cards compact-list";
+      const dlCount = user.stagedDownloads.length;
+      const atTurnCap = dlCount >= dlLimit;
+      const atHandCap = user.hand.length + dlCount >= HAND_MAX_SIZE;
+      const canSelectMore = !atTurnCap && !atHandCap;
+      const carryNote = user.dlCarryHalf > 0
+        ? " · +1 bonus next turn"
+        : (user.turnStartDlCarryHalf > 0 ? " · +1 TAC bonus active!" : "");
+      titleEl.textContent = `${user.name} Deck (${user.deck.length}/${DECK_MAX_SIZE})`;
+      if (atTurnCap) {
+        subEl.textContent = `Selected ${dlLimit}/${dlLimit} cards (locks on End Turn)${carryNote}. Click a selected card to de-select.`;
+      } else if (atHandCap) {
+        subEl.textContent = `Hand capacity full (${HAND_MAX_SIZE}/${HAND_MAX_SIZE} w/ queued). De-select or use a card from Hand first.`;
+      } else {
+        subEl.textContent = `Click names to queue Download (${dlCount}/${dlLimit}${carryNote}). Click again to de-select.`;
+      }
+
+      if (user.deck.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "empty-pile-msg";
+        empty.textContent = "Deck is empty — all cards have been downloaded.";
+        grid.appendChild(empty);
+        return;
+      }
+
+      user.deck.forEach((cardId, idx) => {
+        const card = BATTLE_CARDS[cardId];
+        const isSelected = user.stagedDownloads.includes(idx);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        const typeCls = card.kind === "movement" ? " item-dodge" : card.kind === "defense" ? " item-block" : card.kind === "utility" ? " item-utility" : card.kind === "retrieval" ? " item-retrieval" : "";
+        const stateCls = isSelected ? " selected-dl" : (canSelectMore ? "" : " locked");
+        btn.className = "deck-name-item" + typeCls + stateCls;
+        btn.setAttribute("aria-disabled", (isSelected || canSelectMore) ? "false" : "true");
+        const nameSpan = document.createElement("span");
+        nameSpan.textContent = card.name;
+        const rightWrap = document.createElement("span");
+        rightWrap.className = "deck-item-right";
+        if (isSelected) {
+          const mark = document.createElement("span");
+          mark.className = "dl-mark";
+          mark.textContent = "⬇ ✕";
+          rightWrap.appendChild(mark);
+        }
+
+        const hint = isSelected
+          ? "Queued for download — click to de-select (locks on End Turn)"
+          : canSelectMore
+            ? `Click to select for Download (${dlCount + 1}/${dlLimit} · arrives next turn)`
+            : atTurnCap
+              ? `Download limit reached (${dlLimit}/${dlLimit}) — de-select one to swap`
+              : `Hand capacity full (${HAND_MAX_SIZE}/${HAND_MAX_SIZE})`;
+        appendTouchInfoButton(rightWrap, cardId, user, hint);
+        btn.appendChild(nameSpan);
+        btn.appendChild(rightWrap);
+        attachCardHoverTooltip(btn, cardId, user, hint);
+
+        btn.addEventListener("click", () => {
+          if (isSelected || canSelectMore) toggleStageDownload(idx);
+        });
+        grid.appendChild(btn);
+      });
+      return;
+    }
+
+    if (state.modalMode === "hand") {
+      grid.className = "deck-cards";
+      const target = state.units[opponentIdOf(state.activeSide)];
+      const inRange = areSharingSpace();
+      const lungeCheck = findLungePath(user, target, 4);
+      const canQuickStep = getCardinalNeighbors(user.row, user.col).length > 0;
+      titleEl.textContent = `${user.name} Hand (${user.hand.length}/${HAND_MAX_SIZE})`;
+      subEl.textContent = state.hasAttackedThisTurn
+        ? "Attacked this turn (Brace locked) · Used cards go to Discard Pile."
+        : inRange
+          ? "Melee range! Play a card from Hand — used cards go to Discard Pile."
+          : lungeCheck
+            ? `Lunge range (${formatMp(lungeCheck.costHalf)}px)! Lunging melee cards move into target's space free (0 MP).`
+            : "Play Quick Step / Brace, or move within 2px for Lunging melee. Used cards go to Discard.";
+
+      if (user.hand.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "empty-pile-msg";
+        empty.textContent = "Hand is empty! Download cards from your Deck.";
+        grid.appendChild(empty);
+        return;
+      }
+
+      user.hand.forEach((entry, handIdx) => {
+        const cardId = handCardId(entry);
+        const copyKind = handCopyKind(entry);
+        const isPractice = copyKind === "practice";
+        const isIllusory = copyKind === "illusory";
+        const copyCls = copyKind ? ` card-${copyKind}` : "";
+        const copyBadgeRow = copyKind ? `<div class="card-tags-row">${copyTagPillHtml(copyKind)}</div>` : "";
+        const spendWord = copyKind ? "VANISHES" : "DISCARDS";
+        const card = BATTLE_CARDS[cardId];
+        const btn = document.createElement("button");
+        btn.type = "button";
+
+        if (card.kind === "melee") {
+          const dmg = calcCardDamage(card, user);
+          const strike = getMeleeStrikeInfo(user, target, card);
+          btn.className = "battle-card" + copyCls;
+          btn.disabled = isPractice || !strike.canHit;
+          const ctaLabel = isPractice
+            ? "Reaction Only (Vanishes on Use)"
+            : !strike.canHit
+              ? (card.lungeHalf > 0 ? `Out of Range (>${formatMp(card.lungeHalf)}px)` : "Requires Melee Range")
+              : strike.isLunge
+                ? `▶ LUNGE ${formatMp(strike.costHalf)}px (0 MP)`
+                : `▶ ATTACK (${spendWord})`;
+          const lungeDesc = card.lungeHalf > 0 ? ` · Lunging (${formatMp(card.lungeHalf)}px, 0 MP)` : "";
+          btn.innerHTML = `
+            ${cardTagsHtml(card)}
+            ${copyBadgeRow}
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg">${dmg} DMG</span>
+            <span class="card-desc">Base ${card.baseDmg} + ${card.perStat} × ${card.statLabel} (${effectiveStat(user, card.statKey)})${lungeDesc}</span>
+            <span class="card-cta">${ctaLabel}</span>
+          `;
+        } else if (card.kind === "movement") {
+          btn.className = "battle-card card-dodge" + copyCls;
+          btn.disabled = isPractice || !canQuickStep;
+          const fogCopyHint = !copyKind && isOnTileType(user, "mist") ? " · <strong>Fog: +Illusory Copy!</strong>" : "";
+          btn.innerHTML = `
+            ${cardTagsHtml(card)}
+            ${copyBadgeRow}
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg" style="color:#67e8f9">0 MP STEP</span>
+            <span class="card-desc">Move 1 cardinal space free. Reaction: Dodge using MBL (${effectiveStat(user, "mbl")}).${fogCopyHint}</span>
+            <span class="card-cta" style="color:#a5f3fc">${isPractice ? "Reaction Only" : canQuickStep ? `▶ MOVE FREE (${spendWord})` : "No Open Space"}</span>
+          `;
+        } else if (card.kind === "utility") {
+          const deckAvail = getDeckCardGroups(user, (cid) => cid !== "quick_draw");
+          const playableCount = deckAvail.filter((g) => isCardPlayableOnTurn(user, g.cardId)).length;
+          const totalInDeck = deckAvail.reduce((sum, g) => sum + g.count, 0);
+          btn.className = "battle-card card-utility" + copyCls;
+          btn.disabled = isPractice || totalInDeck === 0;
+          btn.innerHTML = `
+            ${cardTagsHtml(card)}
+            ${copyBadgeRow}
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg" style="color:#d8b4fe">PLAY FROM DECK</span>
+            <span class="card-desc">Sacrifice to instantly play any card still in your Deck as if it were in Hand (${playableCount} type${playableCount === 1 ? "" : "s"} playable now). Also works as a Reaction.</span>
+            <span class="card-cta" style="color:#e9d5ff">${totalInDeck > 0 ? "▶ CHOOSE FROM DECK" : "Deck Empty"}</span>
+          `;
+        } else if (card.id === "card_return") {
+          const eligCount = getEligibleReturnDiscardIndices(user).length;
+          const retAmt = Math.min(2, eligCount);
+          btn.className = "battle-card card-retrieval" + copyCls;
+          btn.disabled = isPractice || eligCount === 0;
+          btn.innerHTML = `
+            ${cardTagsHtml(card)}
+            ${copyBadgeRow}
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg" style="color:#5eead4">RETURN 2 CARDS</span>
+            <span class="card-desc">Sacrifice to return up to 2 non-Retrieval cards from your Discard Pile back into your Deck (${eligCount} eligible).</span>
+            <span class="card-cta" style="color:#99f6e4">${eligCount > 0 ? `▶ PICK ${retAmt} FROM DISCARD` : "No Eligible Discards"}</span>
+          `;
+        } else if (card.id === "emergency_recall") {
+          const discGrps = getDiscardCardGroups(user, (cid) => !isRetrievalCard(cid));
+          const playableCount = discGrps.filter((g) => isCardPlayableOnTurn(user, g.cardId)).length;
+          const totalElig = discGrps.reduce((sum, g) => sum + g.count, 0);
+          btn.className = "battle-card card-retrieval" + copyCls;
+          btn.disabled = isPractice || totalElig === 0;
+          btn.innerHTML = `
+            ${cardTagsHtml(card)}
+            ${copyBadgeRow}
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg" style="color:#5eead4">PLAY FROM DISCARD</span>
+            <span class="card-desc">Sacrifice to draw &amp; immediately use a non-Retrieval card from Discard (${playableCount} playable now). Also reacts.</span>
+            <span class="card-cta" style="color:#99f6e4">${totalElig > 0 ? "▶ CHOOSE FROM DISCARD" : "No Eligible Discards"}</span>
+          `;
+        } else {
+          const blk = calcBlockPower(card, user);
+          const canBrace = !isPractice && !state.hasAttackedThisTurn;
+          btn.className = "battle-card card-block" + copyCls;
+          btn.disabled = !canBrace;
+          btn.innerHTML = `
+            ${cardTagsHtml(card)}
+            ${copyBadgeRow}
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg" style="color:#cbd5e1">+${blk} DEF${isOnTileType(user, "metal") ? " (2×)" : ""}</span>
+            <span class="card-desc">Gain +${blk} guaranteed DEF (${card.baseBlock}+${card.perStat}×TGH${isOnTileType(user, "metal") ? " ×2 Reinforced" : ""}). Ends turn.</span>
+            <span class="card-cta" style="color:${canBrace ? "#e2e8f0" : "#94a3b8"}">${isPractice ? "Reaction Only" : canBrace ? `▶ BRACE (${isIllusory ? "VANISHES" : "ENDS TURN"})` : "Locked (Attacked)"}</span>
+          `;
+        }
+
+        btn.addEventListener("click", () => playHandCard(handIdx));
+        grid.appendChild(btn);
+      });
+      return;
+    }
+
+    if (state.modalMode === "card_return") {
+      const eligible = getEligibleReturnDiscardIndices(user);
+      const needed = Math.min(2, eligible.length);
+      const selCount = state.returnSelectedIndices.length;
+
+      dlBanner.classList.remove("hidden");
+      dlBanner.innerHTML = "";
+      const backBtn = document.createElement("button");
+      backBtn.type = "button";
+      backBtn.className = "qd-back-btn";
+      backBtn.textContent = state.retrievalSource && state.retrievalSource.mode === "quick_draw" ? "← Back to Quick Draw" : "← Back to Hand";
+      backBtn.addEventListener("click", () => {
+        const wasQd = state.retrievalSource && state.retrievalSource.mode === "quick_draw";
+        state.retrievalSource = null;
+        state.returnSelectedIndices = [];
+        state.modalMode = wasQd ? "quick_draw" : "hand";
+        renderCardModal();
+      });
+      const note = document.createElement("span");
+      note.textContent = `Selected ${selCount}/${needed} non-Retrieval card${needed === 1 ? "" : "s"} to return to Deck.`;
+      const confirmBtn = document.createElement("button");
+      confirmBtn.type = "button";
+      confirmBtn.className = "retr-confirm-btn";
+      confirmBtn.disabled = selCount !== needed || needed === 0;
+      confirmBtn.textContent = `✓ Return ${selCount}/${needed} to Deck`;
+      confirmBtn.addEventListener("click", confirmCardReturn);
+      dlBanner.appendChild(backBtn);
+      dlBanner.appendChild(note);
+      dlBanner.appendChild(confirmBtn);
+
+      grid.className = "deck-cards compact-list";
+      titleEl.textContent = `${user.name} — Card Return (Discard → Deck)`;
+      subEl.textContent = `Select ${needed} non-Retrieval card${needed === 1 ? "" : "s"} from Discard to return to Deck. Retrieval cards cannot be targeted.`;
+
+      if (eligible.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "empty-pile-msg";
+        empty.textContent = "No eligible non-Retrieval cards in Discard Pile.";
+        grid.appendChild(empty);
+        return;
+      }
+
+      user.discard.forEach((cardId, dIdx) => {
+        const card = BATTLE_CARDS[cardId];
+        const blocked = isRetrievalCard(cardId);
+        const isSel = state.returnSelectedIndices.includes(dIdx);
+        const canPick = !blocked && (isSel || selCount < needed);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        const typeCls = card.kind === "movement" ? " item-dodge" : card.kind === "defense" ? " item-block" : card.kind === "utility" ? " item-utility" : card.kind === "retrieval" ? " item-retrieval" : "";
+        const stateCls = isSel ? " selected-return" : (canPick ? "" : " locked");
+        btn.className = "deck-name-item" + typeCls + stateCls;
+        const nameSpan = document.createElement("span");
+        nameSpan.textContent = card.name;
+        const rightWrap = document.createElement("span");
+        rightWrap.className = "deck-item-right";
+        if (isSel) {
+          const mark = document.createElement("span");
+          mark.className = "dl-mark";
+          mark.style.color = "#5eead4";
+          mark.textContent = "↩ ✕";
+          rightWrap.appendChild(mark);
+        } else if (blocked) {
+          const mark = document.createElement("span");
+          mark.className = "dl-mark";
+          mark.style.color = "#94a3b8";
+          mark.textContent = "RETR";
+          rightWrap.appendChild(mark);
+        }
+        const retrHint = blocked ? "Retrieval cards cannot be returned by Card Return" : isSel ? "Selected for return — click to de-select" : canPick ? "Click to select for return to Deck" : `Selection full (${needed}/${needed})`;
+        appendTouchInfoButton(rightWrap, cardId, user, retrHint);
+        btn.appendChild(nameSpan);
+        btn.appendChild(rightWrap);
+        attachCardHoverTooltip(btn, cardId, user, retrHint);
+        btn.addEventListener("click", () => {
+          if (blocked) return;
+          const pos = state.returnSelectedIndices.indexOf(dIdx);
+          if (pos !== -1) state.returnSelectedIndices.splice(pos, 1);
+          else if (state.returnSelectedIndices.length < needed) state.returnSelectedIndices.push(dIdx);
+          hideCursorTooltip();
+          renderCardModal();
+        });
+        grid.appendChild(btn);
+      });
+      return;
+    }
+
+    if (state.modalMode === "emergency_recall") {
+      dlBanner.classList.remove("hidden");
+      dlBanner.innerHTML = "";
+      const backBtn = document.createElement("button");
+      backBtn.type = "button";
+      backBtn.className = "qd-back-btn";
+      backBtn.textContent = state.retrievalSource && state.retrievalSource.mode === "quick_draw" ? "← Back to Quick Draw" : "← Back to Hand";
+      backBtn.addEventListener("click", () => {
+        const wasQd = state.retrievalSource && state.retrievalSource.mode === "quick_draw";
+        state.retrievalSource = null;
+        state.modalMode = wasQd ? "quick_draw" : "hand";
+        renderCardModal();
+      });
+      const note = document.createElement("span");
+      note.textContent = "Pick a non-Retrieval card from Discard to play immediately (sacrifices Emergency Recall).";
+      dlBanner.appendChild(backBtn);
+      dlBanner.appendChild(note);
+
+      grid.className = "deck-cards";
+      const target = state.units[opponentIdOf(state.activeSide)];
+      const canQuickStep = getCardinalNeighbors(user.row, user.col).length > 0;
+      const groups = getDiscardCardGroups(user, (cid) => !isRetrievalCard(cid));
+      titleEl.textContent = `${user.name} — Emergency Recall (from Discard)`;
+      subEl.textContent = "Draw & immediately play any non-Retrieval card from your Discard Pile.";
+
+      if (groups.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "empty-pile-msg";
+        empty.textContent = "No eligible non-Retrieval cards in Discard Pile.";
+        grid.appendChild(empty);
+        return;
+      }
+
+      groups.forEach((grp) => {
+        const card = BATTLE_CARDS[grp.cardId];
+        const btn = document.createElement("button");
+        btn.type = "button";
+        const countPill = `<span class="card-tag-pill tag-disc-count">DISC ×${grp.count}</span>`;
+
+        if (card.kind === "melee") {
+          const dmg = calcCardDamage(card, user);
+          const strike = getMeleeStrikeInfo(user, target, card);
+          btn.className = "battle-card";
+          btn.disabled = !strike.canHit;
+          const ctaLabel = !strike.canHit
+            ? (card.lungeHalf > 0 ? `Out of Range (>${formatMp(card.lungeHalf)}px)` : "Requires Melee Range")
+            : strike.isLunge
+              ? `▶ LUNGE ${formatMp(strike.costHalf)}px (RECALL)`
+              : "▶ ATTACK (RECALL)";
+          const lungeDesc = card.lungeHalf > 0 ? ` · Lunging (${formatMp(card.lungeHalf)}px, 0 MP)` : "";
+          btn.innerHTML = `
+            <div class="card-tags-row">
+              <span class="card-tag-pill">MELEE</span>
+              ${card.lungeHalf > 0 ? `<span class="card-tag-pill tag-lunge">LUNGING</span>` : ""}
+              ${countPill}
+            </div>
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg">${dmg} DMG</span>
+            <span class="card-desc">Base ${card.baseDmg} + ${card.perStat} × ${card.statLabel} (${effectiveStat(user, card.statKey)})${lungeDesc}</span>
+            <span class="card-cta">${ctaLabel}</span>
+          `;
+        } else if (card.kind === "movement") {
+          btn.className = "battle-card card-dodge";
+          btn.disabled = !canQuickStep;
+          btn.innerHTML = `
+            <div class="card-tags-row">
+              <span class="card-tag-pill tag-move">MOVEMENT</span>
+              <span class="card-tag-pill tag-dodge">DODGE</span>
+              ${countPill}
+            </div>
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg" style="color:#67e8f9">0 MP STEP</span>
+            <span class="card-desc">Move 1 cardinal space free. Reaction: Dodge using MBL (${effectiveStat(user, "mbl")}).</span>
+            <span class="card-cta" style="color:#a5f3fc">${canQuickStep ? "▶ MOVE FREE (RECALL)" : "No Open Space"}</span>
+          `;
+        } else if (card.kind === "utility") {
+          const deckAvail = getDeckCardGroups(user, (cid) => cid !== "quick_draw");
+          const totalInDeck = deckAvail.reduce((sum, g) => sum + g.count, 0);
+          btn.className = "battle-card card-utility";
+          btn.disabled = totalInDeck === 0;
+          btn.innerHTML = `
+            <div class="card-tags-row">
+              <span class="card-tag-pill tag-utility">UTILITY</span>
+              ${countPill}
+            </div>
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg" style="color:#d8b4fe">PLAY FROM DECK</span>
+            <span class="card-desc">Chain into Quick Draw to play a card directly from your Deck.</span>
+            <span class="card-cta" style="color:#e9d5ff">${totalInDeck > 0 ? "▶ PLAY FROM DECK (RECALL)" : "Deck Empty"}</span>
+          `;
+        } else {
+          const blk = calcBlockPower(card, user);
+          const canBrace = !state.hasAttackedThisTurn;
+          btn.className = "battle-card card-block";
+          btn.disabled = !canBrace;
+          btn.innerHTML = `
+            <div class="card-tags-row">
+              <span class="card-tag-pill tag-block">BLOCK</span>
+              ${countPill}
+            </div>
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg" style="color:#cbd5e1">+${blk} DEF${isOnTileType(user, "metal") ? " (2×)" : ""}</span>
+            <span class="card-desc">Gain +${blk} guaranteed DEF (${card.baseBlock}+${card.perStat}×TGH${isOnTileType(user, "metal") ? " ×2 Reinforced" : ""}). Ends turn.</span>
+            <span class="card-cta" style="color:${canBrace ? "#e2e8f0" : "#94a3b8"}">${canBrace ? "▶ BRACE (RECALL)" : "Locked (Attacked)"}</span>
+          `;
+        }
+
+        btn.addEventListener("click", () => playEmergencyRecallCard(grp.pickDiscardIdx));
+        grid.appendChild(btn);
+      });
+      return;
+    }
+
+    if (state.modalMode === "quick_draw") {
+      dlBanner.classList.remove("hidden");
+      dlBanner.innerHTML = "";
+      const backBtn = document.createElement("button");
+      backBtn.type = "button";
+      backBtn.className = "qd-back-btn";
+      backBtn.textContent = state.quickDrawFromRecall ? "← Back to Emergency Recall" : "← Back to Hand";
+      backBtn.addEventListener("click", () => {
+        if (state.quickDrawFromRecall) {
+          state.retrievalSource = state.quickDrawFromRecall.source;
+          state.quickDrawFromRecall = null;
+          state.modalMode = "emergency_recall";
+        } else {
+          state.quickDrawHandIndex = null;
+          state.modalMode = "hand";
+        }
+        renderCardModal();
+      });
+      const note = document.createElement("span");
+      note.textContent = "Pick a card from your Deck to play immediately (sacrifices Quick Draw).";
+      dlBanner.appendChild(backBtn);
+      dlBanner.appendChild(note);
+
+      grid.className = "deck-cards";
+      const target = state.units[opponentIdOf(state.activeSide)];
+      const canQuickStep = getCardinalNeighbors(user.row, user.col).length > 0;
+      const groups = getDeckCardGroups(user, (cid) => cid !== "quick_draw" && (!state.quickDrawFromRecall || !isRetrievalCard(cid)));
+      titleEl.textContent = `${user.name} — Quick Draw from Deck`;
+      subEl.textContent = "Both Quick Draw and the chosen Deck card go to your Discard Pile.";
+
+      if (groups.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "empty-pile-msg";
+        empty.textContent = "No playable cards remaining in Deck.";
+        grid.appendChild(empty);
+        return;
+      }
+
+      groups.forEach((grp) => {
+        const card = BATTLE_CARDS[grp.cardId];
+        const btn = document.createElement("button");
+        btn.type = "button";
+        const countPill = `<span class="card-tag-pill tag-deck-count">DECK ×${grp.count}</span>`;
+
+        if (card.kind === "melee") {
+          const dmg = calcCardDamage(card, user);
+          const strike = getMeleeStrikeInfo(user, target, card);
+          btn.className = "battle-card";
+          btn.disabled = !strike.canHit;
+          const ctaLabel = !strike.canHit
+            ? (card.lungeHalf > 0 ? `Out of Range (>${formatMp(card.lungeHalf)}px)` : "Requires Melee Range")
+            : strike.isLunge
+              ? `▶ LUNGE ${formatMp(strike.costHalf)}px (QUICK DRAW)`
+              : "▶ ATTACK (QUICK DRAW)";
+          const lungeDesc = card.lungeHalf > 0 ? ` · Lunging (${formatMp(card.lungeHalf)}px, 0 MP)` : "";
+          btn.innerHTML = `
+            <div class="card-tags-row">
+              <span class="card-tag-pill">MELEE</span>
+              ${card.lungeHalf > 0 ? `<span class="card-tag-pill tag-lunge">LUNGING</span>` : ""}
+              ${countPill}
+            </div>
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg">${dmg} DMG</span>
+            <span class="card-desc">Base ${card.baseDmg} + ${card.perStat} × ${card.statLabel} (${effectiveStat(user, card.statKey)})${lungeDesc}</span>
+            <span class="card-cta">${ctaLabel}</span>
+          `;
+        } else if (card.kind === "movement") {
+          btn.className = "battle-card card-dodge";
+          btn.disabled = !canQuickStep;
+          btn.innerHTML = `
+            <div class="card-tags-row">
+              <span class="card-tag-pill tag-move">MOVEMENT</span>
+              <span class="card-tag-pill tag-dodge">DODGE</span>
+              ${countPill}
+            </div>
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg" style="color:#67e8f9">0 MP STEP</span>
+            <span class="card-desc">Move 1 cardinal space free. Reaction: Dodge using MBL (${effectiveStat(user, "mbl")}).</span>
+            <span class="card-cta" style="color:#a5f3fc">${canQuickStep ? "▶ MOVE FREE (QUICK DRAW)" : "No Open Space"}</span>
+          `;
+        } else if (card.id === "card_return") {
+          const eligCount = getEligibleReturnDiscardIndices(user).length;
+          btn.className = "battle-card card-retrieval";
+          btn.disabled = eligCount === 0;
+          btn.innerHTML = `
+            <div class="card-tags-row">
+              <span class="card-tag-pill tag-retrieval">RETRIEVAL</span>
+              ${countPill}
+            </div>
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg" style="color:#5eead4">RETURN 2 CARDS</span>
+            <span class="card-desc">Return up to 2 non-Retrieval cards from Discard to Deck (${eligCount} eligible).</span>
+            <span class="card-cta" style="color:#99f6e4">${eligCount > 0 ? "▶ PICK FROM DISCARD (QD)" : "No Eligible Discards"}</span>
+          `;
+        } else if (card.id === "emergency_recall") {
+          const discElig = getDiscardCardGroups(user, (cid) => !isRetrievalCard(cid)).reduce((s, g) => s + g.count, 0);
+          btn.className = "battle-card card-retrieval";
+          btn.disabled = discElig === 0;
+          btn.innerHTML = `
+            <div class="card-tags-row">
+              <span class="card-tag-pill tag-retrieval">RETRIEVAL</span>
+              ${countPill}
+            </div>
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg" style="color:#5eead4">PLAY FROM DISCARD</span>
+            <span class="card-desc">Draw &amp; immediately play a non-Retrieval card from Discard (${discElig} eligible).</span>
+            <span class="card-cta" style="color:#99f6e4">${discElig > 0 ? "▶ PICK FROM DISCARD (QD)" : "No Eligible Discards"}</span>
+          `;
+        } else {
+          const blk = calcBlockPower(card, user);
+          const canBrace = !state.hasAttackedThisTurn;
+          btn.className = "battle-card card-block";
+          btn.disabled = !canBrace;
+          btn.innerHTML = `
+            <div class="card-tags-row">
+              <span class="card-tag-pill tag-block">BLOCK</span>
+              ${countPill}
+            </div>
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg" style="color:#cbd5e1">+${blk} DEF${isOnTileType(user, "metal") ? " (2×)" : ""}</span>
+            <span class="card-desc">Gain +${blk} guaranteed DEF (${card.baseBlock}+${card.perStat}×TGH${isOnTileType(user, "metal") ? " ×2 Reinforced" : ""}). Ends turn.</span>
+            <span class="card-cta" style="color:${canBrace ? "#e2e8f0" : "#94a3b8"}">${canBrace ? "▶ BRACE (QUICK DRAW)" : "Locked (Attacked)"}</span>
+          `;
+        }
+
+        btn.addEventListener("click", () => playQuickDrawFromDeck(grp.pickDeckIdx));
+        grid.appendChild(btn);
+      });
+      return;
+    }
+
+    // Discard Pile view
+    grid.className = "deck-cards compact-list";
+    titleEl.textContent = `${user.name} Discard Pile (${user.discard.length})`;
+    subEl.textContent = "Used cards are sent here and cannot be downloaded or used currently. Hover card names to inspect.";
+    if (user.discard.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "empty-pile-msg";
+      empty.textContent = "No discarded cards yet.";
+      grid.appendChild(empty);
+      return;
+    }
+    user.discard.forEach((cardId) => {
+      const card = BATTLE_CARDS[cardId];
+      const item = document.createElement("div");
+      const typeCls = card.kind === "movement" ? " item-dodge" : card.kind === "defense" ? " item-block" : card.kind === "utility" ? " item-utility" : card.kind === "retrieval" ? " item-retrieval" : "";
+      item.className = "deck-name-item discarded" + typeCls;
+      const nameSpan = document.createElement("span");
+      nameSpan.textContent = card.name;
+      const rightWrap = document.createElement("span");
+      rightWrap.className = "deck-item-right";
+      const discHint = "Discarded — cannot be downloaded or used currently";
+      appendTouchInfoButton(rightWrap, cardId, user, discHint);
+      item.appendChild(nameSpan);
+      item.appendChild(rightWrap);
+      attachCardHoverTooltip(item, cardId, user, discHint);
+      item.addEventListener("click", () => {
+        if (lastPointerType === "touch" || isMobileViewport()) {
+          showModalCardInspect(cardId, user, discHint);
+        }
+      });
+      grid.appendChild(item);
+    });
+  }
+
+  function openStatsModal(unitId) {
+    if (!state.units[unitId]) return;
+    if (isCardModalOpen()) closeCardModal();
+    exitAdminBoardModes();
+    state.statsEditorUnitId = unitId;
+    hideEntityTooltip();
+    hideCursorTooltip();
+    renderStatsModal();
+    statsOverlayEl.classList.add("open");
+    statsOverlayEl.setAttribute("aria-hidden", "false");
+  }
+
+  function closeStatsModal() {
+    state.statsEditorUnitId = null;
+    statsOverlayEl.classList.remove("open");
+    statsOverlayEl.setAttribute("aria-hidden", "true");
+  }
+
+  function setUnitStat(unitId, statKey, rawVal) {
+    const clamped = Math.max(1, Math.min(STAT_RANK_MAX, rawVal));
+    const unit = state.units[unitId];
+    if (!unit) return;
+    const prevVal = unit.stats[statKey];
+    if (prevVal === clamped) return;
+
+    state.customStats[unitId][statKey] = clamped;
+    unit.stats[statKey] = clamped;
+
+    if (statKey === "tgh") {
+      const oldMax = unit.maxHp;
+      const newMax = TGH_MAX_HP[clamped] || 720;
+      unit.maxHp = newMax;
+      if (unit.hp >= oldMax) {
+        unit.hp = newMax;
+      } else {
+        unit.hp = Math.max(1, Math.min(newMax, unit.hp + (newMax - oldMax)));
+      }
+      pushLog(`[Admin] ${unit.name} TGH → ${clamped} (Max HP: ${newMax}).`);
+    } else if (statKey === "mbl") {
+      const gainStr = formatMp(MBL_MP_GAIN_HALF[clamped] || 4);
+      pushLog(`[Admin] ${unit.name} MBL → ${clamped} (+${gainStr} MP/turn).`);
+    } else if (statKey === "tac") {
+      if (unitId === state.activeSide) {
+        recomputeCurrentTurnDownloadBudget(unit);
+      }
+      pushLog(`[Admin] ${unit.name} TAC → ${clamped} (Downloads: ${formatTacRateText(clamped)}).`);
+    }
+
+    syncUI();
+  }
+
+  function resetUnitStats(unitId) {
+    const unit = state.units[unitId];
+    if (!unit) return;
+    state.customStats[unitId] = { tgh: 3, mbl: 3, tac: 3 };
+    const oldMax = unit.maxHp;
+    const newMax = TGH_MAX_HP[3];
+    unit.stats = { tgh: 3, mbl: 3, tac: 3 };
+    unit.maxHp = newMax;
+    unit.hp = unit.hp >= oldMax ? newMax : Math.max(1, Math.min(newMax, unit.hp + (newMax - oldMax)));
+    if (unitId === state.activeSide) {
+      recomputeCurrentTurnDownloadBudget(unit);
+    }
+    pushLog(`[Admin] ${unit.name} stats reset to 3/3/3.`);
+    syncUI();
+  }
+
+  function renderStatsModal() {
+    const uid = state.statsEditorUnitId;
+    if (!uid) return;
+    const unit = state.units[uid];
+    statsModalEl.className = "deck-modal stats-modal " + (uid === "p1" ? "unit-p1" : "unit-p2");
+    document.getElementById("stats-modal-title").textContent = `${unit.name} — Stat Sheet`;
+    document.getElementById("stats-modal-sub").textContent =
+      `HP: ${unit.hp}/${unit.maxHp} · MP: ${formatMp(unit.mpHalf)}/9 (+${formatMp(entityMpGainHalf(unit))}/turn) · DL: ${formatMp(tacDownloadRateHalf(unit))}/turn`;
+
+    const body = document.getElementById("stats-modal-body");
+    body.innerHTML = "";
+
+    const rows = [
+      {
+        key: "tgh",
+        code: "TGH",
+        full: "Toughness",
+        val: unit.stats.tgh,
+        effectHtml: `Max HP: <strong>${TGH_MAX_HP[unit.stats.tgh]} HP</strong> (360 base, +180/rank)`,
+        extraHtml: `Solar Palm: ${25 + 25 * unit.stats.tgh} DMG · Brace: ${25 + 25 * unit.stats.tgh} DEF · Abyss: ${TGH_ABYSS_DMG[unit.stats.tgh]} DMG`
+      },
+      {
+        key: "mbl",
+        code: "MBL",
+        full: "Mobility",
+        val: unit.stats.mbl,
+        effectHtml: `MP Earned: <strong>+${formatMp(MBL_MP_GAIN_HALF[unit.stats.mbl])} MP/turn</strong> (1.0 base, +0.5/rank)`,
+        extraHtml: `Solar Fangs: ${25 + 25 * unit.stats.mbl} DMG · Dodge PRB stat`
+      },
+      {
+        key: "tac",
+        code: "TAC",
+        full: "Tactics",
+        val: unit.stats.tac,
+        effectHtml: `Downloads: <strong>${formatTacRateText(unit.stats.tac)}</strong> (1.0 base, +0.5/rank)`,
+        extraHtml: `Solar Edge: ${25 + 25 * unit.stats.tac} DMG · Counter PRB stat`
+      }
+    ];
+
+    rows.forEach((r) => {
+      const box = document.createElement("div");
+      box.className = "stat-edit-row";
+
+      const top = document.createElement("div");
+      top.className = "stat-edit-top";
+      top.innerHTML = `
+        <div class="stat-edit-name">
+          <span class="stat-edit-code">${r.code}</span>
+          <span class="stat-edit-full">${r.full}</span>
+        </div>
+      `;
+
+      const stepper = document.createElement("div");
+      stepper.className = "stat-stepper";
+
+      const minusBtn = document.createElement("button");
+      minusBtn.type = "button";
+      minusBtn.className = "stat-step-btn";
+      minusBtn.textContent = "−";
+      minusBtn.disabled = r.val <= 1;
+      minusBtn.addEventListener("click", () => setUnitStat(uid, r.key, r.val - 1));
+
+      const valSpan = document.createElement("span");
+      valSpan.className = "stat-rank-val";
+      valSpan.textContent = `${r.val}/5`;
+
+      const plusBtn = document.createElement("button");
+      plusBtn.type = "button";
+      plusBtn.className = "stat-step-btn";
+      plusBtn.textContent = "+";
+      plusBtn.disabled = r.val >= STAT_RANK_MAX;
+      plusBtn.addEventListener("click", () => setUnitStat(uid, r.key, r.val + 1));
+
+      stepper.appendChild(minusBtn);
+      stepper.appendChild(valSpan);
+      stepper.appendChild(plusBtn);
+      top.appendChild(stepper);
+
+      const pips = document.createElement("div");
+      pips.className = "stat-rank-pips";
+      for (let rank = 1; rank <= STAT_RANK_MAX; rank++) {
+        const pipBtn = document.createElement("button");
+        pipBtn.type = "button";
+        pipBtn.className = "stat-rank-pip" + (rank <= r.val ? " on" : "");
+        pipBtn.title = `Set ${r.code} to ${rank}`;
+        pipBtn.addEventListener("click", () => setUnitStat(uid, r.key, rank));
+        pips.appendChild(pipBtn);
+      }
+
+      const eff = document.createElement("div");
+      eff.className = "stat-effect-line";
+      eff.innerHTML = r.effectHtml;
+
+      const extra = document.createElement("div");
+      extra.className = "stat-effect-muted";
+      extra.textContent = r.extraHtml;
+
+      box.appendChild(top);
+      box.appendChild(pips);
+      box.appendChild(eff);
+      box.appendChild(extra);
+      body.appendChild(box);
+    });
+
+    const foot = document.createElement("div");
+    foot.className = "stats-footer";
+    const note = document.createElement("span");
+    note.className = "stats-live-note";
+    note.textContent = "Changes apply live & persist on Reset.";
+    const resetBtn = document.createElement("button");
+    resetBtn.type = "button";
+    resetBtn.className = "stats-reset-btn";
+    resetBtn.textContent = "Reset to 3/3/3";
+    resetBtn.addEventListener("click", () => resetUnitStats(uid));
+    foot.appendChild(note);
+    foot.appendChild(resetBtn);
+    body.appendChild(foot);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Admin Tools: Map Editor & Move Spawn Point
+  // ---------------------------------------------------------------------------
+  function exitAdminBoardModes() {
+    state.mapEditorOpen = false;
+    state.isPainting = false;
+    state.spawnEditMode = null;
+    state.spawnEditUnitId = null;
+  }
+
+  function toggleMapEditor() {
+    if (state.busy || state.pendingAttack || state.magnetChoice) return;
+    if (state.mapEditorOpen) {
+      state.mapEditorOpen = false;
+      state.isPainting = false;
+    } else {
+      closeCardModal();
+      closeStatsModal();
+      state.quickStepActive = false;
+      state.quickStepHandIndex = null;
+      state.spawnEditMode = null;
+      state.spawnEditUnitId = null;
+      state.mapEditorOpen = true;
+      buildTilePalette();
+    }
+    refreshReachable();
+    syncUI();
+  }
+
+  function toggleMoveSpawn() {
+    if (state.busy || state.pendingAttack || state.magnetChoice) return;
+    if (state.spawnEditMode !== null) {
+      state.spawnEditMode = null;
+      state.spawnEditUnitId = null;
+    } else {
+      closeCardModal();
+      closeStatsModal();
+      state.quickStepActive = false;
+      state.quickStepHandIndex = null;
+      state.mapEditorOpen = false;
+      state.isPainting = false;
+      state.spawnEditMode = "select_unit";
+      state.spawnEditUnitId = null;
+    }
+    refreshReachable();
+    syncUI();
+  }
+
+  function buildTilePalette() {
+    const container = document.getElementById("tile-palette");
+    if (!container) return;
+    container.innerHTML = "";
+    TILE_ORDER.forEach((tileKeyName) => {
+      const meta = TILE_META[tileKeyName];
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "tile-brush-btn" + (state.editorBrush === tileKeyName ? " selected" : "");
+      const c = document.createElement("canvas");
+      c.className = "sprite-swatch small";
+      c.width = 24;
+      c.height = 24;
+      drawSwatch(c, tileKeyName);
+      const span = document.createElement("span");
+      span.textContent = meta.short;
+      btn.appendChild(c);
+      btn.appendChild(span);
+
+      const onHover = (e) => showTileTooltip(tileKeyName, meta.label, e.clientX, e.clientY);
+      btn.addEventListener("mouseenter", onHover);
+      btn.addEventListener("mousemove", onHover);
+      btn.addEventListener("mouseleave", hideCursorTooltip);
+
+      btn.addEventListener("click", () => {
+        state.editorBrush = tileKeyName;
+        buildTilePalette();
+        syncUI();
+      });
+      container.appendChild(btn);
+    });
+  }
+
+  function paintTileAt(row, col) {
+    const brush = state.editorBrush;
+    const isCrumCracked = brush === "cracked_crumbling";
+    const isCrumThinIce = brush === "thin_ice_crumbling";
+    const actualTile = isCrumCracked ? "cracked" : isCrumThinIce ? "thin_ice" : brush;
+    const k = tileKey(row, col);
+    const wantCrum = isCrumCracked || isCrumThinIce;
+    if (state.grid[row][col] === actualTile && state.baseGrid[row][col] === brush && state.crumbleTimers.has(k) === wantCrum) return;
+    state.baseGrid[row][col] = brush;
+    state.grid[row][col] = actualTile;
+    if (wantCrum) {
+      state.crumbleTimers.set(k, {
+        row, col, roundsLeft: 2,
+        target: isCrumCracked ? "void" : "ocean",
+        source: actualTile
+      });
+    } else {
+      state.crumbleTimers.delete(k);
+    }
+    savePersistedBattlefield();
+    state.inspectedTile = { row, col };
+    refreshReachable();
+    syncUI();
+  }
+
+  function handleSpawnEditClick(hit) {
+    if (!hit) return;
+    if (state.spawnEditMode === "select_unit") {
+      const occ = unitsAt(hit.row, hit.col);
+      if (occ.length === 0) return;
+      const chosen = occ.length === 2 ? (hit.lx < 16 ? state.units.p1 : state.units.p2) : occ[0];
+      state.spawnEditUnitId = chosen.id;
+      state.spawnEditMode = "select_tile";
+      pushLog(`[Admin] Selected ${chosen.name} — click a space to set their new spawn point.`);
+      syncUI();
+      return;
+    }
+
+    if (state.spawnEditMode === "select_tile" && state.spawnEditUnitId) {
+      const uid = state.spawnEditUnitId;
+      const unit = state.units[uid];
+      state.spawns[uid] = { row: hit.row, col: hit.col };
+      savePersistedBattlefield();
+      unit.row = hit.row;
+      unit.col = hit.col;
+      unit.lastMoveDir = null;
+      state.inspectedTile = { row: hit.row, col: hit.col };
+      state.spawnEditMode = null;
+      state.spawnEditUnitId = null;
+      pushLog(`[Admin] ${unit.name} spawn point moved to ${coordLabel(hit.row, hit.col)} (saved as new default).`);
+      refreshReachable();
+      syncUI();
+    }
+  }
+
+  function resetBattlefield() {
+    clearScheduledTimeouts();
+    state.crumbleTimers.clear();
+    state.grid = state.baseGrid.map((row, r) => row.map((cell, c) => {
+      if (cell === "cracked_crumbling") {
+        state.crumbleTimers.set(tileKey(r, c), { row: r, col: c, roundsLeft: 2, target: "void", source: "cracked" });
+        return "cracked";
+      }
+      if (cell === "thin_ice_crumbling") {
+        state.crumbleTimers.set(tileKey(r, c), { row: r, col: c, roundsLeft: 2, target: "ocean", source: "thin_ice" });
+        return "thin_ice";
+      }
+      return cell;
+    }));
+    state.roundCount = 0;
+    state.turnNumber = 1;
+    state.activeSide = "p1";
+    state.winnerId = null;
+    state.busy = false;
+    state.quickStepActive = false;
+    state.quickStepHandIndex = null;
+    state.quickStepDeckIndex = null;
+    state.quickStepQuickDrawHandIndex = null;
+    state.quickStepRecallInfo = null;
+    state.quickDrawHandIndex = null;
+    state.quickDrawFromRecall = null;
+    state.retrievalSource = null;
+    state.returnSelectedIndices = [];
+    state.hasAttackedThisTurn = false;
+    state.activePathAnim = null;
+    state.magnetBeam = null;
+    state.magnetChoice = null;
+    state.hitFx = null;
+    state.hoveredTile = null;
+    state.touchPendingMove = null;
+    state.touchEntityTooltipId = null;
+    state.isPainting = false;
+    state.spawnEditMode = null;
+    state.spawnEditUnitId = null;
+    closeCardModal();
+    closeReactionOverlay();
+    closeStatsModal();
+    hideEntityTooltip();
+    hideCursorTooltip();
+    state.units.p1 = makeEntity("p1", "Player 1", "P1", state.spawns.p1.row, state.spawns.p1.col, state.customStats.p1);
+    state.units.p2 = makeEntity("p2", "Player 2", "P2", state.spawns.p2.row, state.spawns.p2.col, state.customStats.p2);
+    if ((isOnTileType(state.units.p1, "ocean") || isOnTileType(state.units.p1, "ice")) && state.units.p1.stats.mbl > 1) {
+      state.units.p1.mblPenalty = 1;
+      state.units.p1.mblPenaltySource = isOnTileType(state.units.p1, "ice") ? "Ice" : "Ocean";
+    }
+    const p1Gain = earnTurnMp(state.units.p1);
+    beginTurnDownloadBudget(state.units.p1);
+    state.inspectedTile = { row: state.spawns.p1.row, col: state.spawns.p1.col };
+    state.log = [
+      `${state.battlefieldName}: P1 at ${coordLabel(state.spawns.p1.row, state.spawns.p1.col)} (+${formatMp(p1Gain)} MP), P2 at ${coordLabel(state.spawns.p2.row, state.spawns.p2.col)}. Download cards from Deck into Hand!`
+    ];
+    if (isOnTileType(state.units.p1, "lava")) {
+      applyLavaDamage(state.units.p1, "started turn on");
+    }
+    triggerCrumbleAt(state.units.p1.row, state.units.p1.col);
+    renderLog();
+    initUnitSwatches();
+    refreshReachable();
+    syncUI();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Battlefield canvas rendering
+  // ---------------------------------------------------------------------------
+  const canvas = document.getElementById("battlefield-canvas");
+  const ctx = canvas.getContext("2d");
+
+  let canvasScale = 3;
+  let lastCanvasDpr = 0;
+  let lastCanvasMode = "";
+  let canvasCssW = LOGICAL_W * 3;
+  let canvasCssH = LOGICAL_H * 3;
+  let lastProj3D = null;
+  let lastUnitScreen = { p1: null, p2: null };
+
+  function resizeBattlefieldCanvas() {
+    const parent = canvas.parentElement;
+    const rect = parent ? parent.getBoundingClientRect() : { width: 660, height: 600 };
+    const mobile = isMobileViewport();
+    const effectiveW = mobile ? Math.min(rect.width || window.innerWidth, window.innerWidth - 16) : rect.width;
+    const availW = Math.max(240, effectiveW - (mobile ? 18 : 24));
+    const availH = Math.max(240, rect.height - 52);
+    const dpr = window.devicePixelRatio || 1;
+
+    if (state.viewMode === "2d") {
+      if (mobile) {
+        const cssSize = Math.max(240, Math.min(Math.floor(availW), 440));
+        const physScale = Math.max(2, Math.min(8, Math.round((cssSize * dpr) / LOGICAL_W)));
+        if (canvasScale !== physScale || lastCanvasDpr !== dpr || lastCanvasMode !== "2d-m" || canvasCssW !== cssSize || canvas.width !== LOGICAL_W * physScale) {
+          canvasScale = physScale;
+          lastCanvasDpr = dpr;
+          lastCanvasMode = "2d-m";
+          canvasCssW = cssSize;
+          canvasCssH = cssSize;
+          canvas.width = LOGICAL_W * physScale;
+          canvas.height = LOGICAL_H * physScale;
+          canvas.style.width = `${cssSize}px`;
+          canvas.style.height = `${cssSize}px`;
+        }
+      } else {
+        const maxCss = Math.min(availW, Math.max(LOGICAL_W * 2, availH), LOGICAL_W * 3);
+        const physScale = Math.max(1, Math.min(8, Math.floor((maxCss * dpr) / LOGICAL_W)));
+        const cssW = (LOGICAL_W * physScale) / dpr;
+        const cssH = (LOGICAL_H * physScale) / dpr;
+        if (canvasScale !== physScale || lastCanvasDpr !== dpr || lastCanvasMode !== "2d" || canvas.width !== LOGICAL_W * physScale) {
+          canvasScale = physScale;
+          lastCanvasDpr = dpr;
+          lastCanvasMode = "2d";
+          canvasCssW = cssW;
+          canvasCssH = cssH;
+          canvas.width = LOGICAL_W * physScale;
+          canvas.height = LOGICAL_H * physScale;
+          canvas.style.width = `${cssW}px`;
+          canvas.style.height = `${cssH}px`;
+        }
+      }
+    } else {
+      const cw = mobile
+        ? Math.max(260, Math.min(Math.floor(availW), 540))
+        : Math.max(320, Math.min(Math.floor(availW), 760));
+      const ch = mobile
+        ? Math.max(240, Math.min(Math.round(cw * 0.86), 440))
+        : Math.max(320, Math.min(Math.floor(availH), 570));
+      const bw = Math.round(cw * dpr);
+      const bh = Math.round(ch * dpr);
+      const modeTag = state.viewMode + (mobile ? "-m" : "");
+      if (lastCanvasMode !== modeTag || lastCanvasDpr !== dpr || canvas.width !== bw || canvas.height !== bh) {
+        lastCanvasDpr = dpr;
+        lastCanvasMode = modeTag;
+        canvasCssW = cw;
+        canvasCssH = ch;
+        canvas.width = bw;
+        canvas.height = bh;
+        canvas.style.width = `${cw}px`;
+        canvas.style.height = `${ch}px`;
+      }
+    }
+  }
+  resizeBattlefieldCanvas();
+
+  // ---------------------------------------------------------------------------
+  // 3D / Orthographic Angled Battlefield Renderer (45° Side & SE Corner)
+  // ---------------------------------------------------------------------------
+  const S45 = Math.SQRT1_2;
+  const TILE_SIDE_PAL = {
+    concrete: ["#696d75", "#575b63", "#444850"],
+    cracked:  ["#5e626a", "#4c5058", "#3b3e46"],
+    ash:      ["#6d7179", "#595d65", "#464950"],
+    metal:    ["#8896aa", "#647082", "#404a58"],
+    ice:      ["#6bb8f0", "#4694d4", "#296ca8"],
+    thin_ice: ["#5ea8e0", "#3a7eb8", "#205587"],
+    cloud:    ["#d7e3f0", "#adc0d6", "#849cb8"],
+    sand:     ["#d4b572", "#b39350", "#8a6d33"],
+    earth:    ["#753c12", "#582b0a", "#3b1c06"],
+    coal:     ["#2c2f38", "#1f2128", "#131419"],
+    glass:    ["#8ef0cf", "#58c9a5", "#349477"],
+    bounce:   ["#b80d66", "#8a074b", "#590430"],
+    magnet:   ["#636f82", "#424c5c", "#262d38"],
+    circuit:  ["#0e6b1a", "#084b14", "#042a0a"],
+    fan:      ["#5e6470", "#444954", "#2d313a"],
+    dark:     ["#32203d", "#211529", "#130c18"],
+    ocean:    ["#094580", "#063261", "#042347"],
+    mist:     ["#262930", "#1b1d23", "#121418"],
+    lava:     ["#6e1808", "#4a1006", "#2c0803"],
+    training_mat: ["#324e7a", "#213659", "#14223b"]
+  };
+
+  function tileHeight3D(t) {
+    if (t === "void") return 5.5;
+    if (t === "ocean") return 8.4;
+    if (t === "mist" || t === "lava") return 8.8;
+    return 10.5;
+  }
+
+  function makeProjector3D(viewMode, projMode, cw, ch) {
+    const isSE = viewMode === "se";
+    const isPersp = projMode === "persp";
+    const camDist = isSE ? 430 : 390;
+    const spanW = isSE ? 264 : 206;
+    const spanH = isSE ? 206 : 164;
+    const scale = Math.min((cw - 44) / spanW, (ch - 44) / spanH);
+    const cx = cw * 0.5;
+    const cy = ch * (isSE ? 0.515 : 0.538);
+
+    function project(wx, wy, wz = 0) {
+      const u = isSE ? (wx - wy) * S45 : wx;
+      const v = isSE ? (wx + wy) * S45 : wy;
+      const zDepth = v * S45 + wz * S45;
+      const k = isPersp ? (camDist / Math.max(90, camDist - zDepth)) * scale : scale;
+      return { x: cx + u * k, y: cy + (v * S45 - wz * S45) * k, k, v };
+    }
+
+    function unproject(sx, sy, targetZ = 10.5) {
+      const dx = sx - cx, dy = sy - cy;
+      let u, v;
+      if (!isPersp) {
+        u = dx / scale;
+        v = (dy / scale + targetZ * S45) / S45;
+      } else {
+        const a = dy / (camDist * scale);
+        const b = targetZ * S45;
+        const t = (a * (camDist - b) + b) / (1 + a);
+        v = t / S45;
+        const k = (camDist / Math.max(90, camDist - (t + b))) * scale;
+        u = dx / k;
+      }
+      const wx = isSE ? (u + v) * S45 : u;
+      const wy = isSE ? (v - u) * S45 : v;
+      return { wx, wy };
+    }
+
+    return { project, unproject, scale, isSE, isPersp };
+  }
+
+  function fillPoly3D(pts, fill, stroke, lw = 1) {
+    ctx.beginPath();
+    for (let i = 0; i < pts.length; i++) {
+      if (i === 0) ctx.moveTo(pts[i].x, pts[i].y);
+      else ctx.lineTo(pts[i].x, pts[i].y);
+    }
+    ctx.closePath();
+    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+  }
+
+  function octVerts3D(cx, cy, h, cut) {
+    return [
+      [cx - h + cut, cy - h], [cx + h - cut, cy - h],
+      [cx + h, cy - h + cut], [cx + h, cy + h - cut],
+      [cx + h - cut, cy + h], [cx - h + cut, cy + h],
+      [cx - h, cy + h - cut], [cx - h, cy - h + cut]
+    ];
+  }
+
+  function drawTexturedTri3D(img, s0, s1, s2, p0, p1, p2, padPx = 0.85) {
+    ctx.save();
+    // Expand clip triangle slightly outward from centroid to eliminate subpixel anti-aliasing seams between sub-triangles
+    const mx = (p0.x + p1.x + p2.x) / 3, my = (p0.y + p1.y + p2.y) / 3;
+    const exp = (p) => {
+      if (padPx <= 0) return p;
+      const vx = p.x - mx, vy = p.y - my, len = Math.hypot(vx, vy) || 1;
+      return { x: p.x + (vx / len) * padPx, y: p.y + (vy / len) * padPx };
+    };
+    const e0 = exp(p0), e1 = exp(p1), e2 = exp(p2);
+    ctx.beginPath();
+    ctx.moveTo(e0.x, e0.y); ctx.lineTo(e1.x, e1.y); ctx.lineTo(e2.x, e2.y);
+    ctx.closePath();
+    ctx.clip();
+    const du1 = s1.u - s0.u, dv1 = s1.v - s0.v, du2 = s2.u - s0.u, dv2 = s2.v - s0.v;
+    const det = du1 * dv2 - du2 * dv1;
+    if (Math.abs(det) < 1e-6) { ctx.restore(); return; }
+    const dx1 = p1.x - p0.x, dy1 = p1.y - p0.y, dx2 = p2.x - p0.x, dy2 = p2.y - p0.y;
+    const a = (dx1 * dv2 - dx2 * dv1) / det, b = (dy1 * dv2 - dy2 * dv1) / det;
+    const c = (dx2 * du1 - dx1 * du2) / det, d = (dy2 * du1 - dy1 * du2) / det;
+    ctx.transform(a, b, c, d, p0.x - a * s0.u - c * s0.v, p0.y - b * s0.u - d * s0.v);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(img, 0, 0);
+    ctx.restore();
+  }
+
+  function drawTexturedQuad3D(img, imgW, imgH, proj, wx0, wy0, wx1, wy1, wz, subdiv = 3, clipVerts = null) {
+    if (!proj.isPersp) {
+      // Exact single-pass affine mapping in Orthographic mode (zero triangles, zero seams!)
+      const p00 = proj.project(wx0, wy0, wz), p10 = proj.project(wx1, wy0, wz), p01 = proj.project(wx0, wy1, wz);
+      ctx.save();
+      ctx.transform(
+        (p10.x - p00.x) / imgW, (p10.y - p00.y) / imgW,
+        (p01.x - p00.x) / imgH, (p01.y - p00.y) / imgH,
+        p00.x, p00.y
+      );
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(img, 0, 0);
+      ctx.restore();
+      return;
+    }
+    ctx.save();
+    if (clipVerts) {
+      ctx.beginPath();
+      for (let i = 0; i < clipVerts.length; i++) {
+        const cp = proj.project(clipVerts[i][0], clipVerts[i][1], wz);
+        if (i === 0) ctx.moveTo(cp.x, cp.y); else ctx.lineTo(cp.x, cp.y);
+      }
+      ctx.closePath();
+      ctx.clip();
+    }
+    for (let iy = 0; iy < subdiv; iy++) {
+      const ty0 = iy / subdiv, ty1 = (iy + 1) / subdiv;
+      const y0 = wy0 + (wy1 - wy0) * ty0, y1 = wy0 + (wy1 - wy0) * ty1;
+      const v0 = imgH * ty0, v1 = imgH * ty1;
+      for (let ix = 0; ix < subdiv; ix++) {
+        const tx0 = ix / subdiv, tx1 = (ix + 1) / subdiv;
+        const x0 = wx0 + (wx1 - wx0) * tx0, x1 = wx0 + (wx1 - wx0) * tx1;
+        const u0 = imgW * tx0, u1 = imgW * tx1;
+        const p00 = proj.project(x0, y0, wz), p10 = proj.project(x1, y0, wz);
+        const p11 = proj.project(x1, y1, wz), p01 = proj.project(x0, y1, wz);
+        drawTexturedTri3D(img, { u: u0, v: v0 }, { u: u1, v: v0 }, { u: u1, v: v1 }, p00, p10, p11, 0.85);
+        drawTexturedTri3D(img, { u: u0, v: v0 }, { u: u1, v: v1 }, { u: u0, v: v1 }, p00, p11, p01, 0.85);
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawExtrudedSides3D(proj, verts, zBot, zTop, shadeFn, outline = "#080a0e") {
+    const camX = proj.isSE ? 1 : 0, camY = 1;
+    for (let i = 0; i < verts.length; i++) {
+      const a = verts[i], b = verts[(i + 1) % verts.length];
+      const nx = b[1] - a[1], ny = -(b[0] - a[0]);
+      if (nx * camX + ny * camY <= 0.01) continue;
+      const nLen = Math.hypot(nx, ny) || 1;
+      fillPoly3D([
+        proj.project(a[0], a[1], zTop), proj.project(b[0], b[1], zTop),
+        proj.project(b[0], b[1], zBot), proj.project(a[0], a[1], zBot)
+      ], shadeFn(nx / nLen, ny / nLen), outline, 1);
+    }
+  }
+
+  function renderBattlefield3D(idx) {
+    const isP2 = state.activeSide === "p2";
+    const dpr = window.devicePixelRatio || 1;
+    const cw = canvasCssW, ch = canvasCssH;
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cw, ch);
+
+    const proj = makeProjector3D(state.viewMode, state.projMode, cw, ch);
+    lastProj3D = proj;
+
+    const zBase = 2.0, zChassis = 5.5, zHalf = 10.5, zBorder = 10.5;
+    const B = 88;
+    const baseVerts = [[-B, -B], [B, -B], [B, B], [-B, B]];
+
+    // Tight dark underside plinth directly beneath the battlefield (no hovering box)
+    drawExtrudedSides3D(proj, baseVerts, zBase, zChassis, (nx, ny) => (nx > 0.5 ? "#0b0d12" : "#11141b"), "#040508");
+    fillPoly3D(baseVerts.map(([x, y]) => proj.project(x, y, zChassis)), "#050609");
+
+    // Painter-sorted individual Border Wall segments, Half Spaces & Tiles
+    const items = [];
+    const tileWx = (c) => (c - (GRID_SIZE - 1) / 2) * CELL;
+    const tileWy = (r) => (r - (GRID_SIZE - 1) / 2) * CELL;
+
+    // 20 individual trapezoidal border wall pieces tucked snugly between the outer Half Spaces
+    for (let i = 0; i < GRID_SIZE; i++) {
+      const cx = tileWx(i), cy = tileWy(i);
+      // North edge piece (between North Half Spaces, flush against row 0)
+      items.push({
+        kind: "border", wx: cx, wy: -83.8, depth: (proj.isSE ? (cx - 83.8) : -83.8) - 0.05,
+        verts: [[cx - 15.0, -87.4], [cx + 15.0, -87.4], [cx + 8.2, -80.4], [cx - 8.2, -80.4]]
+      });
+      // South edge piece (between South Half Spaces, flush against row 4)
+      items.push({
+        kind: "border", wx: cx, wy: 83.8, depth: (proj.isSE ? (cx + 83.8) : 83.8) + 0.05,
+        verts: [[cx - 8.2, 80.4], [cx + 8.2, 80.4], [cx + 15.0, 87.4], [cx - 15.0, 87.4]]
+      });
+      // West edge piece (between West Half Spaces, flush against col 0)
+      items.push({
+        kind: "border", wx: -83.8, wy: cy, depth: (proj.isSE ? (-83.8 + cy) : cy) - 0.05,
+        verts: [[-87.4, cy - 15.0], [-80.4, cy - 8.2], [-80.4, cy + 8.2], [-87.4, cy + 15.0]]
+      });
+      // East edge piece (between East Half Spaces, flush against col 4)
+      items.push({
+        kind: "border", wx: 83.8, wy: cy, depth: (proj.isSE ? (83.8 + cy) : cy) + 0.05,
+        verts: [[80.4, cy - 8.2], [87.4, cy - 15.0], [87.4, cy + 15.0], [80.4, cy + 8.2]]
+      });
+    }
+
+    for (let hr = 0; hr <= GRID_SIZE; hr++) {
+      for (let hc = 0; hc <= GRID_SIZE; hc++) {
+        const wx = (hc - GRID_SIZE / 2) * CELL, wy = (hr - GRID_SIZE / 2) * CELL;
+        items.push({ kind: "half", hr, hc, wx, wy, depth: (proj.isSE ? (wx + wy) : wy) - 0.02 });
+      }
+    }
+    for (let r = 0; r < GRID_SIZE; r++) {
+      for (let c = 0; c < GRID_SIZE; c++) {
+        const wx = tileWx(c), wy = tileWy(r);
+        items.push({ kind: "tile", r, c, wx, wy, depth: proj.isSE ? (wx + wy) : wy });
+      }
+    }
+    items.sort((a, b) => a.depth - b.depth);
+
+    const cPulse = 0.55 + 0.45 * Math.sin(state.tick * 0.22);
+    const qsNeighbors = state.quickStepActive ? getCardinalNeighbors(state.units[state.activeSide].row, state.units[state.activeSide].col) : [];
+    const qsSet = new Set(qsNeighbors.map((n) => tileKey(n.row, n.col)));
+    const magOptSet = state.magnetChoice ? new Set(state.magnetChoice.options.map((m) => tileKey(m.row, m.col))) : null;
+
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (it.kind === "border") {
+        drawExtrudedSides3D(proj, it.verts, zChassis, zBorder, (nx, ny) => {
+          const l = -nx * 0.45 + ny * 0.55;
+          return l > 0.35 ? "#2c2f36" : l > 0.05 ? "#22252b" : "#181a1f";
+        }, "#07090d");
+        fillPoly3D(it.verts.map(([x, y]) => proj.project(x, y, zBorder)), "#32343a", "#080a0e", 1.0);
+      } else if (it.kind === "half") {
+        if (isHalfSpaceVoid(it.hr, it.hc)) continue;
+        const hR = 8;
+        const dVerts = [
+          [it.wx, it.wy - hR], [it.wx + hR, it.wy], [it.wx, it.wy + hR], [it.wx - hR, it.wy]
+        ];
+        drawExtrudedSides3D(proj, dVerts, zChassis, zHalf, (nx) => (nx > 0 ? "#1b1d22" : "#2b2e35"), "#07090d");
+        drawTexturedQuad3D(sprites.half, HALF_DIAM, HALF_DIAM, proj, it.wx - hR, it.wy - hR, it.wx + hR, it.wy + hR, zHalf, 2, dVerts);
+      } else {
+        const tType = tileAt(it.r, it.c);
+        const k = tileKey(it.r, it.c);
+        const zTop = tileHeight3D(tType);
+        const octV = octVerts3D(it.wx, it.wy, 15.6, 7.6);
+        if (tType !== "void") {
+          const pal = TILE_SIDE_PAL[tType] || TILE_SIDE_PAL.concrete;
+          drawExtrudedSides3D(proj, octV, zChassis, zTop, (nx, ny) => {
+            const l = -nx * 0.45 + ny * 0.55;
+            return l > 0.35 ? pal[0] : l > 0.05 ? pal[1] : pal[2];
+          }, "#090b0f");
+          const crumbling = state.crumbleTimers.has(k);
+          const tileSp = crumbling && tType === "cracked"
+            ? sprites.crackedCrumbling
+            : crumbling && tType === "thin_ice"
+              ? sprites.thinIceCrumbling
+              : getTileSprite(tType, idx);
+          drawTexturedQuad3D(tileSp, CELL, CELL, proj, it.wx - 16, it.wy - 16, it.wx + 16, it.wy + 16, zTop, 3, octV);
+        } else {
+          // Sunken Void abyss pit
+          fillPoly3D(octV.map(([x, y]) => proj.project(x, y, zChassis + 0.05)), "#020305", "#0c0f15", 0.8);
+        }
+
+        // Per-tile highlights mapped onto the tile's top plane
+        const hPts = octVerts3D(it.wx, it.wy, 14.6, 7.2).map(([x, y]) => proj.project(x, y, zTop + 0.15));
+        const crEntry = state.crumbleTimers.get(k);
+        if (crEntry) {
+          fillPoly3D(hPts, null, crEntry.roundsLeft === 1 ? `rgba(255, 78, 92, ${cPulse.toFixed(2)})` : `rgba(255, 196, 64, ${cPulse.toFixed(2)})`, 1.6);
+        }
+
+        if (state.spawnEditMode === "select_tile") {
+          fillPoly3D(hPts, "rgba(255, 196, 56, 0.14)", "rgba(255, 213, 112, 0.55)", 1.1);
+          if (state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c) {
+            fillPoly3D(hPts, "rgba(255, 224, 112, 0.34)", "#ffe070", 2.0);
+          }
+        } else if (state.mapEditorOpen && state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c) {
+          fillPoly3D(hPts, "rgba(255, 196, 56, 0.25)", "#ffd570", 2.0);
+        } else if (state.quickStepActive && qsSet.has(k)) {
+          const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
+          fillPoly3D(hPts, isHov ? "rgba(56, 189, 248, 0.42)" : "rgba(56, 189, 248, 0.24)", isHov ? "#e0f2fe" : "#38bdf8", isHov ? 2.1 : 1.5);
+        } else if (magOptSet && magOptSet.has(k)) {
+          const mPulse = 0.65 + 0.35 * Math.sin(state.tick * 0.2);
+          const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
+          fillPoly3D(hPts, isHov ? "rgba(120, 195, 255, 0.42)" : `rgba(110, 175, 255, ${(0.24 * mPulse).toFixed(2)})`, isHov ? "#ffffff" : "#78c8ff", isHov ? 2.2 : 1.7);
+        } else if (!state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pendingAttack && !state.quickStepActive && !state.magnetChoice) {
+          if (state.reachable.has(k)) {
+            fillPoly3D(hPts, isP2 ? "rgba(255, 68, 88, 0.18)" : "rgba(56, 255, 138, 0.16)", isP2 ? "rgba(255, 96, 114, 0.78)" : "rgba(74, 255, 148, 0.75)", 1.3);
+          }
+          if (state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c) {
+            if (state.reachable.has(k)) {
+              fillPoly3D(hPts, "rgba(255, 224, 112, 0.26)", "#ffe070", 2.0);
+            } else if (tType !== "void") {
+              fillPoly3D(hPts, null, isP2 ? "rgba(255, 200, 206, 0.5)" : "rgba(220, 255, 232, 0.48)", 1.3);
+            }
+          }
+        }
+      }
+    }
+
+    // Crumbling countdown badges (2R / 1R)
+    state.crumbleTimers.forEach((entry) => {
+      const p = proj.project(tileWx(entry.col), tileWy(entry.row) + 9, tileHeight3D(tileAt(entry.row, entry.col)) + 1.5);
+      ctx.save();
+      ctx.font = "bold 10px ui-monospace, SFMono-Regular, Consolas, monospace";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillStyle = "rgba(8, 8, 12, 0.88)";
+      ctx.fillRect(p.x - 11, p.y - 7, 22, 13);
+      ctx.fillStyle = entry.roundsLeft === 1 ? "#ff6b7a" : "#ffd570";
+      ctx.fillText(`${entry.roundsLeft}R`, p.x, p.y);
+      ctx.restore();
+    });
+
+    // Magnet Choice beams
+    if (state.magnetChoice) {
+      const mc = state.magnetChoice, u = state.units[mc.unitId];
+      const uP = proj.project(tileWx(u.col), tileWy(u.row), tileHeight3D(tileAt(u.row, u.col)) + 6);
+      mc.options.forEach((mag) => {
+        const mP = proj.project(tileWx(mag.col), tileWy(mag.row), tileHeight3D("magnet") + 4);
+        ctx.save();
+        ctx.beginPath(); ctx.moveTo(uP.x, uP.y); ctx.lineTo(mP.x, mP.y);
+        ctx.strokeStyle = "rgba(120, 195, 255, 0.88)";
+        ctx.lineWidth = 2.4; ctx.setLineDash([4, 3]); ctx.stroke();
+        ctx.restore();
+      });
+    }
+
+    // Hover move path, magnet preview, Ice/Thin Ice slide preview & MP cost badge
+    if (!state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pendingAttack && !state.quickStepActive && !state.magnetChoice && state.hoveredTile) {
+      const hKey = tileKey(state.hoveredTile.row, state.hoveredTile.col);
+      const entry = state.reachable.get(hKey);
+      if (entry && entry.path && entry.path.length >= 2) {
+        ctx.save();
+        ctx.beginPath();
+        for (let i = 0; i < entry.path.length; i++) {
+          const pt = entry.path[i];
+          const sp = proj.project(tileWx(pt.col), tileWy(pt.row), tileHeight3D(tileAt(pt.row, pt.col)) + 2.5);
+          if (i === 0) ctx.moveTo(sp.x, sp.y); else ctx.lineTo(sp.x, sp.y);
+        }
+        ctx.strokeStyle = "rgba(255, 228, 128, 0.95)";
+        ctx.lineWidth = 2.4; ctx.setLineDash([5, 4]); ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.stroke();
+        ctx.setLineDash([]); ctx.fillStyle = "rgba(255, 228, 128, 0.95)";
+        for (let i = 1; i < entry.path.length; i++) {
+          const pt = entry.path[i];
+          const sp = proj.project(tileWx(pt.col), tileWy(pt.row), tileHeight3D(tileAt(pt.row, pt.col)) + 2.5);
+          ctx.beginPath(); ctx.arc(sp.x, sp.y, i === entry.path.length - 1 ? 3.8 : 2.5, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.restore();
+
+        const destZ = tileHeight3D(tileAt(state.hoveredTile.row, state.hoveredTile.col));
+        const destP = proj.project(tileWx(state.hoveredTile.col), tileWy(state.hoveredTile.row), destZ + 3);
+        const nearMags = findCardinalMagnets(state.hoveredTile.row, state.hoveredTile.col);
+        nearMags.forEach((nm) => {
+          const mp = proj.project(tileWx(nm.col), tileWy(nm.row), tileHeight3D("magnet") + 3);
+          ctx.save(); ctx.beginPath(); ctx.moveTo(destP.x, destP.y); ctx.lineTo(mp.x, mp.y);
+          ctx.strokeStyle = "rgba(255, 110, 140, 0.88)"; ctx.lineWidth = 2.2; ctx.setLineDash([4, 3]); ctx.stroke(); ctx.restore();
+        });
+
+        const hoverType = tileAt(state.hoveredTile.row, state.hoveredTile.col);
+        if (hoverType === "ice" || hoverType === "thin_ice") {
+          const pPrev = entry.path[entry.path.length - 2], pEnd = entry.path[entry.path.length - 1];
+          const sr = pEnd.row + Math.sign(pEnd.row - pPrev.row), sc = pEnd.col + Math.sign(pEnd.col - pPrev.col);
+          if (sr >= 0 && sr < GRID_SIZE && sc >= 0 && sc < GRID_SIZE) {
+            const sp2 = proj.project(tileWx(sc), tileWy(sr), tileHeight3D(tileAt(sr, sc)) + 3);
+            ctx.save(); ctx.beginPath(); ctx.moveTo(destP.x, destP.y); ctx.lineTo(sp2.x, sp2.y);
+            ctx.strokeStyle = "rgba(125, 226, 255, 0.92)"; ctx.lineWidth = 2.4; ctx.setLineDash([4, 3]); ctx.stroke(); ctx.restore();
+          }
+        }
+
+        const badgeP = proj.project(tileWx(state.hoveredTile.col), tileWy(state.hoveredTile.row), destZ + 14);
+        const costText = `${formatMp(entry.costHalf)} MP`;
+        ctx.save();
+        ctx.font = "bold 10px ui-monospace, SFMono-Regular, Consolas, monospace";
+        const tw = ctx.measureText(costText).width + 10;
+        ctx.fillStyle = "rgba(10, 10, 12, 0.92)";
+        ctx.fillRect(badgeP.x - tw / 2, badgeP.y - 8, tw, 15);
+        ctx.strokeStyle = "rgba(255, 224, 112, 0.65)"; ctx.lineWidth = 1;
+        ctx.strokeRect(badgeP.x - tw / 2, badgeP.y - 8, tw, 15);
+        ctx.fillStyle = "#ffe08a"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillText(costText, badgeP.x, badgeP.y);
+        ctx.restore();
+      }
+    }
+
+    // Active Magnet pull plasma beam
+    if (state.magnetBeam) {
+      const b = state.magnetBeam;
+      const pulse = 0.65 + 0.35 * Math.sin(state.tick * 0.45);
+      const p0 = proj.project(tileWx(b.fromCol), tileWy(b.fromRow), 16);
+      const p1 = proj.project(tileWx(b.toCol), tileWy(b.toRow), 16);
+      ctx.save();
+      ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y);
+      ctx.strokeStyle = `rgba(110, 175, 255, ${pulse})`; ctx.lineWidth = 4.5; ctx.stroke();
+      ctx.strokeStyle = `rgba(255, 95, 110, ${pulse})`; ctx.lineWidth = 2.0; ctx.setLineDash([5, 3]); ctx.stroke();
+      ctx.restore();
+    }
+
+    // Spawn markers in Move Spawn Point mode
+    if (state.spawnEditMode !== null) {
+      [["p1", "#8affb8"], ["p2", "#ffa3ad"]].forEach(([uid, col]) => {
+        const sp = state.spawns[uid];
+        const p = proj.project(tileWx(sp.col), tileWy(sp.row) - 9, tileHeight3D(tileAt(sp.row, sp.col)) + 4);
+        ctx.save();
+        ctx.font = "bold 10px ui-monospace, SFMono-Regular, Consolas, monospace";
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillStyle = "rgba(6, 8, 10, 0.88)"; ctx.fillRect(p.x - 10, p.y - 6.5, 20, 13);
+        ctx.fillStyle = col; ctx.fillText(uid === "p1" ? "S1" : "S2", p.x, p.y);
+        ctx.restore();
+      });
+    }
+
+    // Units (3D Full Cyber-Fighter Sprites: Front Idle, Back Idle, and Same-Space Wario Shoulder-Bash Clash)
+    const shared = areSharingSpace() && !state.activePathAnim;
+    lastUnitScreen = { p1: null, p2: null };
+
+    if (shared) {
+      const u = state.units.p1;
+      const zFloor = tileHeight3D(tileAt(u.row, u.col));
+      const ground = proj.project(tileWx(u.col), tileWy(u.row), zFloor + 0.25);
+      const pxScale = ground.k * 0.8333;
+      const w = CHAR_W * pxScale, h = CHAR_H * pxScale;
+      const shove = state.animate
+        ? (CLASH_SHOVE_TL[Math.floor(state.tick / CLASH_SHOVE_BEAT) % CLASH_SHOVE_TL.length] - 0.5)
+        : 0;
+      const cx = ground.x + shove * pxScale;
+      const fy = ground.y + 1.5 * pxScale;
+
+      // Shared ground contact shadow + dual-color energy aura
+      ctx.save();
+      ctx.fillStyle = "rgba(3, 6, 12, 0.64)";
+      ctx.beginPath();
+      ctx.ellipse(cx, fy + 0.9 * pxScale, 20.5 * pxScale, 5.2 * pxScale, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const g1 = ctx.createRadialGradient(cx - 9 * pxScale, fy, 1, cx - 9 * pxScale, fy, 14 * pxScale);
+      g1.addColorStop(0, CHAR_PALETTES[P1_PAL_KEY].glowCss); g1.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = g1;
+      ctx.beginPath(); ctx.ellipse(cx - 9 * pxScale, fy, 14 * pxScale, 5.4 * pxScale, 0, 0, Math.PI * 2); ctx.fill();
+
+      const g2 = ctx.createRadialGradient(cx + 9 * pxScale, fy, 1, cx + 9 * pxScale, fy, 14 * pxScale);
+      g2.addColorStop(0, CHAR_PALETTES[P2_PAL_KEY].glowCss); g2.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = g2;
+      ctx.beginPath(); ctx.ellipse(cx + 9 * pxScale, fy, 14 * pxScale, 5.4 * pxScale, 0, 0, Math.PI * 2); ctx.fill();
+
+      // Active unit / Spawn select ground ring
+      if (state.spawnEditMode === "select_unit") {
+        const pulse = 0.6 + 0.4 * Math.sin(state.tick * 0.18);
+        ctx.beginPath(); ctx.ellipse(cx, fy + 0.5, 22 * pxScale, 6.6 * pxScale, 0, 0, Math.PI * 2);
+        ctx.lineWidth = 2.2; ctx.strokeStyle = `rgba(255, 224, 112, ${pulse.toFixed(2)})`; ctx.stroke();
+      } else if (!state.winnerId) {
+        const pulse = 0.55 + 0.35 * Math.sin(state.tick * 0.12);
+        const rxA = state.activeSide === "p1" ? (cx - 9.5 * pxScale) : (cx + 9.5 * pxScale);
+        ctx.beginPath(); ctx.ellipse(rxA, fy + 0.5, 11.5 * pxScale, 4.4 * pxScale, 0, 0, Math.PI * 2);
+        ctx.lineWidth = 1.9;
+        ctx.strokeStyle = isP2 ? `rgba(255, 100, 118, ${pulse})` : `rgba(74, 255, 148, ${pulse})`;
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      const drawY = Math.round(fy - 39.0 * pxScale);
+      const p1X = Math.round(cx - 35.0 * pxScale);
+      const p2X = Math.round(cx - 1.0 * pxScale);
+
+      // Brace for Impact shield aura on either clashing fighter
+      [["p1", cx - 10 * pxScale], ["p2", cx + 10 * pxScale]].forEach(([uid, bx]) => {
+        if (state.units[uid].defenseBuff > 0) {
+          const shPulse = 0.65 + 0.3 * Math.sin(state.tick * 0.14);
+          ctx.save();
+          ctx.beginPath(); ctx.ellipse(bx, fy - 19 * pxScale, 12 * pxScale, 19 * pxScale, 0, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(148, 163, 184, ${(0.22 * shPulse).toFixed(2)})`; ctx.fill();
+          ctx.lineWidth = 1.8; ctx.strokeStyle = `rgba(226, 232, 240, ${shPulse.toFixed(2)})`; ctx.stroke();
+          ctx.restore();
+        }
+      });
+
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(sprites.fighters.p1.clash.r, p1X, drawY, Math.round(w), Math.round(h));
+      ctx.drawImage(sprites.fighters.p2.clash.l, p2X, drawY, Math.round(w), Math.round(h));
+      ctx.restore();
+
+      // Pixel-art friction sparks crackling right along the locked shoulder seam
+      const sparkStep = state.animate ? Math.floor(state.tick / 5) : 0;
+      drawClashSparks(ctx, cx, drawY + 17.5 * pxScale, Math.max(1, Math.round(pxScale)), P1_PAL_KEY, P2_PAL_KEY, sparkStep);
+
+      lastUnitScreen.p1 = { x: cx - 11 * pxScale, y: fy - 19 * pxScale, r: 13.5 * pxScale };
+      lastUnitScreen.p2 = { x: cx + 11 * pxScale, y: fy - 19 * pxScale, r: 13.5 * pxScale };
+    } else {
+      const unitRenderList = ["p1", "p2"].map((uid) => {
+        const anim = state.activePathAnim;
+        let colF, rowF, zFloor, moveTarget = null;
+        if (anim && anim.unitId === uid) {
+          const a = anim.path[anim.segIdx], b = anim.path[anim.segIdx + 1], t = anim.progress;
+          const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+          colF = a.col + (b.col - a.col) * ease;
+          rowF = a.row + (b.row - a.row) * ease;
+          zFloor = tileHeight3D(tileAt(a.row, a.col)) * (1 - ease) + tileHeight3D(tileAt(b.row, b.col)) * ease;
+          moveTarget = { col: b.col, row: b.row };
+        } else {
+          const u = state.units[uid];
+          colF = u.col; rowF = u.row;
+          zFloor = tileHeight3D(tileAt(u.row, u.col));
+        }
+        const wx = tileWx(colF), wy = tileWy(rowF);
+        return { uid, wx, wy, zFloor, moveTarget, depth: proj.isSE ? (wx + wy) : wy };
+      }).sort((a, b) => a.depth - b.depth);
+
+      const unitMap3D = {};
+      unitRenderList.forEach((ur) => { unitMap3D[ur.uid] = ur; });
+
+      for (let i = 0; i < unitRenderList.length; i++) {
+        const ur = unitRenderList[i];
+        const palKey = ur.uid === "p1" ? P1_PAL_KEY : P2_PAL_KEY;
+        const ground = proj.project(ur.wx, ur.wy, ur.zFloor + 0.25);
+        const pxScale = ground.k * 0.8333;
+        const fy = ground.y + 1.2 * pxScale;
+
+        // Screen-space facing toward movement target (when moving) or opponent (when idle)
+        let tgtWx, tgtWy;
+        if (ur.moveTarget) {
+          tgtWx = tileWx(ur.moveTarget.col);
+          tgtWy = tileWy(ur.moveTarget.row);
+        } else {
+          const opp = unitMap3D[opponentIdOf(ur.uid)];
+          tgtWx = opp.wx; tgtWy = opp.wy;
+        }
+        const tgtP = proj.project(tgtWx, tgtWy, ur.zFloor + 0.25);
+        const sdx = tgtP.x - ground.x;
+        const sdy = tgtP.y - ground.y;
+        const useBack = sdy < -4;
+        const flipX = Math.abs(sdx) > 4 ? (sdx < 0) : (ur.uid === "p2");
+
+        // Contact drop shadow + neon ground aura
+        ctx.save();
+        ctx.fillStyle = "rgba(3, 6, 12, 0.58)";
+        ctx.beginPath();
+        ctx.ellipse(ground.x, fy + 0.8 * pxScale, 12.6 * pxScale, 4.2 * pxScale, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        const g = ctx.createRadialGradient(ground.x, fy, 1, ground.x, fy, 14 * pxScale);
+        g.addColorStop(0, CHAR_PALETTES[palKey].glowCss); g.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.ellipse(ground.x, fy, 14 * pxScale, 5.0 * pxScale, 0, 0, Math.PI * 2); ctx.fill();
+
+        // Active unit / Spawn select ground ring
+        if (state.spawnEditMode === "select_unit") {
+          const pulse = 0.6 + 0.4 * Math.sin(state.tick * 0.18);
+          ctx.beginPath(); ctx.ellipse(ground.x, fy + 0.4, 15.2 * pxScale, 5.6 * pxScale, 0, 0, Math.PI * 2);
+          ctx.lineWidth = 2.2; ctx.strokeStyle = `rgba(255, 224, 112, ${pulse.toFixed(2)})`; ctx.stroke();
+        } else if (!state.activePathAnim && !state.winnerId && ur.uid === state.activeSide) {
+          const pulse = 0.55 + 0.35 * Math.sin(state.tick * 0.12);
+          ctx.beginPath(); ctx.ellipse(ground.x, fy + 0.4, 14.5 * pxScale, 5.2 * pxScale, 0, 0, Math.PI * 2);
+          ctx.lineWidth = 1.9;
+          ctx.strokeStyle = isP2 ? `rgba(255, 100, 118, ${pulse})` : `rgba(74, 255, 148, ${pulse})`;
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Brace for Impact shield aura around fighter torso
+        if (state.units[ur.uid].defenseBuff > 0) {
+          const shPulse = 0.65 + 0.3 * Math.sin(state.tick * 0.14);
+          ctx.save();
+          ctx.beginPath(); ctx.ellipse(ground.x, fy - 19 * pxScale, 13 * pxScale, 19.5 * pxScale, 0, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(148, 163, 184, ${(0.22 * shPulse).toFixed(2)})`; ctx.fill();
+          ctx.lineWidth = 1.8; ctx.strokeStyle = `rgba(226, 232, 240, ${shPulse.toFixed(2)})`; ctx.stroke();
+          ctx.restore();
+        }
+
+        const fOffset = ur.uid === "p2" ? 82 : 0;
+        const fIdx = state.animate ? CHAR_IDLE_TL[Math.floor(((state.tick + fOffset) % CHAR_IDLE_TOTAL) / CHAR_IDLE_BEAT)] : 0;
+        const fSet = sprites.fighters[ur.uid];
+        const spImg = (useBack ? fSet.back[fIdx] : fSet.front[fIdx])[flipX ? "l" : "r"];
+        const w = Math.round(CHAR_W * pxScale), h = Math.round(CHAR_H * pxScale);
+        const dx = Math.round(ground.x - (CHAR_W * 0.52) * pxScale);
+        const dy = Math.round(fy - 39.0 * pxScale);
+
+        ctx.save();
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(spImg, dx, dy, w, h);
+        ctx.restore();
+
+        lastUnitScreen[ur.uid] = { x: ground.x, y: fy - 19 * pxScale, r: 14.5 * pxScale };
+      }
+    }
+
+    // Floating hit / damage / slide / lava / abyss VFX
+    if (state.hitFx) {
+      const fx = state.hitFx;
+      const prog = 1 - fx.framesLeft / fx.maxFrames;
+      const baseZ = tileHeight3D(tileAt(fx.row, fx.col));
+      const p = proj.project(tileWx(fx.col), tileWy(fx.row), baseZ + 12);
+      if (prog < 0.45) {
+        const a = 1 - prog / 0.45;
+        ctx.save();
+        ctx.beginPath(); ctx.arc(p.x, p.y, (4 + prog * 26) * p.k, 0, Math.PI * 2);
+        const fillCol = fx.fxType === "counter" ? `rgba(74,255,170,${(0.55 * a).toFixed(2)})`
+          : fx.fxType === "dodge" ? `rgba(56,189,248,${(0.5 * a).toFixed(2)})`
+          : fx.fxType === "block" ? `rgba(203,213,225,${(0.5 * a).toFixed(2)})`
+          : fx.fxType === "abyss" ? `rgba(168,85,247,${(0.58 * a).toFixed(2)})`
+          : fx.fxType === "lava" ? `rgba(255,106,26,${(0.58 * a).toFixed(2)})`
+          : `rgba(255,215,70,${(0.55 * a).toFixed(2)})`;
+        ctx.fillStyle = fillCol; ctx.fill();
+        ctx.lineWidth = 2; ctx.strokeStyle = "rgba(255,255,255," + (0.85 * a).toFixed(2) + ")"; ctx.stroke();
+        ctx.restore();
+      }
+      const floatY = p.y - 12 - prog * 28;
+      const textAlpha = prog > 0.7 ? Math.max(0, 1 - (prog - 0.7) / 0.3) : 1;
+      const label = fx.text || `-${fx.dmg}`;
+      ctx.save();
+      ctx.font = "bold 13px ui-monospace, SFMono-Regular, Consolas, monospace";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillStyle = `rgba(10, 6, 0, ${(0.92 * textAlpha).toFixed(2)})`;
+      ctx.fillText(label, p.x + 1.2, floatY + 1.2);
+      ctx.fillStyle = fx.fxType === "counter" ? `rgba(120,255,196,${textAlpha.toFixed(2)})`
+        : fx.fxType === "dodge" ? `rgba(125,211,252,${textAlpha.toFixed(2)})`
+        : fx.fxType === "block" ? `rgba(226,232,240,${textAlpha.toFixed(2)})`
+        : fx.fxType === "abyss" ? `rgba(216,180,254,${textAlpha.toFixed(2)})`
+        : fx.fxType === "lava" ? `rgba(255,160,72,${textAlpha.toFixed(2)})`
+        : `rgba(255,224,92,${textAlpha.toFixed(2)})`;
+      ctx.fillText(label, p.x, floatY);
+      ctx.restore();
+      fx.framesLeft--;
+      if (fx.framesLeft <= 0) state.hitFx = null;
+    }
+
+    // Coordinate labels along outer 3D edges
+    if (state.showCoords) {
+      ctx.save();
+      ctx.font = "bold 12px ui-monospace, SFMono-Regular, Consolas, monospace";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillStyle = isP2 ? "#ffa8b2" : "#9effc2";
+      ctx.shadowColor = "rgba(0,0,0,0.9)"; ctx.shadowBlur = 4;
+      for (let c = 0; c < GRID_SIZE; c++) {
+        const p = proj.project(tileWx(c), -B - 13, 10.5);
+        ctx.fillText(COLS[c], p.x, p.y);
+      }
+      for (let r = 0; r < GRID_SIZE; r++) {
+        const p = proj.project(-B - 14, tileWy(r), 10.5);
+        ctx.fillText(ROWS[r], p.x, p.y);
+      }
+      if (proj.isSE) {
+        const pe5 = proj.project(B + 14, B + 14, zBase);
+        ctx.font = "bold 10px ui-monospace, SFMono-Regular, Consolas, monospace";
+        ctx.fillText("SE (E5)", pe5.x, Math.min(ch - 10, pe5.y + 8));
+      }
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  function drawOctagonPath(c, cx, cy, half, cut) {
+    c.beginPath();
+    c.moveTo(cx - half + cut, cy - half);
+    c.lineTo(cx + half - cut, cy - half);
+    c.lineTo(cx + half, cy - half + cut);
+    c.lineTo(cx + half, cy + half - cut);
+    c.lineTo(cx + half - cut, cy + half);
+    c.lineTo(cx - half + cut, cy + half);
+    c.lineTo(cx - half, cy + half - cut);
+    c.lineTo(cx - half, cy - half + cut);
+    c.closePath();
+  }
+
+  function drawMovePath(path, strokeColor) {
+    if (!path || path.length < 2) return;
+    ctx.save();
+    ctx.beginPath();
+    for (let i = 0; i < path.length; i++) {
+      const px = ORIGIN_X + path[i].col * CELL + CELL / 2;
+      const py = ORIGIN_Y + path[i].row * CELL + CELL / 2;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.strokeStyle = strokeColor;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([3, 2.5]);
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.stroke();
+
+    ctx.setLineDash([]);
+    ctx.fillStyle = strokeColor;
+    for (let i = 1; i < path.length; i++) {
+      const px = ORIGIN_X + path[i].col * CELL + CELL / 2;
+      const py = ORIGIN_Y + path[i].row * CELL + CELL / 2;
+      ctx.beginPath();
+      ctx.arc(px, py, i === path.length - 1 ? 2.6 : 1.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function renderBattlefield() {
+    const idx = {
+      lava:    state.animate ? Math.floor(state.tick / 14) % LAVA_FRAMES : 0,
+      coal:    state.animate ? Math.floor(state.tick / 15) % COAL_FRAMES : 0,
+      circuit: state.animate ? Math.floor(state.tick / 8)  % CIRCUIT_FRAMES : 0,
+      magnet:  state.animate ? Math.floor(state.tick / 4)  % MAGNET_FRAMES : 0,
+      ocean:   state.animate ? Math.floor(state.tick / 9)  % OCEAN_FRAMES : 0,
+      mist:    state.animate ? Math.floor(state.tick / 9)  % MIST_FRAMES : 0,
+      fan:     state.animate ? Math.floor(state.tick / 4)  % FAN_FRAMES : 0,
+      dark:    state.animate ? Math.floor(state.tick / 5)  % DARK_FRAMES : 0,
+      cloud:   state.animate ? Math.floor(state.tick / 16) % CLOUD_FRAMES : 0,
+      sand:    state.animate ? Math.floor(state.tick / 9)  % SAND_FRAMES : 0,
+      earth:   state.animate ? Math.floor(state.tick / 7)  % EARTH_FRAMES : 0
+    };
+    if (state.viewMode !== "2d") {
+      renderBattlefield3D(idx);
+      return;
+    }
+    lastProj3D = null;
+    const isP2 = state.activeSide === "p2";
+    ctx.save();
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.imageSmoothingEnabled = false;
+    ctx.scale(canvasScale, canvasScale);
+
+    if (state.showCoords) {
+      ctx.fillStyle = isP2 ? "#ffa8b2" : "#9effc2";
+      ctx.font = "bold 9.5px ui-monospace, SFMono-Regular, Consolas, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const lblPos = (BOARD_PAD - 2) / 2;
+      for (let c = 0; c < GRID_SIZE; c++) ctx.fillText(COLS[c], ORIGIN_X + c * CELL + CELL / 2, lblPos);
+      for (let r = 0; r < GRID_SIZE; r++) ctx.fillText(ROWS[r], lblPos, ORIGIN_Y + r * CELL + CELL / 2);
+    }
+
+    ctx.drawImage(sprites.boardFrame, ORIGIN_X - HALF_OVERHANG - 2, ORIGIN_Y - HALF_OVERHANG - 2);
+
+    for (let hr = 0; hr <= GRID_SIZE; hr++) {
+      for (let hc = 0; hc <= GRID_SIZE; hc++) {
+        ctx.drawImage(isHalfSpaceVoid(hr, hc) ? sprites.voidHalf : sprites.half, ORIGIN_X + hc * CELL - HALF_DIAM / 2, ORIGIN_Y + hr * CELL - HALF_DIAM / 2);
+      }
+    }
+
+    for (let r = 0; r < GRID_SIZE; r++) {
+      for (let c = 0; c < GRID_SIZE; c++) {
+        const tType = tileAt(r, c);
+        const crumbling = state.crumbleTimers.has(tileKey(r, c));
+        const tileSp = crumbling && tType === "cracked"
+          ? sprites.crackedCrumbling
+          : crumbling && tType === "thin_ice"
+            ? sprites.thinIceCrumbling
+            : getTileSprite(tType, idx);
+        ctx.drawImage(tileSp, ORIGIN_X + c * CELL, ORIGIN_Y + r * CELL);
+      }
+    }
+
+    // Crumbling Cracked / Thin Ice countdown badges
+    if (state.crumbleTimers.size > 0) {
+      const cPulse = 0.55 + 0.45 * Math.sin(state.tick * 0.22);
+      state.crumbleTimers.forEach((entry) => {
+        const cx = ORIGIN_X + entry.col * CELL + CELL / 2;
+        const cy = ORIGIN_Y + entry.row * CELL + CELL / 2;
+        drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.4, 7.8);
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = entry.roundsLeft === 1
+          ? `rgba(255, 78, 92, ${cPulse.toFixed(2)})`
+          : `rgba(255, 196, 64, ${cPulse.toFixed(2)})`;
+        ctx.stroke();
+
+        ctx.save();
+        ctx.font = "bold 7px ui-monospace, SFMono-Regular, Consolas, monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        const bx = cx, by = ORIGIN_Y + entry.row * CELL + 26.5;
+        ctx.fillStyle = "rgba(8, 8, 12, 0.88)";
+        ctx.fillRect(bx - 7, by - 4, 14, 7.5);
+        ctx.fillStyle = entry.roundsLeft === 1 ? "#ff6b7a" : "#ffd570";
+        ctx.fillText(`${entry.roundsLeft}R`, bx, by);
+        ctx.restore();
+      });
+    }
+
+    // Admin Mode overlays: Map Editor hover brush OR Move Spawn Point indicators
+    if (state.spawnEditMode === "select_tile") {
+      for (let r = 0; r < GRID_SIZE; r++) {
+        for (let c = 0; c < GRID_SIZE; c++) {
+          const cx = ORIGIN_X + c * CELL + CELL / 2;
+          const cy = ORIGIN_Y + r * CELL + CELL / 2;
+          drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.2, 7.8);
+          ctx.fillStyle = "rgba(255, 213, 112, 0.14)";
+          ctx.fill();
+          ctx.lineWidth = 1.1;
+          ctx.strokeStyle = "rgba(255, 213, 112, 0.72)";
+          ctx.stroke();
+        }
+      }
+      if (state.hoveredTile) {
+        const cx = ORIGIN_X + state.hoveredTile.col * CELL + CELL / 2;
+        const cy = ORIGIN_Y + state.hoveredTile.row * CELL + CELL / 2;
+        drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.0, 7.8);
+        ctx.fillStyle = "rgba(255, 224, 112, 0.34)";
+        ctx.fill();
+        ctx.lineWidth = 1.8;
+        ctx.strokeStyle = "#ffe070";
+        ctx.stroke();
+      }
+    } else if (state.mapEditorOpen && !isAnyModalOpen() && state.hoveredTile) {
+      const cx = ORIGIN_X + state.hoveredTile.col * CELL + CELL / 2;
+      const cy = ORIGIN_Y + state.hoveredTile.row * CELL + CELL / 2;
+      drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.0, 7.8);
+      ctx.fillStyle = "rgba(255, 213, 112, 0.22)";
+      ctx.fill();
+      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = "#ffe070";
+      ctx.stroke();
+    } else if (state.quickStepActive && !state.busy && !state.winnerId) {
+      const au = state.units[state.activeSide];
+      getCardinalNeighbors(au.row, au.col).forEach((n) => {
+        const cx = ORIGIN_X + n.col * CELL + CELL / 2;
+        const cy = ORIGIN_Y + n.row * CELL + CELL / 2;
+        drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.2, 7.8);
+        ctx.fillStyle = "rgba(34, 211, 238, 0.24)";
+        ctx.fill();
+        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = "#67e8f9";
+        ctx.stroke();
+      });
+    } else if (state.magnetChoice) {
+      const mc = state.magnetChoice;
+      const u = state.units[mc.unitId];
+      const ucx = ORIGIN_X + u.col * CELL + CELL / 2;
+      const ucy = ORIGIN_Y + u.row * CELL + CELL / 2;
+      const pulse = 0.65 + 0.35 * Math.sin(state.tick * 0.25);
+      mc.options.forEach((m) => {
+        const mcx = ORIGIN_X + m.col * CELL + CELL / 2;
+        const mcy = ORIGIN_Y + m.row * CELL + CELL / 2;
+        const isHov = state.hoveredTile && state.hoveredTile.row === m.row && state.hoveredTile.col === m.col;
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(ucx, ucy);
+        ctx.lineTo(mcx, mcy);
+        ctx.strokeStyle = isHov ? "#ffe070" : `rgba(110, 185, 255, ${pulse.toFixed(2)})`;
+        ctx.lineWidth = isHov ? 2.4 : 1.7;
+        ctx.setLineDash([2.5, 2]);
+        ctx.stroke();
+        ctx.restore();
+
+        drawOctagonPath(ctx, mcx, mcy, CELL / 2 - 1.0, 7.8);
+        ctx.fillStyle = isHov ? "rgba(255, 224, 112, 0.36)" : `rgba(255, 95, 130, ${(0.22 * pulse).toFixed(2)})`;
+        ctx.fill();
+        ctx.lineWidth = isHov ? 2.0 : 1.5;
+        ctx.strokeStyle = isHov ? "#ffe070" : "#ff6b8b";
+        ctx.stroke();
+      });
+    } else if (!state.busy && !state.winnerId && state.reachable.size > 0) {
+      state.reachable.forEach((entry) => {
+        const cx = ORIGIN_X + entry.col * CELL + CELL / 2;
+        const cy = ORIGIN_Y + entry.row * CELL + CELL / 2;
+        drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.2, 7.8);
+        ctx.fillStyle = isP2 ? "rgba(255, 68, 88, 0.18)" : "rgba(56, 255, 138, 0.16)";
+        ctx.fill();
+        ctx.lineWidth = 1.1;
+        ctx.strokeStyle = isP2 ? "rgba(255, 96, 114, 0.75)" : "rgba(74, 255, 148, 0.72)";
+        ctx.stroke();
+      });
+    }
+
+    // Hover path preview (normal gameplay mode only)
+    if (!state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && state.hoveredTile) {
+      const hKey = tileKey(state.hoveredTile.row, state.hoveredTile.col);
+      const entry = state.reachable.get(hKey);
+      const cx = ORIGIN_X + state.hoveredTile.col * CELL + CELL / 2;
+      const cy = ORIGIN_Y + state.hoveredTile.row * CELL + CELL / 2;
+
+      if (entry) {
+        drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.0, 7.8);
+        ctx.fillStyle = "rgba(255, 224, 112, 0.24)";
+        ctx.fill();
+        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = "#ffe070";
+        ctx.stroke();
+
+        drawMovePath(entry.path, "rgba(255, 228, 128, 0.94)");
+
+        const nearMags = findCardinalMagnets(state.hoveredTile.row, state.hoveredTile.col);
+        nearMags.forEach((nearMag) => {
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(ORIGIN_X + nearMag.col * CELL + 16, ORIGIN_Y + nearMag.row * CELL + 16);
+          ctx.strokeStyle = "rgba(255, 110, 140, 0.85)";
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([2, 2]);
+          ctx.stroke();
+          ctx.restore();
+        });
+
+        // Ice / Thin Ice slide preview arrow showing 1-space continuation on end turn
+        const hoverType = tileAt(state.hoveredTile.row, state.hoveredTile.col);
+        if ((hoverType === "ice" || hoverType === "thin_ice") && entry.path.length >= 2) {
+          const pPrev = entry.path[entry.path.length - 2];
+          const pEnd = entry.path[entry.path.length - 1];
+          const sdr = Math.sign(pEnd.row - pPrev.row);
+          const sdc = Math.sign(pEnd.col - pPrev.col);
+          const sr = pEnd.row + sdr;
+          const sc = pEnd.col + sdc;
+          if (sr >= 0 && sr < GRID_SIZE && sc >= 0 && sc < GRID_SIZE) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.moveTo(cx, cy);
+            ctx.lineTo(ORIGIN_X + sc * CELL + 16, ORIGIN_Y + sr * CELL + 16);
+            ctx.strokeStyle = "rgba(125, 226, 255, 0.9)";
+            ctx.lineWidth = 1.6;
+            ctx.setLineDash([2.5, 2]);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+
+        const costText = `${formatMp(entry.costHalf)}`;
+        ctx.font = "bold 8px ui-monospace, SFMono-Regular, Consolas, monospace";
+        const tw = ctx.measureText(costText).width + 6;
+        ctx.fillStyle = "rgba(10, 10, 12, 0.9)";
+        ctx.fillRect(cx - tw / 2, cy - 13.5, tw, 9.5);
+        ctx.fillStyle = "#ffe08a";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(costText, cx, cy - 8.5);
+      } else if (tileAt(state.hoveredTile.row, state.hoveredTile.col) !== "void") {
+        drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.0, 7.8);
+        ctx.lineWidth = 1.1;
+        ctx.strokeStyle = isP2 ? "rgba(255, 200, 206, 0.48)" : "rgba(220, 255, 232, 0.45)";
+        ctx.stroke();
+      }
+    }
+
+    // Magnet pull beam
+    if (state.magnetBeam) {
+      const b = state.magnetBeam;
+      const pulse = 0.65 + 0.35 * Math.sin(state.tick * 0.45);
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(ORIGIN_X + b.fromCol * CELL + 16, ORIGIN_Y + b.fromRow * CELL + 16);
+      ctx.lineTo(ORIGIN_X + b.toCol * CELL + 16, ORIGIN_Y + b.toRow * CELL + 16);
+      ctx.strokeStyle = `rgba(110, 175, 255, ${pulse})`;
+      ctx.lineWidth = 3.2;
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(255, 95, 110, ${pulse})`;
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([3, 2]);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Spawn markers when moving spawn points
+    if (state.spawnEditMode !== null) {
+      [["p1", "#8affb8"], ["p2", "#ffa3ad"]].forEach(([uid, col]) => {
+        const sp = state.spawns[uid];
+        const sx = ORIGIN_X + sp.col * CELL + CELL / 2;
+        const sy = ORIGIN_Y + sp.row * CELL + 5.5;
+        ctx.save();
+        ctx.font = "bold 6.5px ui-monospace, SFMono-Regular, Consolas, monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "rgba(6, 8, 10, 0.85)";
+        ctx.fillRect(sx - 6.5, sy - 3.8, 13, 7.4);
+        ctx.fillStyle = col;
+        ctx.fillText(uid === "p1" ? "S1" : "S2", sx, sy);
+        ctx.restore();
+      });
+    }
+
+    // Active unit pulse ring (or pulsing gold rings on selectable units in Move Spawn Point Step 1)
+    if (state.spawnEditMode === "select_unit") {
+      const pulse = 0.6 + 0.4 * Math.sin(state.tick * 0.18);
+      ["p1", "p2"].forEach((uid) => {
+        const pos = getUnitDrawPos(uid);
+        ctx.beginPath();
+        ctx.arc(pos.x + 16, pos.y + 16, pos.shared ? 9.8 : 11.4, 0, Math.PI * 2);
+        ctx.lineWidth = 1.9;
+        ctx.strokeStyle = `rgba(255, 224, 112, ${pulse.toFixed(2)})`;
+        ctx.stroke();
+      });
+    } else if (!state.activePathAnim && !state.winnerId) {
+      const activePos = getUnitDrawPos(state.activeSide);
+      const pulse = 0.55 + 0.35 * Math.sin(state.tick * 0.12);
+      ctx.beginPath();
+      ctx.arc(activePos.x + 16, activePos.y + 16, activePos.shared ? 9.4 : 11.0, 0, Math.PI * 2);
+      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = isP2 ? `rgba(255, 100, 118, ${pulse})` : `rgba(74, 255, 148, ${pulse})`;
+      ctx.stroke();
+    }
+
+    // Draw P1 & P2 Full-Size Front-Facing Helmet Icons (clash head-to-head with sparks when sharing a space!)
+    const p1Pos = getUnitDrawPos("p1");
+    const p2Pos = getUnitDrawPos("p2");
+
+    // Subtle ground shadows + Brace for Impact shield aura
+    [["p1", p1Pos], ["p2", p2Pos]].forEach(([uid, pos]) => {
+      ctx.save();
+      ctx.fillStyle = "rgba(0, 0, 0, 0.42)";
+      ctx.beginPath();
+      ctx.ellipse(pos.x + 16, pos.y + 24.5, 7.6, 2.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      if (state.units[uid].defenseBuff > 0) {
+        const shPulse = 0.65 + 0.3 * Math.sin(state.tick * 0.14);
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(pos.x + 16, pos.y + 16, pos.shared ? 9.2 : 10.6, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(148, 163, 184, ${(0.22 * shPulse).toFixed(2)})`;
+        ctx.fill();
+        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = `rgba(226, 232, 240, ${shPulse.toFixed(2)})`;
+        ctx.stroke();
+        ctx.restore();
+      }
+    });
+
+    const hIdx1 = state.animate ? Math.floor(state.tick / 10) % HELMET_FRAMES : 0;
+    const hIdx2 = state.animate ? Math.floor((state.tick + 32) / 10) % HELMET_FRAMES : 0;
+    ctx.drawImage(sprites.p2HelmetFrames[hIdx2], Math.round(p2Pos.x), Math.round(p2Pos.y));
+    ctx.drawImage(sprites.p1HelmetFrames[hIdx1], Math.round(p1Pos.x), Math.round(p1Pos.y));
+
+    if (p1Pos.shared) {
+      const seamX = (p1Pos.x + p2Pos.x) * 0.5 + 16;
+      const seamY = p1Pos.y + 16;
+      const sparkStep = state.animate ? Math.floor(state.tick / 5) : 0;
+      drawClashSparks(ctx, seamX, seamY, 1.05, P1_PAL_KEY, P2_PAL_KEY, sparkStep);
+    }
+
+    // Strike / Counter / Dodge / Block VFX
+    if (state.hitFx) {
+      const fx = state.hitFx;
+      const prog = 1 - fx.framesLeft / fx.maxFrames;
+      const cx = ORIGIN_X + fx.col * CELL + 16;
+      const cy = ORIGIN_Y + fx.row * CELL + 16;
+
+      if (prog < 0.45) {
+        const a = 1 - prog / 0.45;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, 4 + prog * 26, 0, Math.PI * 2);
+        const fillCol = fx.fxType === "counter"
+          ? `rgba(74, 255, 170, ${(0.55 * a).toFixed(2)})`
+          : fx.fxType === "dodge"
+            ? `rgba(56, 189, 248, ${(0.5 * a).toFixed(2)})`
+            : fx.fxType === "block"
+              ? `rgba(203, 213, 225, ${(0.5 * a).toFixed(2)})`
+              : fx.fxType === "abyss"
+                ? `rgba(168, 85, 247, ${(0.58 * a).toFixed(2)})`
+                : fx.fxType === "lava"
+                  ? `rgba(255, 106, 26, ${(0.58 * a).toFixed(2)})`
+                  : `rgba(255, 215, 70, ${(0.55 * a).toFixed(2)})`;
+        const strokeCol = fx.fxType === "counter"
+          ? `rgba(180, 255, 220, ${a.toFixed(2)})`
+          : fx.fxType === "dodge"
+            ? `rgba(165, 243, 252, ${a.toFixed(2)})`
+            : fx.fxType === "block"
+              ? `rgba(241, 245, 249, ${a.toFixed(2)})`
+              : fx.fxType === "abyss"
+                ? `rgba(233, 213, 255, ${a.toFixed(2)})`
+                : fx.fxType === "lava"
+                  ? `rgba(255, 200, 120, ${a.toFixed(2)})`
+                  : `rgba(255, 245, 180, ${a.toFixed(2)})`;
+        ctx.fillStyle = fillCol;
+        ctx.fill();
+        ctx.strokeStyle = strokeCol;
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      const floatY = cy - 8 - prog * 14;
+      const textAlpha = prog > 0.7 ? Math.max(0, 1 - (prog - 0.7) / 0.3) : 1;
+      const label = fx.text || `-${fx.dmg}`;
+      ctx.save();
+      ctx.font = "bold 9px ui-monospace, SFMono-Regular, Consolas, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = `rgba(10, 6, 0, ${(0.9 * textAlpha).toFixed(2)})`;
+      ctx.fillText(label, cx + 0.8, floatY + 0.8);
+      ctx.fillStyle = fx.fxType === "counter"
+        ? `rgba(120, 255, 196, ${textAlpha.toFixed(2)})`
+        : fx.fxType === "dodge"
+          ? `rgba(125, 211, 252, ${textAlpha.toFixed(2)})`
+          : fx.fxType === "block"
+            ? `rgba(226, 232, 240, ${textAlpha.toFixed(2)})`
+            : fx.fxType === "abyss"
+              ? `rgba(216, 180, 254, ${textAlpha.toFixed(2)})`
+              : fx.fxType === "lava"
+                ? `rgba(255, 160, 72, ${textAlpha.toFixed(2)})`
+                : `rgba(255, 224, 92, ${textAlpha.toFixed(2)})`;
+      ctx.fillText(label, cx, floatY);
+      ctx.restore();
+
+      fx.framesLeft--;
+      if (fx.framesLeft <= 0) state.hitFx = null;
+    }
+
+    ctx.restore();
+  }
+
+  function canvasToBoardXY(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    const sx = clientX - rect.left;
+    const sy = clientY - rect.top;
+    if (state.viewMode !== "2d" && lastProj3D) {
+      const { wx, wy } = lastProj3D.unproject(sx, sy, 10.5);
+      return { bx: wx + (GRID_SIZE * CELL) / 2, by: wy + (GRID_SIZE * CELL) / 2, sx, sy };
+    }
+    return {
+      bx: (sx / rect.width) * LOGICAL_W - ORIGIN_X,
+      by: (sy / rect.height) * LOGICAL_H - ORIGIN_Y,
+      sx,
+      sy
+    };
+  }
+
+  function hitTestTile(clientX, clientY) {
+    const { bx, by } = canvasToBoardXY(clientX, clientY);
+    const col = Math.floor(bx / CELL), row = Math.floor(by / CELL);
+    if (row < 0 || row >= GRID_SIZE || col < 0 || col >= GRID_SIZE) return null;
+    const lx = bx - col * CELL;
+    const ly = by - row * CELL;
+    return Math.abs(lx - 16) + Math.abs(ly - 16) <= 23.5 ? { row, col, lx, ly } : null;
+  }
+
+  function hitTestUnitIcon(bx, by, sx, sy) {
+    if (state.activePathAnim) return null;
+    if (state.viewMode !== "2d" && sx !== undefined && lastUnitScreen.p1) {
+      let best = null, bestDist = Infinity;
+      ["p1", "p2"].forEach((uid) => {
+        const sp = lastUnitScreen[uid];
+        if (!sp) return;
+        const d = Math.hypot(sx - sp.x, sy - sp.y);
+        if (d <= sp.r && d < bestDist) { bestDist = d; best = state.units[uid]; }
+      });
+      return best;
+    }
+    let best = null;
+    let bestDist = Infinity;
+    ["p1", "p2"].forEach((uid) => {
+      const pos = getUnitDrawPos(uid);
+      const cx = pos.x - ORIGIN_X + 16;
+      const cy = pos.y - ORIGIN_Y + 16;
+      const radius = pos.shared ? 8.0 : 9.5;
+      const d = Math.hypot(bx - cx, by - cy);
+      if (d <= radius && d < bestDist) {
+        bestDist = d;
+        best = state.units[uid];
+      }
+    });
+    return best;
+  }
+
+  function hitTestHalfSpace(bx, by) {
+    const hc = Math.round(bx / CELL);
+    const hr = Math.round(by / CELL);
+    if (hr < 0 || hr > GRID_SIZE || hc < 0 || hc > GRID_SIZE) return null;
+    const dist = Math.abs(bx - hc * CELL) + Math.abs(by - hr * CELL);
+    if (dist <= 8.2) {
+      return { hr, hc, isVoid: isHalfSpaceVoid(hr, hc) };
+    }
+    return null;
+  }
+
+  function hitTestBorder(bx, by) {
+    const pad = HALF_DIAM / 2 + 2;
+    const minCoord = -pad;
+    const maxCoord = GRID_SIZE * CELL + pad;
+    if (bx < minCoord || bx > maxCoord || by < minCoord || by > maxCoord) return false;
+    return bx < 0 || by < 0 || bx > GRID_SIZE * CELL || by > GRID_SIZE * CELL;
+  }
+
+  // ---------------------------------------------------------------------------
+  // UI synchronization
+  // ---------------------------------------------------------------------------
+  const ZERO_IDX = { lava: 0, coal: 0, circuit: 0, magnet: 0, ocean: 0, mist: 0, fan: 0, dark: 0, cloud: 0, sand: 0, earth: 0 };
+
+  function drawSwatch(el, key) {
+    const sctx = el.getContext("2d");
+    sctx.imageSmoothingEnabled = false;
+    sctx.clearRect(0, 0, el.width, el.height);
+
+    const baseBg = getTileSprite("concrete", ZERO_IDX);
+
+    if (key === "half") {
+      const pad = el.width * 0.16;
+      sctx.drawImage(sprites.half, pad, pad, el.width - pad * 2, el.height - pad * 2);
+    } else if (key === "p1") {
+      sctx.drawImage(baseBg, 0, 0, el.width, el.height);
+      sctx.drawImage(sprites.p1, 0, 0, el.width, el.height);
+    } else if (key === "p2") {
+      sctx.drawImage(baseBg, 0, 0, el.width, el.height);
+      sctx.drawImage(sprites.p2, 0, 0, el.width, el.height);
+    } else {
+      sctx.drawImage(getTileSprite(key, ZERO_IDX), 0, 0, el.width, el.height);
+    }
+  }
+
+  function initUnitSwatches() {
+    document.querySelectorAll('canvas[data-swatch="p1"], canvas[data-swatch="p2"]').forEach((el) => {
+      drawSwatch(el, el.dataset.swatch);
+    });
+  }
+
+  function renderMpPips(mpHalf) {
+    const container = document.getElementById("mp-pips");
+    if (!container) return;
+    container.innerHTML = "";
+    const totalFull = MAX_MP_HALF / 2;
+    for (let i = 0; i < totalFull; i++) {
+      const pip = document.createElement("div");
+      pip.className = "mp-pip";
+      const fill = document.createElement("div");
+      fill.className = "mp-pip-fill";
+      const pipHalf = Math.max(0, Math.min(2, mpHalf - i * 2));
+      fill.style.width = `${(pipHalf / 2) * 100}%`;
+      pip.appendChild(fill);
+      container.appendChild(pip);
+    }
+  }
+
+  function syncUI() {
+    const isP1 = state.activeSide === "p1";
+    const activeUnit = state.units[state.activeSide];
+    const shared = areSharingSpace();
+
+    // Dynamic Green (P1) / Red (P2) UI theme
+    gameScreenEl.classList.toggle("theme-p1", isP1);
+    gameScreenEl.classList.toggle("theme-p2", !isP1);
+
+    // Sync Admin Map Editor & Move Spawn Point UI
+    const mapEdBtn = document.getElementById("btn-map-editor");
+    const mapEdState = document.getElementById("map-editor-state");
+    const mapEdPanel = document.getElementById("map-editor-panel");
+    const brushNameEl = document.getElementById("brush-name");
+    if (mapEdBtn) mapEdBtn.classList.toggle("active", state.mapEditorOpen);
+    if (mapEdState) mapEdState.textContent = state.mapEditorOpen ? "ON" : "OFF";
+    if (mapEdPanel) mapEdPanel.classList.toggle("hidden", !state.mapEditorOpen);
+    if (brushNameEl) brushNameEl.textContent = TILE_META[state.editorBrush].label;
+
+    const spBtn = document.getElementById("btn-move-spawn");
+    const spState = document.getElementById("move-spawn-state");
+    const spPrompt = document.getElementById("spawn-prompt");
+    const spActive = state.spawnEditMode !== null;
+    if (spBtn) spBtn.classList.toggle("active", spActive);
+    if (spState) spState.textContent = spActive ? "ACTIVE" : "OFF";
+    if (spPrompt) {
+      if (state.spawnEditMode === "select_unit") {
+        spPrompt.classList.remove("hidden");
+        spPrompt.textContent = "Step 1/2: Click a unit on the field (P1 or P2) to move their spawn point.";
+      } else if (state.spawnEditMode === "select_tile" && state.spawnEditUnitId) {
+        spPrompt.classList.remove("hidden");
+        spPrompt.textContent = `Step 2/2: Click any open space for ${state.units[state.spawnEditUnitId].name}'s new spawn.`;
+      } else {
+        spPrompt.classList.add("hidden");
+        spPrompt.textContent = "";
+      }
+    }
+
+    document.getElementById("turn-pill").textContent = isP1 ? "P1 TURN" : "P2 TURN";
+    const roundEl = document.getElementById("round-num");
+    if (roundEl) roundEl.textContent = `ROUNDS ${state.roundCount}`;
+    document.getElementById("turn-num").textContent = `TURN ${String(state.turnNumber).padStart(2, "0")}`;
+    document.getElementById("mp-value").textContent = `${formatMp(activeUnit.mpHalf)} / ${formatMp(MAX_MP_HALF)} MP`;
+    const mpRuleEl = document.getElementById("mp-rule");
+    if (mpRuleEl) {
+      mpRuleEl.textContent = `1px card · 1.5px diag · +${formatMp(entityMpGainHalf(activeUnit))}/turn (max 9)`;
+    }
+    renderMpPips(activeUnit.mpHalf);
+
+    const locked = state.busy || !!state.winnerId || !!state.pendingAttack || !!state.magnetChoice;
+
+    const deckBtn = document.getElementById("btn-deck");
+    document.getElementById("deck-count").textContent = `${activeUnit.deck.length}/${DECK_MAX_SIZE}`;
+    deckBtn.disabled = locked;
+
+    const handBtn = document.getElementById("btn-hand");
+    const handEmpty = activeUnit.hand.length === 0;
+    const onVoid = isOnTileType(activeUnit, "void");
+    const targetUnit = state.units[opponentIdOf(state.activeSide)];
+    const canStrikeFromHand = !onVoid && activeUnit.hand.some((entry) => {
+      if (handCopyKind(entry) === "practice") return false;
+      const c = BATTLE_CARDS[handCardId(entry)];
+      return c && c.kind === "melee" && getMeleeStrikeInfo(activeUnit, targetUnit, c).canHit;
+    });
+    canvas.classList.toggle("painting-touch", !!state.mapEditorOpen);
+    const lungeDist = !shared ? findLungePath(activeUnit, targetUnit, 4) : null;
+    document.getElementById("hand-count").textContent = `${activeUnit.hand.length}/${HAND_MAX_SIZE}`;
+    handBtn.classList.toggle("is-disabled", locked || handEmpty || onVoid);
+    handBtn.setAttribute("aria-disabled", locked || handEmpty || onVoid ? "true" : "false");
+    handBtn.classList.toggle("melee-ready", !locked && canStrikeFromHand);
+
+    const discardBtn = document.getElementById("btn-discard");
+    document.getElementById("discard-count").textContent = String(activeUnit.discard.length);
+    discardBtn.disabled = locked;
+
+    const dlStatus = document.getElementById("download-status");
+    const dlLimit = activeUnit.dlBudget || 1;
+    if (activeUnit.stagedDownloads.length > 0) {
+      const dlNames = activeUnit.stagedDownloads.map((idx) => BATTLE_CARDS[activeUnit.deck[idx]].name).join(", ");
+      dlStatus.classList.remove("hidden");
+      dlStatus.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">⬇ DL (${activeUnit.stagedDownloads.length}/${dlLimit}): ${dlNames}</span><span>1t</span>`;
+    } else {
+      dlStatus.classList.add("hidden");
+      dlStatus.innerHTML = "";
+    }
+
+    const needDL = mustDownloadToEndTurn(activeUnit);
+    const endBtn = document.getElementById("btn-end-turn");
+    endBtn.classList.toggle("is-disabled", locked || needDL);
+    endBtn.setAttribute("aria-disabled", locked || needDL ? "true" : "false");
+
+    const hint = document.getElementById("stage-hint");
+    if (state.spawnEditMode === "select_unit") {
+      hint.innerHTML = `<strong>Move Spawn Point (1/2):</strong> Click a player on the field to relocate their spawn point.`;
+    } else if (state.spawnEditMode === "select_tile" && state.spawnEditUnitId) {
+      hint.innerHTML = `<strong>Move Spawn Point (2/2):</strong> Click any open space to set <strong>${state.units[state.spawnEditUnitId].name}</strong>'s new spawn.`;
+    } else if (state.mapEditorOpen) {
+      hint.innerHTML = `<strong>Map Editor:</strong> Click or drag on the battlefield to place <strong>${TILE_META[state.editorBrush].label}</strong>.`;
+    } else if (state.winnerId) {
+      hint.innerHTML = `<strong>${state.units[state.winnerId].name} wins!</strong> Press Rematch or Reset to play again.`;
+    } else if (state.quickStepActive) {
+      const qdNote = state.quickStepRecallInfo ? " via Emergency Recall" : state.quickStepDeckIndex !== null ? " via Quick Draw" : "";
+      hint.innerHTML = `<strong>Quick Step${qdNote} (0 MP):</strong> Click a highlighted cyan cardinal space (or click elsewhere to cancel).`;
+    } else if (state.magnetChoice) {
+      const mList = state.magnetChoice.options.map((m) => `<strong>${coordLabel(m.row, m.col)}</strong>`).join(" / ");
+      hint.innerHTML = `<strong>Magnet Choice!</strong> Click a highlighted Magnet Tile (${mList}) to choose where <strong>${state.units[state.magnetChoice.unitId].name}</strong> is pulled.`;
+    } else if (state.magnetBeam) {
+      hint.innerHTML = "<strong>Magnet Pull!</strong> Pulling unit into the Magnet tile…";
+    } else if (state.touchPendingMove && state.reachable.has(tileKey(state.touchPendingMove.row, state.touchPendingMove.col))) {
+      const pm = state.touchPendingMove;
+      const pmReach = state.reachable.get(tileKey(pm.row, pm.col));
+      hint.innerHTML = `<strong>Move Preview:</strong> Tap <strong>${coordLabel(pm.row, pm.col)}</strong> again to move (<strong>${formatMp(pmReach.costHalf)} MP</strong>), or tap another space.`;
+    } else if (onVoid) {
+      hint.innerHTML = `<strong>Void Space!</strong> Only moving &amp; downloading allowed — ending turn here deals <strong>${calcAbyssDamage(activeUnit)} Abyss DMG</strong>!`;
+    } else if (canStrikeFromHand) {
+      hint.innerHTML = shared
+        ? `<strong>Melee Range!</strong> Open <strong>Hand</strong> to strike with a Melee card!`
+        : `<strong>Lunge Range (${formatMp(lungeDist.costHalf)}px)!</strong> Open <strong>Hand</strong> to lunge into target's space &amp; attack (0 MP)!`;
+    } else if (needDL) {
+      const dlRangeStr = dlLimit === 1 ? "1 card" : `1–${dlLimit} cards`;
+      hint.innerHTML = `<strong>${activeUnit.name}</strong>: open <strong>Deck</strong> to select ${dlRangeStr} to download before ending your turn.`;
+    } else {
+      const nearMags = findCardinalMagnets(activeUnit.row, activeUnit.col);
+      if (isOnTileType(activeUnit, "ice") && activeUnit.lastMoveDir) {
+        const sr = activeUnit.row + activeUnit.lastMoveDir.dr;
+        const sc = activeUnit.col + activeUnit.lastMoveDir.dc;
+        const slideTarget = (sr >= 0 && sr < GRID_SIZE && sc >= 0 && sc < GRID_SIZE) ? ` → <strong>${coordLabel(sr, sc)}</strong>` : " (blocked by wall)";
+        hint.innerHTML = `<strong>Ice Tile!</strong> Ending turn slides ${activeUnit.name}${slideTarget} &amp; applies <strong>-1 MBL</strong> next turn.`;
+      } else if (nearMags.length > 1) {
+        const mNames = nearMags.map((m) => `<strong>${coordLabel(m.row, m.col)}</strong>`).join(" / ");
+        hint.innerHTML = `Adjacent to Magnets ${mNames} — choose which pulls ${activeUnit.name} on End Turn!`;
+      } else if (nearMags.length === 1) {
+        hint.innerHTML = `Adjacent to Magnet <strong>${coordLabel(nearMags[0].row, nearMags[0].col)}</strong> — ending turn pulls ${activeUnit.name} in!`;
+      } else {
+        hint.innerHTML = `<strong>${activeUnit.name}</strong>: download from <strong>Deck</strong>, play cards from <strong>Hand</strong>, or press <strong>End Turn</strong>.`;
+      }
+    }
+
+    const p1 = state.units.p1;
+    const p2 = state.units.p2;
+    const p1Def = effectiveDefenseBuff(p1);
+    const p2Def = effectiveDefenseBuff(p2);
+    const p1SlowIcon = p1.mblPenaltySource === "Ice" ? "❄️" : "🌊";
+    const p2SlowIcon = p2.mblPenaltySource === "Ice" ? "❄️" : "🌊";
+    document.getElementById("pos-p1").textContent =
+      `${coordLabel(p1.row, p1.col)} · ${p1.hp} HP · ${formatMp(p1.mpHalf)}/9 MP`
+      + (p1Def > 0 ? ` · 🛡${p1Def}` : "")
+      + (p1.mblPenalty > 0 ? ` · ${p1SlowIcon}-1MBL` : "");
+    document.getElementById("pos-p2").textContent =
+      `${coordLabel(p2.row, p2.col)} · ${p2.hp} HP · ${formatMp(p2.mpHalf)}/9 MP`
+      + (p2Def > 0 ? ` · 🛡${p2Def}` : "")
+      + (p2.mblPenalty > 0 ? ` · ${p2SlowIcon}-1MBL` : "");
+
+    const sumP1 = document.getElementById("admin-sum-p1");
+    const sumP2 = document.getElementById("admin-sum-p2");
+    if (sumP1) sumP1.textContent = `${p1.stats.tgh}/${p1.stats.mbl}/${p1.stats.tac}`;
+    if (sumP2) sumP2.textContent = `${p2.stats.tgh}/${p2.stats.mbl}/${p2.stats.tac}`;
+
+    document.getElementById("card-p1").className = "unit-card" + (isP1 ? " active-turn" : "");
+    document.getElementById("card-p2").className = "unit-card" + (!isP1 ? " active-turn" : "");
+
+    // Victory overlay
+    if (state.winnerId) {
+      document.getElementById("victory-title").textContent = `${state.units[state.winnerId].name} Wins!`;
+      document.getElementById("victory-sub").textContent = `${state.units[opponentIdOf(state.winnerId)].name} reduced to 0 HP.`;
+      victoryOverlayEl.classList.add("open");
+      victoryOverlayEl.setAttribute("aria-hidden", "false");
+    } else {
+      victoryOverlayEl.classList.remove("open");
+      victoryOverlayEl.setAttribute("aria-hidden", "true");
+    }
+
+    if (isCardModalOpen()) renderCardModal();
+    if (state.statsEditorUnitId) renderStatsModal();
+
+    // Space inspector
+    const target = state.hoveredTile || state.inspectedTile;
+    if (target) {
+      const tType = tileAt(target.row, target.col);
+      const occ = unitsAt(target.row, target.col);
+      document.getElementById("inspector-coord").textContent = coordLabel(target.row, target.col);
+      document.getElementById("inspector-type").textContent = TILE_META[tType].label;
+
+      const reach = state.reachable.get(tileKey(target.row, target.col));
+      const nearMags = findCardinalMagnets(target.row, target.col);
+      const crumb = state.crumbleTimers.get(tileKey(target.row, target.col));
+      let costStr = "Out of Range";
+      if (activeUnit.row === target.row && activeUnit.col === target.col) costStr = "Current Space";
+      else if (reach) costStr = `${formatMp(reach.costHalf)} MP`;
+
+      const occStr = occ.length === 0 ? "Empty" : occ.map((u) => u.name).join(" + ");
+      const pullNote = nearMags.length === 1
+        ? ` · Pulls → ${coordLabel(nearMags[0].row, nearMags[0].col)}`
+        : nearMags.length > 1
+          ? ` · Pulls → ${nearMags.map((m) => coordLabel(m.row, m.col)).join("/")} (choose)`
+          : "";
+      const crumbNote = crumb ? ` · Crumbles in ${crumb.roundsLeft}R` : "";
+      document.getElementById("inspector-sub").textContent = `${occStr} · ${costStr}${pullNote}${crumbNote}`;
+      if (inspectorDescEl) {
+        const tDesc = TILE_DESCRIPTIONS[tType] || "";
+        inspectorDescEl.textContent = crumb
+          ? `${tDesc} (Crumbles in ${crumb.roundsLeft} round${crumb.roundsLeft === 1 ? "" : "s"}!)`
+          : tDesc;
+      }
+
+      const swEl = document.getElementById("inspector-swatch");
+      const sctx = swEl.getContext("2d");
+      sctx.imageSmoothingEnabled = false;
+      sctx.clearRect(0, 0, swEl.width, swEl.height);
+      sctx.drawImage(getTileSprite(tType, ZERO_IDX), 0, 0, swEl.width, swEl.height);
+      if (occ.length === 2) {
+        sctx.drawImage(sprites.p1, -swEl.width * 0.24, 0, swEl.width, swEl.height);
+        sctx.drawImage(sprites.p2, swEl.width * 0.24, 0, swEl.width, swEl.height);
+        drawClashSparks(sctx, swEl.width * 0.5, swEl.height * 0.5, Math.max(1.5, swEl.width / 24), P1_PAL_KEY, P2_PAL_KEY, 0);
+      } else if (occ.length === 1) {
+        sctx.drawImage(occ[0].id === "p1" ? sprites.p1 : sprites.p2, 0, 0, swEl.width, swEl.height);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Cursor-following Entity stat tooltip
+  // ---------------------------------------------------------------------------
+  function statPipsHtml(val) {
+    let out = '<span class="tt-pips">';
+    for (let i = 1; i <= STAT_RANK_MAX; i++) out += `<span class="tt-pip${i <= val ? " on" : ""}"></span>`;
+    return out + "</span>";
+  }
+
+  function updateEntityTooltip(entity, clientX, clientY) {
+    if (!tooltipEl) return;
+    if (!entity) { hideEntityTooltip(); return; }
+
+    const hpPct = Math.max(0, Math.min(100, (entity.hp / entity.maxHp) * 100));
+    const gainStr = formatMp(entityMpGainHalf(entity));
+    const effMbl = effectiveStat(entity, "mbl");
+    const effDef = effectiveDefenseBuff(entity);
+    const badges = [];
+    if (effDef > 0) badges.push(`<div class="tt-buff-badge">BRACED: +${effDef} DEF${isOnTileType(entity, "metal") ? " (2×)" : ""}</div>`);
+    if (entity.mblPenalty > 0) badges.push(`<div class="tt-buff-badge tt-slow">${(entity.mblPenaltySource || "OCEAN").toUpperCase()} SLOW: -1 MBL</div>`);
+    if (isOnTileType(entity, "ice")) badges.push(`<div class="tt-buff-badge tt-slow">ICE TILE: SLIDE ON END TURN</div>`);
+    if (isOnTileType(entity, "thin_ice")) badges.push(`<div class="tt-buff-badge tt-slow">THIN ICE: SLIDE ON END TURN</div>`);
+    if (isOnTileType(entity, "lava")) badges.push(`<div class="tt-buff-badge tt-lava">LAVA TILE: 30 DMG ON TURN START</div>`);
+    if (isOnTileType(entity, "void")) badges.push(`<div class="tt-buff-badge tt-void">VOID: MOVE/DL ONLY (${calcAbyssDamage(entity)} ABYSS)</div>`);
+    if (isOnTileType(entity, "mist")) badges.push(`<div class="tt-buff-badge tt-fog">FOG SPACE: +2 DODGE PRB · ILLUSORY</div>`);
+    if (isOnTileType(entity, "metal")) badges.push(`<div class="tt-buff-badge tt-reinf">REINFORCED: +2 BLK PRB · 2× DEF</div>`);
+    if (isOnTileType(entity, "training_mat")) badges.push(`<div class="tt-buff-badge tt-mat">TRAINING MAT: +2 CTR PRB · PRACTICE</div>`);
+    tooltipEl.className = "entity-tooltip visible" + (entity.id === "p2" ? " p2" : "");
+    tooltipEl.setAttribute("aria-hidden", "false");
+    tooltipEl.innerHTML = `
+      <div class="tt-head">
+        <span class="tt-name">${entity.name}</span>
+        <span class="tt-role">${entity.role}</span>
+      </div>
+      <div class="tt-hp-row">
+        <span>HP</span>
+        <strong>${entity.hp} / ${entity.maxHp}</strong>
+      </div>
+      <div class="tt-hp-bar"><div class="tt-hp-fill" style="width:${hpPct}%"></div></div>
+      <div class="tt-mp-row">
+        <span>MP: <strong>${formatMp(entity.mpHalf)} / 9</strong></span>
+        <span>+${gainStr}/turn</span>
+      </div>
+      ${badges.join("")}
+      <div class="tt-stats">
+        <div class="tt-stat-row"><span class="tt-stat-lbl">TGH</span>${statPipsHtml(entity.stats.tgh)}<span class="tt-stat-val">${entity.stats.tgh}/5</span></div>
+        <div class="tt-stat-row"><span class="tt-stat-lbl">MBL</span>${statPipsHtml(effMbl)}<span class="tt-stat-val">${effMbl}/5</span></div>
+        <div class="tt-stat-row"><span class="tt-stat-lbl">TAC</span>${statPipsHtml(entity.stats.tac)}<span class="tt-stat-val">${entity.stats.tac}/5</span></div>
+      </div>
+    `;
+
+    const tw = tooltipEl.offsetWidth || 196;
+    const th = tooltipEl.offsetHeight || 148;
+    if (isMobileViewport()) {
+      let left = Math.round((window.innerWidth - tw) * 0.5);
+      let top = Math.max(12, Math.min(clientY - th - 16, window.innerHeight - th - 12));
+      if (top < 12) top = Math.min(clientY + 18, window.innerHeight - th - 12);
+      left = Math.max(10, Math.min(left, window.innerWidth - tw - 10));
+      top = Math.max(10, Math.min(top, window.innerHeight - th - 10));
+      tooltipEl.style.left = `${left}px`;
+      tooltipEl.style.top = `${top}px`;
+    } else {
+      const screenRect = gameScreenEl.getBoundingClientRect();
+      let left = clientX - screenRect.left + 16;
+      let top = clientY - screenRect.top - 12;
+      if (left + tw > screenRect.width - 10) left = clientX - screenRect.left - tw - 16;
+      if (top + th > screenRect.height - 10) top = screenRect.height - th - 10;
+      if (top < 10) top = 10;
+      if (left < 10) left = 10;
+
+      tooltipEl.style.left = `${left}px`;
+      tooltipEl.style.top = `${top}px`;
+    }
+  }
+
+  function hideEntityTooltip() {
+    if (!tooltipEl) return;
+    state.touchEntityTooltipId = null;
+    tooltipEl.classList.remove("visible");
+    tooltipEl.setAttribute("aria-hidden", "true");
+  }
+
+  // ---------------------------------------------------------------------------
+  // Cursor-following Card Inspection & Empty-Hand tooltip
+  // ---------------------------------------------------------------------------
+  function positionCursorTooltip(clientX, clientY) {
+    if (!cursorTooltipEl) return;
+    const tw = cursorTooltipEl.offsetWidth || 200;
+    const th = cursorTooltipEl.offsetHeight || 60;
+    if (isMobileViewport()) {
+      let left = Math.round((window.innerWidth - tw) * 0.5);
+      let top = Math.max(12, Math.min(clientY - th - 14, window.innerHeight - th - 12));
+      if (top < 12) top = Math.min(clientY + 16, window.innerHeight - th - 12);
+      left = Math.max(10, Math.min(left, window.innerWidth - tw - 10));
+      top = Math.max(10, Math.min(top, window.innerHeight - th - 10));
+      cursorTooltipEl.style.left = `${left}px`;
+      cursorTooltipEl.style.top = `${top}px`;
+      return;
+    }
+    const screenRect = gameScreenEl.getBoundingClientRect();
+    let left = clientX - screenRect.left + 14;
+    let top = clientY - screenRect.top - 10;
+    if (left + tw > screenRect.width - 10) left = clientX - screenRect.left - tw - 14;
+    if (top + th > screenRect.height - 10) top = screenRect.height - th - 10;
+    if (top < 10) top = 10;
+    if (left < 10) left = 10;
+    cursorTooltipEl.style.left = `${left}px`;
+    cursorTooltipEl.style.top = `${top}px`;
+  }
+
+  function showCursorNote(text, clientX, clientY, autoHideMs = 0) {
+    if (!cursorTooltipEl) return;
+    if (touchNoteTimer) { clearTimeout(touchNoteTimer); touchNoteTimer = null; }
+    cursorTooltipEl.className = "cursor-tooltip simple-note visible";
+    cursorTooltipEl.setAttribute("aria-hidden", "false");
+    cursorTooltipEl.textContent = text;
+    positionCursorTooltip(clientX, clientY);
+    if (autoHideMs > 0) {
+      touchNoteTimer = setTimeout(() => {
+        touchNoteTimer = null;
+        hideCursorTooltip();
+      }, autoHideMs);
+    }
+  }
+
+  function showCardTooltip(cardId, user, hintText, clientX, clientY) {
+    if (!cursorTooltipEl) return;
+    const info = buildCardInfoParts(cardId, user);
+    if (!info) return;
+    const powerHtml = `<div class="ctt-power${info.powerCls ? " " + info.powerCls : ""}">${info.powerText}</div>`;
+
+    cursorTooltipEl.className = "cursor-tooltip visible";
+    cursorTooltipEl.setAttribute("aria-hidden", "false");
+    cursorTooltipEl.innerHTML = `
+      ${cardTagsHtml(info.card)}
+      <div class="ctt-name">${info.card.name}</div>
+      ${powerHtml}
+      <div class="ctt-desc">${info.descHtml}</div>
+      <div class="ctt-hint">${hintText}</div>
+    `;
+    positionCursorTooltip(clientX, clientY);
+  }
+
+  function showTileTooltip(tileKeyName, fallbackLabel, clientX, clientY, extraTitle = "", extraDesc = "") {
+    if (!cursorTooltipEl) return;
+    const baseTitle = (TILE_META[tileKeyName] && TILE_META[tileKeyName].label) || fallbackLabel;
+    const title = extraTitle ? `${baseTitle} · ${extraTitle}` : baseTitle;
+    const desc = extraDesc || TILE_DESCRIPTIONS[tileKeyName] || "To be announced.";
+    cursorTooltipEl.className = "cursor-tooltip tile-tip visible";
+    cursorTooltipEl.setAttribute("aria-hidden", "false");
+    cursorTooltipEl.innerHTML = `
+      <div class="ctt-tile-name">${title}</div>
+      <div class="ctt-tile-desc">${desc}</div>
+    `;
+    positionCursorTooltip(clientX, clientY);
+  }
+
+  function showCustomTileTooltip(title, desc, clientX, clientY) {
+    if (!cursorTooltipEl) return;
+    cursorTooltipEl.className = "cursor-tooltip tile-tip visible";
+    cursorTooltipEl.setAttribute("aria-hidden", "false");
+    cursorTooltipEl.innerHTML = `
+      <div class="ctt-tile-name">${title}</div>
+      <div class="ctt-tile-desc">${desc}</div>
+    `;
+    positionCursorTooltip(clientX, clientY);
+  }
+
+  function hideCursorTooltip() {
+    if (!cursorTooltipEl) return;
+    cursorTooltipEl.classList.remove("visible");
+    cursorTooltipEl.setAttribute("aria-hidden", "true");
+  }
+
+  // ---------------------------------------------------------------------------
+  // Event listeners
+  // ---------------------------------------------------------------------------
+  window.addEventListener("pointerdown", (e) => {
+    lastPointerType = e.pointerType || "mouse";
+    if (lastPointerType === "mouse") {
+      if (state.touchPendingMove) {
+        state.touchPendingMove = null;
+        syncUI();
+      }
+      if (state.touchEntityTooltipId) hideEntityTooltip();
+    } else {
+      // Dismiss touch-toggled entity tooltip if tapping outside player cards and board
+      if (state.touchEntityTooltipId && !e.target.closest("#card-p1, #card-p2, #battlefield-canvas")) {
+        hideEntityTooltip();
+      }
+    }
+  }, { passive: true });
+
+  canvas.addEventListener("pointerdown", (e) => {
+    lastPointerType = e.pointerType || "mouse";
+    if (!state.mapEditorOpen || isAnyModalOpen() || state.busy || state.pendingAttack) return;
+    const hit = hitTestTile(e.clientX, e.clientY);
+    if (!hit) return;
+    state.isPainting = true;
+    paintTileAt(hit.row, hit.col);
+    if (e.pointerType === "touch") e.preventDefault();
+  });
+
+  canvas.addEventListener("pointermove", (e) => {
+    if (!state.mapEditorOpen || !state.isPainting || isAnyModalOpen() || state.busy || state.pendingAttack) return;
+    const hit = hitTestTile(e.clientX, e.clientY);
+    if (!hit) return;
+    hideEntityTooltip();
+    hideCursorTooltip();
+    paintTileAt(hit.row, hit.col);
+    if (e.pointerType === "touch") e.preventDefault();
+  });
+
+  window.addEventListener("pointerup", () => {
+    state.isPainting = false;
+  });
+
+  window.addEventListener("pointercancel", () => {
+    state.isPainting = false;
+  });
+
+  canvas.addEventListener("mousemove", (e) => {
+    if (lastPointerType === "touch") return;
+    if (isAnyModalOpen() || state.winnerId || state.pendingAttack) {
+      hideEntityTooltip();
+      hideCursorTooltip();
+      return;
+    }
+    const { bx, by, sx, sy } = canvasToBoardXY(e.clientX, e.clientY);
+    const hit = hitTestTile(e.clientX, e.clientY);
+    const prevKey = state.hoveredTile ? tileKey(state.hoveredTile.row, state.hoveredTile.col) : null;
+    const nextKey = hit ? tileKey(hit.row, hit.col) : null;
+    state.hoveredTile = hit;
+
+    if (state.mapEditorOpen && state.isPainting && hit) {
+      hideEntityTooltip();
+      hideCursorTooltip();
+      paintTileAt(hit.row, hit.col);
+      return;
+    }
+
+    if (!state.mapEditorOpen && state.spawnEditMode === null) {
+      const hoveredEntity = hitTestUnitIcon(bx, by, sx, sy);
+      if (hoveredEntity) {
+        hideCursorTooltip();
+        updateEntityTooltip(hoveredEntity, e.clientX, e.clientY);
+      } else {
+        hideEntityTooltip();
+        const halfHit = hitTestHalfSpace(bx, by);
+        if (halfHit) {
+          const hKey = halfHit.isVoid ? "void" : "half";
+          showTileTooltip(hKey, TILE_META[hKey].label, e.clientX, e.clientY);
+        } else if (hit) {
+          const tKey = tileAt(hit.row, hit.col);
+          const crumb = state.crumbleTimers.get(tileKey(hit.row, hit.col));
+          const baseDesc = TILE_DESCRIPTIONS[tKey] || "To be announced.";
+          const desc = crumb
+            ? `${baseDesc} (Crumbles in ${crumb.roundsLeft} round${crumb.roundsLeft === 1 ? "" : "s"}!)`
+            : baseDesc;
+          showTileTooltip(tKey, TILE_META[tKey].label, e.clientX, e.clientY, coordLabel(hit.row, hit.col), desc);
+        } else if (hitTestBorder(bx, by)) {
+          showCustomTileTooltip("Border", "Edgy enough for you, Coldsteel?", e.clientX, e.clientY);
+        } else {
+          hideCursorTooltip();
+        }
+      }
+    } else {
+      hideEntityTooltip();
+      hideCursorTooltip();
+    }
+
+    if (prevKey !== nextKey) {
+      if (hit) state.inspectedTile = hit;
+      syncUI();
+    }
+  });
+
+  canvas.addEventListener("mouseleave", () => {
+    if (lastPointerType === "touch") return;
+    state.hoveredTile = null;
+    state.isPainting = false;
+    hideEntityTooltip();
+    hideCursorTooltip();
+    syncUI();
+  });
+
+  canvas.addEventListener("click", (e) => {
+    if (isAnyModalOpen() || state.busy || state.pendingAttack) return;
+    const isTouch = lastPointerType === "touch";
+    const { bx, by, sx, sy } = canvasToBoardXY(e.clientX, e.clientY);
+    const hit = hitTestTile(e.clientX, e.clientY);
+    if (state.magnetChoice) {
+      if (!hit) return;
+      const chosen = state.magnetChoice.options.find((m) => m.row === hit.row && m.col === hit.col);
+      if (!chosen) return;
+      const { unitId, onComplete } = state.magnetChoice;
+      state.magnetChoice = null;
+      state.touchPendingMove = null;
+      pullUnitIntoMagnet(unitId, chosen, onComplete);
+      return;
+    }
+    if (state.spawnEditMode !== null) {
+      handleSpawnEditClick(hit);
+      return;
+    }
+    if (state.mapEditorOpen) return; // handled by pointerdown/drag
+    if (state.winnerId) return;
+    if (state.quickStepActive) {
+      state.touchPendingMove = null;
+      if (hit) executeQuickStepMove(hit.row, hit.col);
+      else {
+        state.quickStepActive = false;
+        state.quickStepHandIndex = null;
+        state.quickStepDeckIndex = null;
+        state.quickStepQuickDrawHandIndex = null;
+        state.quickStepRecallInfo = null;
+        refreshReachable();
+        syncUI();
+      }
+      return;
+    }
+    if (!hit) {
+      if (isTouch) {
+        state.touchPendingMove = null;
+        state.hoveredTile = null;
+        hideEntityTooltip();
+        syncUI();
+      }
+      return;
+    }
+    state.inspectedTile = hit;
+    const isReachable = state.reachable.has(tileKey(hit.row, hit.col));
+    if (isReachable) {
+      if (isTouch) {
+        hideEntityTooltip();
+        const pm = state.touchPendingMove;
+        if (pm && pm.row === hit.row && pm.col === hit.col) {
+          state.touchPendingMove = null;
+          state.hoveredTile = null;
+          moveActiveUnitTo(hit.row, hit.col);
+        } else {
+          state.touchPendingMove = { row: hit.row, col: hit.col };
+          state.hoveredTile = { row: hit.row, col: hit.col };
+          syncUI();
+        }
+        return;
+      }
+      moveActiveUnitTo(hit.row, hit.col);
+      return;
+    }
+    if (isTouch) {
+      state.touchPendingMove = null;
+      state.hoveredTile = null;
+      const tappedEntity = hitTestUnitIcon(bx, by, sx, sy);
+      if (tappedEntity) {
+        if (state.touchEntityTooltipId === tappedEntity.id) {
+          hideEntityTooltip();
+        } else {
+          state.touchEntityTooltipId = tappedEntity.id;
+          updateEntityTooltip(tappedEntity, e.clientX, e.clientY);
+        }
+      } else {
+        hideEntityTooltip();
+      }
+    }
+    syncUI();
+  });
+
+  // Tap Player 1 / Player 2 HUD cards on touch/mobile to toggle Entity Stat Tooltip
+  ["p1", "p2"].forEach((uid) => {
+    const cardEl = document.getElementById(`card-${uid}`);
+    if (!cardEl) return;
+    cardEl.addEventListener("click", (e) => {
+      if (lastPointerType !== "touch" && !isMobileViewport()) return;
+      if (state.touchEntityTooltipId === uid) {
+        hideEntityTooltip();
+      } else {
+        state.touchEntityTooltipId = uid;
+        const r = cardEl.getBoundingClientRect();
+        updateEntityTooltip(state.units[uid], r.left + r.width * 0.5, r.top);
+      }
+    });
+  });
+
+  // Mobile collapsible Admin Console toggle (hidden on desktop > 900px)
+  if (adminConsoleEl && mobileAdminToggleEl) {
+    const toggleMobileAdmin = () => {
+      if (!isMobileViewport()) return;
+      const collapsed = adminConsoleEl.classList.toggle("mobile-collapsed");
+      mobileAdminToggleEl.textContent = collapsed ? "Show ▾" : "Hide ▴";
+      mobileAdminToggleEl.setAttribute("aria-expanded", collapsed ? "false" : "true");
+      resizeMatrix();
+    };
+    mobileAdminToggleEl.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleMobileAdmin();
+    });
+    const adminHeaderEl = document.getElementById("admin-header");
+    if (adminHeaderEl) {
+      adminHeaderEl.addEventListener("click", toggleMobileAdmin);
+    }
+  }
+
+  document.getElementById("btn-map-editor").addEventListener("click", toggleMapEditor);
+  document.getElementById("btn-move-spawn").addEventListener("click", toggleMoveSpawn);
+
+  document.getElementById("btn-deck").addEventListener("click", () => {
+    if (state.modalMode === "deck") closeCardModal(); else openCardModal("deck");
+  });
+
+  const btnHandEl = document.getElementById("btn-hand");
+  btnHandEl.addEventListener("click", (e) => {
+    const au = state.units[state.activeSide];
+    if (isOnTileType(au, "void")) {
+      if (lastPointerType === "touch" || isMobileViewport()) {
+        const r = btnHandEl.getBoundingClientRect();
+        showCursorNote("Void Space: only moving & downloading allowed!", r.left + r.width * 0.5, r.top, 2200);
+      }
+      return;
+    }
+    if (au.hand.length === 0) {
+      if (lastPointerType === "touch" || isMobileViewport()) {
+        const r = btnHandEl.getBoundingClientRect();
+        showCursorNote("Hand is empty! Download cards from Deck.", r.left + r.width * 0.5, r.top, 2000);
+      }
+      return;
+    }
+    if (state.modalMode === "hand") closeCardModal(); else openCardModal("hand");
+  });
+  const onHandHover = (e) => {
+    if (lastPointerType === "touch") return;
+    const au = state.units[state.activeSide];
+    if (isOnTileType(au, "void")) {
+      showCursorNote("Void Space: only moving & downloading allowed!", e.clientX, e.clientY);
+    } else if (au.hand.length === 0) {
+      showCursorNote("Hand is empty!", e.clientX, e.clientY);
+    } else {
+      hideCursorTooltip();
+    }
+  };
+  btnHandEl.addEventListener("mouseenter", onHandHover);
+  btnHandEl.addEventListener("mousemove", onHandHover);
+  btnHandEl.addEventListener("mouseleave", hideCursorTooltip);
+
+  document.getElementById("btn-discard").addEventListener("click", () => {
+    if (state.modalMode === "discard") closeCardModal(); else openCardModal("discard");
+  });
+
+  document.getElementById("btn-close-deck").addEventListener("click", closeCardModal);
+  deckOverlayEl.addEventListener("click", (e) => {
+    if (e.target === deckOverlayEl) closeCardModal();
+  });
+
+  document.getElementById("btn-stats-p1").addEventListener("click", () => {
+    if (state.statsEditorUnitId === "p1") closeStatsModal(); else openStatsModal("p1");
+  });
+  document.getElementById("btn-stats-p2").addEventListener("click", () => {
+    if (state.statsEditorUnitId === "p2") closeStatsModal(); else openStatsModal("p2");
+  });
+  document.getElementById("btn-close-stats").addEventListener("click", closeStatsModal);
+  statsOverlayEl.addEventListener("click", (e) => {
+    if (e.target === statsOverlayEl) closeStatsModal();
+  });
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      if (state.statsEditorUnitId) closeStatsModal();
+      else if (isCardModalOpen()) closeCardModal();
+      else if (isAdminBoardMode()) { exitAdminBoardModes(); refreshReachable(); syncUI(); }
+    }
+  });
+
+  const btnEndEl = document.getElementById("btn-end-turn");
+  btnEndEl.addEventListener("click", () => {
+    const au = state.units[state.activeSide];
+    if (!state.busy && !state.winnerId && !state.pendingAttack && mustDownloadToEndTurn(au)) {
+      if (lastPointerType === "touch" || isMobileViewport()) {
+        const r = btnEndEl.getBoundingClientRect();
+        showCursorNote("Select a card to download from Deck first!", r.left + r.width * 0.5, r.top, 2200);
+      }
+      return;
+    }
+    endActiveTurn(false);
+  });
+  const onEndHover = (e) => {
+    if (lastPointerType === "touch") return;
+    const au = state.units[state.activeSide];
+    if (!state.busy && !state.winnerId && !state.pendingAttack && mustDownloadToEndTurn(au)) {
+      showCursorNote("Select a card to download from Deck first!", e.clientX, e.clientY);
+    } else {
+      hideCursorTooltip();
+    }
+  };
+  btnEndEl.addEventListener("mouseenter", onEndHover);
+  btnEndEl.addEventListener("mousemove", onEndHover);
+  btnEndEl.addEventListener("mouseleave", hideCursorTooltip);
+  document.getElementById("btn-reset").addEventListener("click", resetBattlefield);
+  document.getElementById("btn-rematch").addEventListener("click", resetBattlefield);
+
+  const btnView2d = document.getElementById("btn-view-2d");
+  const btnViewSide = document.getElementById("btn-view-side");
+  const btnViewSE = document.getElementById("btn-view-se");
+  const btnProjPersp = document.getElementById("btn-proj-persp");
+  const btnProjOrtho = document.getElementById("btn-proj-ortho");
+
+  function syncCameraButtons() {
+    if (btnView2d) btnView2d.classList.toggle("active", state.viewMode === "2d");
+    if (btnViewSide) btnViewSide.classList.toggle("active", state.viewMode === "side");
+    if (btnViewSE) btnViewSE.classList.toggle("active", state.viewMode === "se");
+    const is2d = state.viewMode === "2d";
+    if (btnProjPersp) {
+      btnProjPersp.disabled = is2d;
+      btnProjPersp.classList.toggle("active", state.projMode === "persp");
+    }
+    if (btnProjOrtho) {
+      btnProjOrtho.disabled = is2d;
+      btnProjOrtho.classList.toggle("active", state.projMode === "ortho");
+    }
+  }
+
+  function setViewMode(mode) {
+    state.viewMode = mode;
+    syncCameraButtons();
+    resizeBattlefieldCanvas();
+  }
+  function setProjMode(mode) {
+    state.projMode = mode;
+    syncCameraButtons();
+  }
+
+  if (btnView2d) btnView2d.addEventListener("click", () => setViewMode("2d"));
+  if (btnViewSide) btnViewSide.addEventListener("click", () => setViewMode("side"));
+  if (btnViewSE) btnViewSE.addEventListener("click", () => setViewMode("se"));
+  if (btnProjPersp) btnProjPersp.addEventListener("click", () => setProjMode("persp"));
+  if (btnProjOrtho) btnProjOrtho.addEventListener("click", () => setProjMode("ortho"));
+  syncCameraButtons();
+
+  const btnLabels = document.getElementById("btn-labels");
+  btnLabels.addEventListener("click", () => {
+    state.showCoords = !state.showCoords;
+    btnLabels.classList.toggle("active", state.showCoords);
+    btnLabels.textContent = `Coords: ${state.showCoords ? "ON" : "OFF"}`;
+  });
+
+  const btnAnimate = document.getElementById("btn-animate");
+  btnAnimate.addEventListener("click", () => {
+    state.animate = !state.animate;
+    btnAnimate.classList.toggle("active", state.animate);
+    btnAnimate.textContent = `Anim: ${state.animate ? "ON" : "OFF"}`;
+  });
+
+  const onViewportResize = () => {
+    resizeMatrix();
+    resizeBattlefieldCanvas();
+  };
+  window.addEventListener("resize", onViewportResize);
+  if (typeof ResizeObserver !== "undefined" && canvas.parentElement) {
+    new ResizeObserver(resizeBattlefieldCanvas).observe(canvas.parentElement);
+  }
+
+  function loop() {
+    state.tick++;
+    if ((window.devicePixelRatio || 1) !== lastCanvasDpr) resizeBattlefieldCanvas();
+    stepPathAnimation();
+    renderMatrix(state.animate);
+    renderBattlefield();
+    requestAnimationFrame(loop);
+  }
+
+  resizeMatrix();
+  resizeBattlefieldCanvas();
+  resetBattlefield();
+  loop();
+})();

@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Project Last Hope — 5×5 Battle Prototype</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="viewport-wrap">
+    <!-- Unified widescreen game screen (shifts green <-> red by active player) -->
+    <div class="game-screen theme-p1" id="game-screen">
+      <!-- Matrix code backdrop spanning the entire game screen -->
+      <canvas id="matrix-bg" aria-hidden="true"></canvas>
+
+      <!-- In-game HUD docked on the left inside the game screen -->
+      <aside class="game-hud" aria-label="Battlefield controls and status">
+        <div class="hud-header">
+          <div class="hud-turn-row">
+            <span class="turn-pill" id="turn-pill">P1 TURN</span>
+            <span class="hud-counters">
+              <span class="round-num" id="round-num" title="Completed rounds in this battle">ROUNDS 0</span>
+              <span class="turn-num" id="turn-num">TURN 01</span>
+            </span>
+          </div>
+        </div>
+
+        <!-- Movement Points, Deck / Hand / Discard & End Turn -->
+        <section class="hud-section hud-actions-section">
+          <div class="section-row">
+            <span class="section-label">Movement Points</span>
+            <span class="mp-value" id="mp-value">2 / 9 MP</span>
+          </div>
+          <div class="mp-pips" id="mp-pips" aria-label="Movement points remaining"></div>
+          <div class="mp-rule" id="mp-rule">1px card · 1.5px diag · +2/turn (max 9)</div>
+          <div class="action-row">
+            <button id="btn-deck" class="deck-btn" type="button">
+              Deck <span class="deck-count" id="deck-count">15/30</span>
+            </button>
+            <button id="btn-hand" class="deck-btn hand-btn is-disabled" type="button" aria-disabled="true">
+              Hand <span class="deck-count" id="hand-count">0/5</span>
+            </button>
+          </div>
+          <div class="action-row secondary-action-row">
+            <button id="btn-end-turn" class="end-turn-btn" type="button">
+              End Turn
+            </button>
+            <button id="btn-discard" class="discard-btn" type="button">
+              Discard <span class="deck-count" id="discard-count">0</span>
+            </button>
+          </div>
+          <div id="download-status" class="download-status hidden" aria-live="polite"></div>
+        </section>
+
+        <!-- Players (stats appear on board cursor hover, not in panel) -->
+        <section class="hud-section hud-players-section">
+          <div class="section-label">Players <span class="desktop-only-hint">(hover on board for stats)</span><span class="mobile-only-hint">(tap for stats)</span></div>
+          <div class="unit-list">
+            <div class="unit-card active-turn" id="card-p1">
+              <canvas class="sprite-swatch" data-swatch="p1" width="32" height="32"></canvas>
+              <div class="unit-meta">
+                <span class="unit-name">Player 1</span>
+                <span class="unit-pos" id="pos-p1">B1 · 720 HP · 2/9 MP</span>
+              </div>
+              <span class="unit-tag p1-tag">P1</span>
+            </div>
+            <div class="unit-card" id="card-p2">
+              <canvas class="sprite-swatch" data-swatch="p2" width="32" height="32"></canvas>
+              <div class="unit-meta">
+                <span class="unit-name">Player 2</span>
+                <span class="unit-pos" id="pos-p2">D5 · 720 HP · 0/9 MP</span>
+              </div>
+              <span class="unit-tag p2-tag">P2</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Space Inspector -->
+        <section class="hud-section hud-readout-section">
+          <div class="section-label">Space Readout</div>
+          <div class="inspector-compact">
+            <canvas class="sprite-swatch large" id="inspector-swatch" width="36" height="36"></canvas>
+            <div class="inspector-lines">
+              <div class="inspector-top">
+                <span class="inspector-coord" id="inspector-coord">B1</span>
+                <span class="inspector-type" id="inspector-type">Concrete Tile</span>
+              </div>
+              <div class="inspector-sub" id="inspector-sub">
+                Player 1 · Current Space
+              </div>
+              <div class="inspector-desc" id="inspector-desc"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Player View Controls -->
+        <section class="hud-section hud-display-section">
+          <div class="section-label">Display Controls</div>
+          <div class="view-toggle-row" role="group" aria-label="Camera angle">
+            <button id="btn-view-2d" class="hud-mini-btn active" type="button" title="Top-down 2D battlefield view">
+              2D
+            </button>
+            <button id="btn-view-side" class="hud-mini-btn" type="button" title="45° diagonal side view looking North">
+              45° Side
+            </button>
+            <button id="btn-view-se" class="hud-mini-btn" type="button" title="45° SouthEast corner view (E5 front)">
+              SE Corner
+            </button>
+          </div>
+          <div class="admin-toggle-row" role="group" aria-label="3D projection mode">
+            <button id="btn-proj-persp" class="hud-mini-btn active" type="button" disabled title="3D perspective projection (used in 45° Side / SE Corner)">
+              3D Persp
+            </button>
+            <button id="btn-proj-ortho" class="hud-mini-btn" type="button" disabled title="Orthographic isometric/oblique projection (used in 45° Side / SE Corner)">
+              Ortho
+            </button>
+          </div>
+          <div class="admin-toggle-row">
+            <button id="btn-labels" class="hud-mini-btn" type="button" title="Toggle coordinate labels (A-E, 1-5)">
+              Coords: OFF
+            </button>
+            <button id="btn-animate" class="hud-mini-btn active" type="button" title="Toggle tile and background animations">
+              Anim: ON
+            </button>
+          </div>
+        </section>
+      </aside>
+
+      <!-- Wide open battlefield area floating over the Matrix background -->
+      <main class="battlefield-area" aria-label="5 by 5 tactical battlefield">
+        <canvas id="battlefield-canvas" width="540" height="540"></canvas>
+        <p class="stage-hint" id="stage-hint">
+          Move into the opponent's space to strike with <strong>Deck</strong> Battle Cards, or press <strong>End Turn</strong>.
+        </p>
+
+        <!-- In-game Deck / Hand / Discard Overlay inside the battlefield viewport -->
+        <div id="deck-overlay" class="deck-overlay" aria-hidden="true">
+          <div class="deck-modal">
+            <div class="deck-modal-head">
+              <div>
+                <h2 id="deck-modal-title">Player 1 Deck</h2>
+                <p id="deck-modal-sub" class="deck-modal-sub">15 / 30 Cards · Download cards into your Hand (rate based on TAC)</p>
+              </div>
+              <button id="btn-close-deck" class="deck-close-btn" type="button" aria-label="Close card viewer">✕</button>
+            </div>
+            <div id="deck-dl-banner" class="dl-banner hidden"></div>
+            <div id="deck-inspect-bar" class="deck-inspect-bar hidden" aria-live="polite"></div>
+            <div id="deck-cards" class="deck-cards"></div>
+          </div>
+        </div>
+
+        <!-- Defender Reaction & Counter 1d8 Clash Overlay -->
+        <div id="react-overlay" class="deck-overlay" aria-hidden="true">
+          <div class="deck-modal react-modal" id="react-modal">
+            <div class="deck-modal-head">
+              <div>
+                <h2 id="react-title">Player 2 — React!</h2>
+                <p id="react-sub" class="deck-modal-sub">Incoming attack</p>
+              </div>
+            </div>
+            <div id="react-body"></div>
+          </div>
+        </div>
+
+        <!-- Character Stat Sheet Editor Overlay (Admin Console) -->
+        <div id="stats-overlay" class="deck-overlay" aria-hidden="true">
+          <div class="deck-modal stats-modal" id="stats-modal">
+            <div class="deck-modal-head">
+              <div>
+                <h2 id="stats-modal-title">Player 1 — Stat Sheet</h2>
+                <p id="stats-modal-sub" class="deck-modal-sub">Adjust TGH, MBL, and TAC (Ranks 1–5)</p>
+              </div>
+              <button id="btn-close-stats" class="deck-close-btn" type="button" aria-label="Close stat sheet">✕</button>
+            </div>
+            <div id="stats-modal-body" class="stats-editor-body"></div>
+          </div>
+        </div>
+
+        <!-- Victory Overlay -->
+        <div id="victory-overlay" class="victory-overlay" aria-hidden="true">
+          <div class="victory-card">
+            <h2 id="victory-title">Player 1 Wins!</h2>
+            <p id="victory-sub">Opponent reduced to 0 HP.</p>
+            <button id="btn-rematch" class="end-turn-btn" type="button">Rematch</button>
+          </div>
+        </div>
+      </main>
+
+      <!-- Admin Console docked on the right inside the game screen -->
+      <aside class="admin-console mobile-collapsed" id="admin-console" aria-label="Admin testing console">
+        <div class="admin-header" id="admin-header">
+          <span class="admin-badge">ADMIN CONSOLE</span>
+          <span class="admin-sub">The Battlefield</span>
+          <button id="mobile-admin-toggle" class="mobile-admin-toggle" type="button" aria-expanded="false">Show ▾</button>
+        </div>
+
+        <div class="admin-console-body" id="admin-console-body">
+        <!-- Map Editor & Spawn Tools -->
+        <section class="hud-section">
+          <div class="section-label">Battlefield Tools</div>
+          <div class="admin-btn-stack">
+            <button id="btn-map-editor" class="admin-tool-btn" type="button">
+              <span>Map Editor</span>
+              <span class="tool-state" id="map-editor-state">OFF</span>
+            </button>
+            <button id="btn-move-spawn" class="admin-tool-btn" type="button">
+              <span>Move Spawn Point</span>
+              <span class="tool-state" id="move-spawn-state">OFF</span>
+            </button>
+          </div>
+          <div id="spawn-prompt" class="spawn-prompt hidden" aria-live="polite"></div>
+          <div id="map-editor-panel" class="map-editor-panel hidden" aria-label="Tile palette">
+            <div class="palette-head">
+              <span class="palette-label">Brush: <strong id="brush-name">Concrete Tile</strong></span>
+              <span class="palette-hint">Click / drag board</span>
+            </div>
+            <div id="tile-palette" class="tile-palette"></div>
+          </div>
+        </section>
+
+        <!-- Character Stat Sheets -->
+        <section class="hud-section">
+          <div class="section-label">Character Stat Sheets</div>
+          <div class="admin-btn-stack">
+            <button id="btn-stats-p1" class="admin-stat-btn p1-stat-btn" type="button">
+              <span>Player 1 Stats</span>
+              <span class="stat-summary" id="admin-sum-p1">3/3/3</span>
+            </button>
+            <button id="btn-stats-p2" class="admin-stat-btn p2-stat-btn" type="button">
+              <span>Player 2 Stats</span>
+              <span class="stat-summary" id="admin-sum-p2">3/3/3</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Match Reset -->
+        <section class="hud-section">
+          <div class="section-label">Match Controls</div>
+          <button id="btn-reset" class="admin-reset-btn" type="button" title="Reset battle and return players to their spawn points">
+            Reset Battlefield
+          </button>
+        </section>
+
+        <!-- Battle Feed -->
+        <section class="hud-section log-section">
+          <div class="section-label">Battle Feed</div>
+          <ul class="turn-log" id="turn-log"></ul>
+        </section>
+        </div>
+      </aside>
+
+      <!-- Cursor-following entity stat tooltip -->
+      <div id="entity-tooltip" class="entity-tooltip" role="tooltip" aria-hidden="true"></div>
+
+      <!-- Cursor-following card detail / empty-hand tooltip -->
+      <div id="cursor-tooltip" class="cursor-tooltip" role="tooltip" aria-hidden="true"></div>
+    </div>
+  </div>
+
+  <script src="battlefield.js"></script>
+</body>
+</html>
