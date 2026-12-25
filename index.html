@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Project Last Hope — 5×5 Battle Prototype</title>
-  <link rel="stylesheet" href="styles.css?v=75" />
+  <link rel="stylesheet" href="styles.css?v=76" />
 </head>
 <body>
   <div class="viewport-wrap">
@@ -297,6 +297,10 @@
               <span>Entity Placer</span>
               <span class="tool-state" id="move-spawn-state">OFF</span>
             </button>
+            <button id="btn-object-pusher" class="admin-tool-btn" type="button">
+              <span>Object Pusher</span>
+              <span class="tool-state" id="object-pusher-state">OFF</span>
+            </button>
           </div>
           <div id="object-placer-panel" class="map-editor-panel hidden" aria-label="Object palette">
             <div class="palette-head">
@@ -315,6 +319,14 @@
               <option value="p2">Player 2 (P2)</option>
             </select>
             <div id="spawn-prompt" class="spawn-prompt hidden" aria-live="polite"></div>
+          </div>
+          <div id="object-pusher-panel" class="map-editor-panel hidden" aria-label="Object pusher">
+            <div class="palette-head">
+              <span class="palette-label">Object Pusher</span>
+              <span class="palette-hint" id="object-pusher-hint">0 DMG · Unlimited range</span>
+            </div>
+            <div id="object-pusher-target-row" class="object-pusher-target-row hidden"></div>
+            <div id="object-pusher-prompt" class="spawn-prompt" aria-live="polite"></div>
           </div>
           <div id="map-editor-panel" class="map-editor-panel hidden" aria-label="Tile palette">
             <div class="palette-head">
@@ -366,6 +378,6 @@
   </div>
 
   <script async src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-  <script src="battlefield.js?v=75"></script>
+  <script src="battlefield.js?v=76"></script>
 </body>
 </html>

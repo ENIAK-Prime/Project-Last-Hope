@@ -762,6 +762,49 @@ body {
   color: #f1f5f9;
 }
 
+.object-pusher-target-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.object-pusher-target-row.hidden {
+  display: none;
+}
+
+.pusher-target-chip {
+  flex: 1 1 auto;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(251, 146, 60, 0.52);
+  background: rgba(251, 146, 60, 0.14);
+  color: #ffedd5;
+  font-size: 0.68rem;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, transform 0.1s;
+}
+
+.pusher-target-chip:hover {
+  background: rgba(251, 146, 60, 0.28);
+  border-color: #fdba74;
+}
+
+.pusher-target-chip.active {
+  background: rgba(251, 146, 60, 0.36);
+  border-color: #fed7aa;
+  color: #ffffff;
+  box-shadow: 0 0 0 1px rgba(251, 146, 60, 0.4);
+}
+
+.pusher-target-chip.clear-chip {
+  flex: 0 0 auto;
+  border-color: rgba(148, 163, 184, 0.45);
+  background: rgba(30, 41, 59, 0.72);
+  color: #cbd5e1;
+}
+
 .palette-head {
   display: flex;
   align-items: baseline;

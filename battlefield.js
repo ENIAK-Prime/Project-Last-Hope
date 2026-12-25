@@ -821,6 +821,9 @@
     objectBrush: "tile_stone",
     spawnEditMode: null, // null | "select_tile" (Entity Placer active)
     spawnEditUnitId: "p1", // "p1" | "p2"
+    objectPusherOpen: false,
+    objectPusherTarget: null, // null | { kind: "object"|"unit", id: string }
+    objectPusherChoices: null, // null | [{ kind, id, label, row, col }, ...] when multiple targets share a space
     customStats: {
       p1: { tgh: 3, mbl: 3, tac: 3 },
       p2: { tgh: 3, mbl: 3, tac: 3 }
@@ -879,7 +882,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v75";
+  const BUILD_VERSION = "v76";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
@@ -945,7 +948,7 @@
   const opponentIdOf = (id) => (id === "p1" ? "p2" : "p1");
   const areSharingSpace = () =>
     state.units.p1.row === state.units.p2.row && state.units.p1.col === state.units.p2.col;
-  const isAdminBoardMode = () => state.mapEditorOpen || state.objectPlacerOpen || state.spawnEditMode !== null;
+  const isAdminBoardMode = () => state.mapEditorOpen || state.objectPlacerOpen || state.spawnEditMode !== null || state.objectPusherOpen;
 
   // ---------------------------------------------------------------------------
   // Matrix code rain background (Green on P1 turn, Red on P2 turn)
@@ -4299,7 +4302,10 @@
     }
   }
 
-  function resolveTileStoneSlide(pusher, stone, destRow, destCol, verb = "pushed") {
+  function resolveTileStoneSlide(pusher, stone, destRow, destCol, verb = "pushed", opts = {}) {
+    const noDamage = Boolean(opts && opts.noDamage);
+    const isAdmin = Boolean(opts && opts.isAdmin);
+    const actorPrefix = isAdmin ? "[Admin Pusher] Pushed" : `${pusher.name} ${verb}`;
     const startRow = stone.row, startCol = stone.col;
     const dr = Math.sign(destRow - startRow);
     const dc = Math.sign(destCol - startCol);
@@ -4374,7 +4380,7 @@
         state.grid[fallOutcome.row][fallOutcome.col] = mimic;
         state.crumbleTimers.delete(tileKey(fallOutcome.row, fallOutcome.col));
         state.hitFx = { row: fallOutcome.row, col: fallOutcome.col, text: `FILLED → ${mimicShort.toUpperCase()}`, fxType: "block", framesLeft: 50, maxFrames: 50 };
-        pushLog(`${pusher.name} ${verb} Tile Stone (${fromLabel} → ${holeLbl}) into a Void Space — it vanished and transformed the hole into a ${mimicLabel}!`);
+        pushLog(`${actorPrefix} Tile Stone (${fromLabel} → ${holeLbl}) into a Void Space — it vanished and transformed the hole into a ${mimicLabel}!`);
         state.inspectedTile = { row: fallOutcome.row, col: fallOutcome.col };
         refreshReachable();
         syncUI();
@@ -4385,7 +4391,7 @@
         const cloudLbl = coordLabel(fallOutcome.row, fallOutcome.col);
         state.objects = state.objects.filter((o) => o.id !== stone.id);
         state.hitFx = { row: fallOutcome.row, col: fallOutcome.col, text: "FELL THROUGH!", fxType: "dodge", framesLeft: 48, maxFrames: 48 };
-        pushLog(`${pusher.name} ${verb} Tile Stone (${fromLabel} → ${cloudLbl}) onto a Cloud Space — it fell through and vanished!`);
+        pushLog(`${actorPrefix} Tile Stone (${fromLabel} → ${cloudLbl}) onto a Cloud Space — it fell through and vanished!`);
         state.inspectedTile = { row: fallOutcome.row, col: fallOutcome.col };
         refreshReachable();
         syncUI();
@@ -4394,7 +4400,7 @@
 
       if (heavyBlocker) {
         state.hitFx = { row: heavyBlocker.row, col: heavyBlocker.col, text: "HEAVY! BLOCKED", fxType: "block", framesLeft: 48, maxFrames: 48 };
-        pushLog(`${pusher.name} ${verb} Tile Stone (${fromLabel} → ${toLabel}), stopped right before ${heavyBlocker.name} (HEAVY)!`);
+        pushLog(`${actorPrefix} Tile Stone (${fromLabel} → ${toLabel}), stopped right before ${heavyBlocker.name} (HEAVY)!`);
         state.inspectedTile = { row: stone.row, col: stone.col };
         refreshReachable();
         syncUI();
@@ -4402,11 +4408,11 @@
       }
 
       if (impact) {
-        const crushDmg = stone.hp;
+        const crushDmg = noDamage ? 0 : stone.hp;
         const sourceLabel = `pushed Tile Stone (${crushDmg} HP)`;
         if (impact.obj) {
-          impact.obj.hp = Math.max(0, impact.obj.hp - crushDmg);
-          if (impact.obj.hp <= 0) {
+          if (!noDamage) impact.obj.hp = Math.max(0, impact.obj.hp - crushDmg);
+          if (!noDamage && impact.obj.hp <= 0) {
             state.objects = state.objects.filter((o) => o.id !== impact.obj.id);
             pushLog(`Tile Stone at ${coordLabel(impact.row, impact.col)} took ${crushDmg} collision DMG and SHATTERED!`);
           } else if (impact.displaceTo) {
@@ -4426,11 +4432,15 @@
             } else if (!objectAt(impact.displaceTo.row, impact.displaceTo.col, impact.obj.id) && (dispTile === "mist" || unitsAt(impact.displaceTo.row, impact.displaceTo.col).length === 0)) {
               impact.obj.row = impact.displaceTo.row;
               impact.obj.col = impact.displaceTo.col;
-              pushLog(`Tile Stone at ${oldLbl} was shoved → ${dispLbl} and took ${crushDmg} DMG (${impact.obj.hp}/${impact.obj.maxHp} HP)${dispTile === "mist" ? " (now INTANGIBLE)" : ""}!`);
-            } else {
+              pushLog(
+                noDamage
+                  ? `[Admin Pusher] Tile Stone at ${oldLbl} was shoved → ${dispLbl} (0 DMG${dispTile === "mist" ? ", now INTANGIBLE" : ""})!`
+                  : `Tile Stone at ${oldLbl} was shoved → ${dispLbl} and took ${crushDmg} DMG (${impact.obj.hp}/${impact.obj.maxHp} HP)${dispTile === "mist" ? " (now INTANGIBLE)" : ""}!`
+              );
+            } else if (!noDamage) {
               pushLog(`Tile Stone at ${coordLabel(impact.row, impact.col)} took ${crushDmg} collision DMG (${impact.obj.hp}/${impact.obj.maxHp} HP)!`);
             }
-          } else {
+          } else if (!noDamage) {
             pushLog(`Tile Stone at ${coordLabel(impact.row, impact.col)} took ${crushDmg} collision DMG (${impact.obj.hp}/${impact.obj.maxHp} HP)!`);
           }
         }
@@ -4440,9 +4450,13 @@
               const oldLbl = coordLabel(u.row, u.col);
               u.row = impact.displaceTo.row;
               u.col = impact.displaceTo.col;
-              pushLog(`${u.name} was pushed out of ${oldLbl} → ${coordLabel(u.row, u.col)} by the Tile Stone!`);
+              pushLog(`${u.name} was pushed out of ${oldLbl} → ${coordLabel(u.row, u.col)} by the Tile Stone${noDamage ? " (0 DMG, spawn unchanged)" : ""}!`);
             }
-            applyDirectCrushDamageToUnit(pusher, u, crushDmg, sourceLabel);
+            if (noDamage) {
+              state.hitFx = { row: u.row, col: u.col, text: "SHOVED! 0", fxType: "dodge", framesLeft: 42, maxFrames: 42 };
+            } else {
+              applyDirectCrushDamageToUnit(pusher, u, crushDmg, sourceLabel);
+            }
           });
         }
         state.inspectedTile = { row: stone.row, col: stone.col };
@@ -4453,7 +4467,7 @@
 
       const nowIntangible = isObjectIntangible(stone);
       state.hitFx = { row: stone.row, col: stone.col, text: nowIntangible ? "INTANGIBLE!" : (verb === "pulled" ? "PULLED!" : "PUSHED!"), fxType: "dodge", framesLeft: 40, maxFrames: 40 };
-      pushLog(`${pusher.name} ${verb} Tile Stone ${fromLabel} → ${toLabel} with Solar Palm${nowIntangible ? " (now INTANGIBLE in Fog Space)" : ""}!`);
+      pushLog(`${actorPrefix} Tile Stone ${fromLabel} → ${toLabel}${isAdmin ? "" : " with Solar Palm"}${nowIntangible ? " (now INTANGIBLE in Fog Space)" : ""}!`);
       state.inspectedTile = { row: stone.row, col: stone.col };
       refreshReachable();
       syncUI();
@@ -8135,6 +8149,9 @@
     state.isPainting = false;
     state.objectPlacerOpen = false;
     state.spawnEditMode = null;
+    state.objectPusherOpen = false;
+    state.objectPusherTarget = null;
+    state.objectPusherChoices = null;
   }
 
   function toggleMapEditor() {
@@ -8152,6 +8169,9 @@
       state.tileStonePlaceSrc = null;
       state.objectPlacerOpen = false;
       state.spawnEditMode = null;
+      state.objectPusherOpen = false;
+      state.objectPusherTarget = null;
+      state.objectPusherChoices = null;
       state.mapEditorOpen = true;
       buildTilePalette();
     }
@@ -8174,6 +8194,9 @@
       state.mapEditorOpen = false;
       state.isPainting = false;
       state.spawnEditMode = null;
+      state.objectPusherOpen = false;
+      state.objectPusherTarget = null;
+      state.objectPusherChoices = null;
       state.objectPlacerOpen = true;
       buildObjectPalette();
     }
@@ -8196,10 +8219,161 @@
       state.mapEditorOpen = false;
       state.isPainting = false;
       state.objectPlacerOpen = false;
+      state.objectPusherOpen = false;
+      state.objectPusherTarget = null;
+      state.objectPusherChoices = null;
       state.spawnEditMode = "select_tile";
       if (!state.spawnEditUnitId) state.spawnEditUnitId = "p1";
     }
     refreshReachable();
+    syncUI();
+  }
+
+  function toggleObjectPusher() {
+    if (!canUseAdminTools()) return;
+    if (state.busy || state.pendingAttack || state.magnetChoice) return;
+    if (state.objectPusherOpen) {
+      state.objectPusherOpen = false;
+      state.objectPusherTarget = null;
+      state.objectPusherChoices = null;
+    } else {
+      closeCardModal();
+      closeStatsModal();
+      state.quickStepActive = false;
+      state.quickStepHandIndex = null;
+      state.tileStonePlaceActive = false;
+      state.tileStonePlaceSrc = null;
+      state.mapEditorOpen = false;
+      state.isPainting = false;
+      state.objectPlacerOpen = false;
+      state.spawnEditMode = null;
+      state.objectPusherOpen = true;
+      state.objectPusherTarget = null;
+      state.objectPusherChoices = null;
+    }
+    refreshReachable();
+    syncUI();
+  }
+
+  function getObjectPusherTargetEntity() {
+    const t = state.objectPusherTarget;
+    if (!t) return null;
+    if (t.kind === "object") {
+      const obj = objectById(t.id);
+      return obj ? { kind: "object", id: obj.id, obj, row: obj.row, col: obj.col, label: `Tile Stone (${coordLabel(obj.row, obj.col)})` } : null;
+    }
+    const unit = state.units[t.id];
+    return unit ? { kind: "unit", id: unit.id, unit, row: unit.row, col: unit.col, label: `${unit.name} (${coordLabel(unit.row, unit.col)})` } : null;
+  }
+
+  function getObjectPusherOptions() {
+    const cur = getObjectPusherTargetEntity();
+    if (!cur) return [];
+    const out = [];
+    if (cur.kind === "object") {
+      // Unlimited-range 8-way straight/diagonal Solar Palm push rays across the full board
+      const dirs = [
+        [-1, 0], [1, 0], [0, -1], [0, 1],
+        [-1, -1], [-1, 1], [1, -1], [1, 1]
+      ];
+      for (let i = 0; i < dirs.length; i++) {
+        const [dr, dc] = dirs[i];
+        for (let step = 1; step < GRID_SIZE; step++) {
+          const nr = cur.row + dr * step;
+          const nc = cur.col + dc * step;
+          if (nr < 0 || nr >= GRID_SIZE || nc < 0 || nc >= GRID_SIZE) break;
+          out.push({ row: nr, col: nc });
+        }
+      }
+      return out;
+    }
+    // Player target: unlimited range to any non-MASSIVE space on the board (does not change spawn!)
+    for (let r = 0; r < GRID_SIZE; r++) {
+      for (let c = 0; c < GRID_SIZE; c++) {
+        if (r === cur.row && c === cur.col) continue;
+        if (!isMassiveAt(r, c)) out.push({ row: r, col: c });
+      }
+    }
+    return out;
+  }
+
+  function getPushableTargetsAt(row, col) {
+    const list = [];
+    const obj = objectAt(row, col);
+    if (obj) {
+      const intang = isObjectIntangible(obj) ? " · INTANGIBLE" : "";
+      list.push({ kind: "object", id: obj.id, label: `Tile Stone${intang}`, row, col });
+    }
+    unitsAt(row, col).forEach((u) => {
+      list.push({ kind: "unit", id: u.id, label: u.name, row, col });
+    });
+    return list;
+  }
+
+  function selectObjectPusherTarget(kind, id) {
+    state.objectPusherTarget = { kind, id };
+    const cur = getObjectPusherTargetEntity();
+    if (!cur) {
+      state.objectPusherTarget = null;
+    } else {
+      state.inspectedTile = { row: cur.row, col: cur.col };
+    }
+    syncUI();
+  }
+
+  function handleObjectPusherClick(hit) {
+    if (!hit || !canUseAdminTools() || state.busy) return;
+    const cur = getObjectPusherTargetEntity();
+
+    if (cur) {
+      // Clicking the selected target's own tile deselects it
+      if (hit.row === cur.row && hit.col === cur.col) {
+        state.objectPusherTarget = null;
+        state.objectPusherChoices = null;
+        syncUI();
+        return;
+      }
+      const opts = getObjectPusherOptions();
+      const valid = opts.some((o) => o.row === hit.row && o.col === hit.col);
+      if (valid) {
+        state.objectPusherTarget = null;
+        state.objectPusherChoices = null;
+        if (cur.kind === "object") {
+          resolveTileStoneSlide(state.units[state.activeSide], cur.obj, hit.row, hit.col, "pushed", { noDamage: true, isAdmin: true });
+        } else {
+          const u = cur.unit;
+          const fromLbl = coordLabel(u.row, u.col);
+          const toLbl = coordLabel(hit.row, hit.col);
+          animateUnitAlongPath(u.id, [{ row: u.row, col: u.col }, { row: hit.row, col: hit.col }], 0.18, () => {
+            state.hitFx = { row: hit.row, col: hit.col, text: "PUSHED!", fxType: "dodge", framesLeft: 40, maxFrames: 40 };
+            pushLog(`[Admin Pusher] Pushed ${u.name} ${fromLbl} → ${toLbl} (0 DMG, spawn unchanged).`);
+            state.inspectedTile = { row: hit.row, col: hit.col };
+            refreshReachable();
+            syncUI();
+          });
+        }
+        return;
+      }
+    }
+
+    // Pick pushable target(s) on the clicked tile
+    const found = getPushableTargetsAt(hit.row, hit.col);
+    if (found.length === 0) {
+      state.objectPusherTarget = null;
+      state.objectPusherChoices = null;
+      state.inspectedTile = { row: hit.row, col: hit.col };
+      syncUI();
+      return;
+    }
+    if (found.length === 1) {
+      state.objectPusherChoices = null;
+      selectObjectPusherTarget(found[0].kind, found[0].id);
+      return;
+    }
+    // Multiple valid targets share this space (e.g., Player + Intangible Tile Stone, or P1 + P2)
+    state.objectPusherChoices = found;
+    state.objectPusherTarget = { kind: found[0].kind, id: found[0].id };
+    state.inspectedTile = { row: hit.row, col: hit.col };
     syncUI();
   }
 
@@ -8422,6 +8596,9 @@
     state.isPainting = false;
     state.objectPlacerOpen = false;
     state.spawnEditMode = null;
+    state.objectPusherOpen = false;
+    state.objectPusherTarget = null;
+    state.objectPusherChoices = null;
     closeCardModal();
     closeReactionOverlay();
     closeStatsModal();
@@ -8776,6 +8953,15 @@
     const tsPlaceSet = new Set(tsPlaceOpts.map((n) => tileKey(n.row, n.col)));
     const magOptSet = state.magnetChoice ? new Set(state.magnetChoice.options.map((m) => tileKey(m.row, m.col))) : null;
     const pushOptSet = state.pushChoice ? new Set(state.pushChoice.options.map((m) => tileKey(m.row, m.col))) : null;
+    const adminPusherCur = state.objectPusherOpen ? getObjectPusherTargetEntity() : null;
+    const adminPusherOptSet = adminPusherCur ? new Set(getObjectPusherOptions().map((m) => tileKey(m.row, m.col))) : null;
+    const adminPusherPickSet = (state.objectPusherOpen && !adminPusherCur)
+      ? new Set([
+          tileKey(state.units.p1.row, state.units.p1.col),
+          tileKey(state.units.p2.row, state.units.p2.col),
+          ...state.objects.map((o) => tileKey(o.row, o.col))
+        ])
+      : null;
 
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
@@ -8846,6 +9032,17 @@
           fillPoly3D(hPts, "rgba(255, 196, 56, 0.14)", "rgba(255, 213, 112, 0.55)", 1.1);
           if (state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c) {
             fillPoly3D(hPts, "rgba(255, 224, 112, 0.34)", "#ffe070", 2.0);
+          }
+        } else if (state.objectPusherOpen) {
+          const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
+          if (adminPusherCur && adminPusherCur.row === it.r && adminPusherCur.col === it.c) {
+            fillPoly3D(hPts, "rgba(56, 189, 248, 0.34)", "#7dd3fc", 2.2);
+          } else if (adminPusherOptSet && adminPusherOptSet.has(k)) {
+            const pPulse = 0.65 + 0.35 * Math.sin(state.tick * 0.22);
+            fillPoly3D(hPts, isHov ? "rgba(251, 146, 60, 0.48)" : `rgba(251, 146, 60, ${(0.22 * pPulse).toFixed(2)})`, isHov ? "#fff7ed" : "#fb923c", isHov ? 2.2 : 1.6);
+          } else if (adminPusherPickSet && adminPusherPickSet.has(k)) {
+            const pPulse = 0.65 + 0.35 * Math.sin(state.tick * 0.2);
+            fillPoly3D(hPts, isHov ? "rgba(255, 224, 112, 0.38)" : `rgba(251, 146, 60, ${(0.24 * pPulse).toFixed(2)})`, isHov ? "#ffe070" : "#fdba74", isHov ? 2.2 : 1.7);
           }
         } else if (state.mapEditorOpen && state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c) {
           fillPoly3D(hPts, "rgba(255, 196, 56, 0.25)", "#ffd570", 2.0);
@@ -9566,6 +9763,60 @@
         ctx.strokeStyle = "#ffe070";
         ctx.stroke();
       }
+    } else if (state.objectPusherOpen) {
+      const cur = getObjectPusherTargetEntity();
+      const pulse = 0.65 + 0.35 * Math.sin(state.tick * 0.22);
+      if (cur) {
+        const tcx = ORIGIN_X + cur.col * CELL + CELL / 2;
+        const tcy = ORIGIN_Y + cur.row * CELL + CELL / 2;
+        drawOctagonPath(ctx, tcx, tcy, CELL / 2 - 1.6, OCT_CUT - 0.4);
+        ctx.fillStyle = "rgba(56, 189, 248, 0.30)";
+        ctx.fill();
+        ctx.lineWidth = 2.4;
+        ctx.strokeStyle = "#7dd3fc";
+        ctx.stroke();
+
+        getObjectPusherOptions().forEach((o) => {
+          const ocx = ORIGIN_X + o.col * CELL + CELL / 2;
+          const ocy = ORIGIN_Y + o.row * CELL + CELL / 2;
+          const isHov = state.hoveredTile && state.hoveredTile.row === o.row && state.hoveredTile.col === o.col;
+          drawOctagonPath(ctx, ocx, ocy, CELL / 2 - 1.6, OCT_CUT - 0.4);
+          ctx.fillStyle = isHov ? "rgba(251, 146, 60, 0.45)" : `rgba(251, 146, 60, ${(0.20 * pulse).toFixed(2)})`;
+          ctx.fill();
+          ctx.lineWidth = isHov ? 2.6 : 1.8;
+          ctx.strokeStyle = isHov ? "#fff7ed" : "#fb923c";
+          ctx.stroke();
+          if (isHov) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.moveTo(tcx, tcy);
+            ctx.lineTo(ocx, ocy);
+            ctx.strokeStyle = "#fed7aa";
+            ctx.lineWidth = 2.6;
+            ctx.setLineDash([4, 3]);
+            ctx.stroke();
+            ctx.restore();
+          }
+        });
+      } else {
+        const pickKeys = new Set([
+          tileKey(state.units.p1.row, state.units.p1.col),
+          tileKey(state.units.p2.row, state.units.p2.col),
+          ...state.objects.map((o) => tileKey(o.row, o.col))
+        ]);
+        pickKeys.forEach((k) => {
+          const [r, c] = k.split(",").map(Number);
+          const cx = ORIGIN_X + c * CELL + CELL / 2;
+          const cy = ORIGIN_Y + r * CELL + CELL / 2;
+          const isHov = state.hoveredTile && state.hoveredTile.row === r && state.hoveredTile.col === c;
+          drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.6, OCT_CUT - 0.4);
+          ctx.fillStyle = isHov ? "rgba(255, 224, 112, 0.36)" : `rgba(251, 146, 60, ${(0.22 * pulse).toFixed(2)})`;
+          ctx.fill();
+          ctx.lineWidth = isHov ? 2.6 : 1.9;
+          ctx.strokeStyle = isHov ? "#ffe070" : "#fdba74";
+          ctx.stroke();
+        });
+      }
     } else if (state.mapEditorOpen && !isAnyModalOpen() && state.hoveredTile) {
       const cx = ORIGIN_X + state.hoveredTile.col * CELL + CELL / 2;
       const cy = ORIGIN_Y + state.hoveredTile.row * CELL + CELL / 2;
@@ -10151,6 +10402,54 @@
       }
     }
 
+    const pushToolBtn = document.getElementById("btn-object-pusher");
+    const pushToolState = document.getElementById("object-pusher-state");
+    const pushToolPanel = document.getElementById("object-pusher-panel");
+    const pushTargetRow = document.getElementById("object-pusher-target-row");
+    const pushToolPrompt = document.getElementById("object-pusher-prompt");
+    if (pushToolBtn) pushToolBtn.classList.toggle("active", state.objectPusherOpen);
+    if (pushToolState) pushToolState.textContent = state.objectPusherOpen ? "ON" : "OFF";
+    if (pushToolPanel) pushToolPanel.classList.toggle("hidden", !state.objectPusherOpen);
+    if (state.objectPusherOpen) {
+      const curPushTarget = getObjectPusherTargetEntity();
+      if (!curPushTarget) state.objectPusherTarget = null;
+      if (pushTargetRow) {
+        pushTargetRow.innerHTML = "";
+        const hasChoices = Array.isArray(state.objectPusherChoices) && state.objectPusherChoices.length > 1;
+        if (hasChoices) {
+          pushTargetRow.classList.remove("hidden");
+          state.objectPusherChoices.forEach((ch) => {
+            const chip = document.createElement("button");
+            chip.type = "button";
+            const isSel = Boolean(curPushTarget && curPushTarget.kind === ch.kind && curPushTarget.id === ch.id);
+            chip.className = "pusher-target-chip" + (isSel ? " active" : "");
+            chip.textContent = ch.label;
+            chip.addEventListener("click", () => selectObjectPusherTarget(ch.kind, ch.id));
+            pushTargetRow.appendChild(chip);
+          });
+        } else if (curPushTarget) {
+          pushTargetRow.classList.remove("hidden");
+          const clearChip = document.createElement("button");
+          clearChip.type = "button";
+          clearChip.className = "pusher-target-chip clear-chip";
+          clearChip.textContent = "✕ Clear Target";
+          clearChip.addEventListener("click", () => {
+            state.objectPusherTarget = null;
+            state.objectPusherChoices = null;
+            syncUI();
+          });
+          pushTargetRow.appendChild(clearChip);
+        } else {
+          pushTargetRow.classList.add("hidden");
+        }
+      }
+      if (pushToolPrompt) {
+        pushToolPrompt.textContent = curPushTarget
+          ? `Pushing ${curPushTarget.label} — click any highlighted space (0 DMG, unlimited range).`
+          : "Click any Tile Stone or Player on the board to push/pull (0 DMG, spawn unchanged).";
+      }
+    }
+
     document.getElementById("turn-pill").textContent = isOnline()
       ? (isViewerTurn() ? `YOUR TURN (${state.activeSide.toUpperCase()})` : `${activeUnit.name.toUpperCase()} TURN`)
       : (isP1 ? "P1 TURN" : "P2 TURN");
@@ -10289,7 +10588,14 @@
     }
 
     const hint = document.getElementById("stage-hint");
-    if (state.spawnEditMode === "select_tile" && state.spawnEditUnitId) {
+    if (state.objectPusherOpen) {
+      const curPush = getObjectPusherTargetEntity();
+      if (curPush) {
+        hint.innerHTML = `<strong>Object Pusher (${curPush.label}):</strong> Click any highlighted orange space to simulate Solar Palm Push/Pull (unlimited range, 0 DMG, spawn unchanged) — click ${coordLabel(curPush.row, curPush.col)} to deselect.`;
+      } else {
+        hint.innerHTML = `<strong>Object Pusher:</strong> Click any <strong>Tile Stone</strong> or <strong>Player</strong> on the board to push/pull with unlimited range (0 DMG, spawn unchanged).`;
+      }
+    } else if (state.spawnEditMode === "select_tile" && state.spawnEditUnitId) {
       hint.innerHTML = `<strong>Entity Placer:</strong> Click spaces to place/move <strong>${state.units[state.spawnEditUnitId].name}</strong> (updates spawn). Switch entity or toggle OFF when done.`;
     } else if (state.objectPlacerOpen) {
       const objLbl = (ADMIN_OBJECTS.find((o) => o.id === state.objectBrush) || ADMIN_OBJECTS[0]).label;
@@ -10749,7 +11055,7 @@
       return;
     }
 
-    if (!state.mapEditorOpen && !state.objectPlacerOpen && state.spawnEditMode === null) {
+    if (!state.mapEditorOpen && !state.objectPlacerOpen && state.spawnEditMode === null && !state.objectPusherOpen) {
       const hoveredEntity = hitTestUnitIcon(bx, by, sx, sy);
       if (hoveredEntity) {
         hideCursorTooltip();
@@ -10830,6 +11136,10 @@
       state.magnetChoice = null;
       state.touchPendingMove = null;
       pullUnitIntoMagnet(unitId, chosen, onComplete);
+      return;
+    }
+    if (state.objectPusherOpen) {
+      handleObjectPusherClick(hit);
       return;
     }
     if (state.objectPlacerOpen) {
@@ -10957,6 +11267,8 @@
   const btnObjectPlacerEl = document.getElementById("btn-object-placer");
   if (btnObjectPlacerEl) btnObjectPlacerEl.addEventListener("click", toggleObjectPlacer);
   document.getElementById("btn-move-spawn").addEventListener("click", toggleMoveSpawn);
+  const btnObjectPusherEl = document.getElementById("btn-object-pusher");
+  if (btnObjectPusherEl) btnObjectPusherEl.addEventListener("click", toggleObjectPusher);
   const entityPlacerSelectEl = document.getElementById("entity-placer-select");
   if (entityPlacerSelectEl) {
     entityPlacerSelectEl.addEventListener("change", () => {
@@ -11028,6 +11340,7 @@
       else if (state.statsEditorUnitId) closeStatsModal();
       else if (isCardModalOpen()) closeCardModal();
       else if (state.tileStonePlaceActive) { state.tileStonePlaceActive = false; state.tileStonePlaceSrc = null; refreshReachable(); syncUI(); }
+      else if (state.objectPusherOpen && state.objectPusherTarget) { state.objectPusherTarget = null; state.objectPusherChoices = null; syncUI(); }
       else if (isAdminBoardMode()) { exitAdminBoardModes(); refreshReachable(); syncUI(); }
     }
   });
