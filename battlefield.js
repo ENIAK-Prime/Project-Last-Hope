@@ -112,7 +112,7 @@
       perStat: 10,
       minDmg: 30,
       shotFarPenaltyMinHalf: 6, // -2 Attacker PRB (+2 Def PRB) against distant targets (> 3px)
-      flavor: "A gilded pistol that fires a burning sphere of righteous energy!"
+      flavor: "A gilded pistol that fires a burning sphere of righteous energy! A bit easier to dodge from far away..."
     },
     quick_step: {
       id: "quick_step",
@@ -674,7 +674,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v60";
+  const BUILD_VERSION = "v61";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
