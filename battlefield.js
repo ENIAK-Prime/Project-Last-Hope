@@ -28,9 +28,11 @@
   const DECK_MAX_SIZE = 30;
   const HAND_MAX_SIZE = 5;
   const STARTING_DECK = [
-    "solar_fangs", "solar_fangs", "solar_fangs",
-    "solar_edge", "solar_edge", "solar_edge",
-    "solar_palm", "solar_palm", "solar_palm",
+    "solar_fangs", "solar_fangs", "solar_fangs", "solar_fangs",
+    "solar_edge", "solar_edge", "solar_edge", "solar_edge",
+    "solar_palm", "solar_palm", "solar_palm", "solar_palm",
+    "solar_arrow", "solar_arrow", "solar_arrow",
+    "solar_magnum", "solar_magnum", "solar_magnum",
     "quick_step", "quick_step", "quick_step",
     "brace_for_impact", "brace_for_impact", "brace_for_impact",
     "quick_draw", "quick_draw",
@@ -43,36 +45,74 @@
       name: "Solar Fangs",
       kind: "melee",
       lungeHalf: 4, // Lunging: up to 2px (2.0 MP) free move into target's space
+      throwable: true, // Outside lunge range -> becomes a SHOT dealing 10×MBL DMG (min 30)
+      throwPerStat: 10,
+      throwMinDmg: 30,
       reactionKind: "COUNTER",
       counterStyle: "RAPID",
       statKey: "mbl",
       statLabel: "MBL",
       baseDmg: 25,
-      perStat: 25
+      perStat: 25,
+      minDmg: 75,
+      flavor: "A pair of blessed daggers to assail your enemies with. Mercy to the Cruel is Cruelty to the Innocent."
     },
     solar_edge: {
       id: "solar_edge",
       name: "Solar Edge",
       kind: "melee",
       lungeHalf: 4,
+      deflect: true, // Can Counter SHOT attacks from any distance!
       reactionKind: "COUNTER",
       counterStyle: "GUARD",
       statKey: "tac",
       statLabel: "TAC",
       baseDmg: 25,
-      perStat: 25
+      perStat: 25,
+      minDmg: 75,
+      flavor: "A sword of holy providence. Evil fears not the righteous. It must be made to fear it's prey."
     },
     solar_palm: {
       id: "solar_palm",
       name: "Solar Palm",
       kind: "melee",
       lungeHalf: 4,
+      canPull: true, // Option to REEL target into user's space within 2px instead of LUNGE
+      canPush: true, // On hit (attack or reaction), option to shove target to any space within 2px
       reactionKind: "COUNTER",
       counterStyle: "CRUSH",
       statKey: "tgh",
       statLabel: "TGH",
       baseDmg: 25,
-      perStat: 25
+      perStat: 25,
+      minDmg: 75,
+      flavor: "Sacred wraps to protect your hands. A righteous hand delivers Justice and Mercy with equal fervor."
+    },
+    solar_arrow: {
+      id: "solar_arrow",
+      name: "Solar Arrow",
+      kind: "shot",
+      reactionKind: null,
+      statKey: "tac",
+      statLabel: "TAC",
+      baseDmg: 0,
+      perStat: 10,
+      minDmg: 30,
+      shotClosePenaltyMaxHalf: 4, // -2 Attacker PRB (+2 Def PRB) against nearby targets (<= 2px)
+      flavor: "Pull back and carefully aim a bow and arrow made of holy light! Best aimed at distant foes."
+    },
+    solar_magnum: {
+      id: "solar_magnum",
+      name: "Solar Magnum",
+      kind: "shot",
+      reactionKind: null,
+      statKey: "tgh",
+      statLabel: "TGH",
+      baseDmg: 0,
+      perStat: 10,
+      minDmg: 30,
+      shotFarPenaltyMinHalf: 6, // -2 Attacker PRB (+2 Def PRB) against distant targets (> 3px)
+      flavor: "A gilded pistol that fires a burning sphere of righteous energy!"
     },
     quick_step: {
       id: "quick_step",
@@ -80,7 +120,8 @@
       kind: "movement",
       reactionKind: "DODGE",
       defStatKey: "mbl",
-      defStatLabel: "MBL"
+      defStatLabel: "MBL",
+      flavor: "A deft hop into a cardinally adjacent space. Quick enough to be used as a DODGE!"
     },
     brace_for_impact: {
       id: "brace_for_impact",
@@ -90,27 +131,31 @@
       defStatKey: "tgh",
       defStatLabel: "TGH",
       baseBlock: 25,
-      perStat: 25
+      perStat: 25,
+      flavor: "Cross your arms to generate a barrier to defend yourself! I hope you're tough..."
     },
     quick_draw: {
       id: "quick_draw",
       name: "Quick Draw",
       kind: "utility",
-      reactionKind: "UTILITY"
+      reactionKind: "UTILITY",
+      flavor: "Sacrifice to play a card directly from your deck! Always useful to have on hand..."
     },
     card_return: {
       id: "card_return",
       name: "Card Return",
       kind: "retrieval",
       isRetrieval: true,
-      reactionKind: null
+      reactionKind: null,
+      flavor: "Sacrifice to return 2 cards from the Discard Pile to your Deck! Keep the pressure on!"
     },
     emergency_recall: {
       id: "emergency_recall",
       name: "Emergency Recall",
       kind: "retrieval",
       isRetrieval: true,
-      reactionKind: "RECALL"
+      reactionKind: "RECALL",
+      flavor: "Sacrifice to play a card directly from your Discard Pile!? Well that's just cheating!"
     }
   };
 
@@ -173,11 +218,45 @@
     return isOnTileType(entity, "metal") ? entity.defenseBuff * 2 : entity.defenseBuff;
   }
 
+  function calcGridDistHalf(r1, c1, r2, c2) {
+    const dr = Math.abs(r1 - r2);
+    const dc = Math.abs(c1 - c2);
+    const diag = Math.min(dr, dc);
+    const straight = Math.max(dr, dc) - diag;
+    return diag * 3 + straight * 2;
+  }
+
+  function getShotRangePenalty(atkCard, attacker, defender, isShot) {
+    if (!isShot) return { defBonus: 0, label: "" };
+    const distHalf = calcGridDistHalf(attacker.row, attacker.col, defender.row, defender.col);
+    if (atkCard.shotClosePenaltyMaxHalf !== undefined && distHalf <= atkCard.shotClosePenaltyMaxHalf) {
+      return { defBonus: 2, label: `Close Range (${formatMp(distHalf)}px: +2 Def PRB)` };
+    }
+    if (atkCard.shotFarPenaltyMinHalf !== undefined && distHalf > atkCard.shotFarPenaltyMinHalf) {
+      return { defBonus: 2, label: `Long Range (${formatMp(distHalf)}px: +2 Def PRB)` };
+    }
+    return { defBonus: 0, label: "" };
+  }
+
+  function isReactionCardUsableAgainstAttack(defCard, pa) {
+    if (!defCard || !pa) return false;
+    if (defCard.reactionKind === "DODGE" || defCard.reactionKind === "BLOCK") return true;
+    if (defCard.reactionKind === "COUNTER") {
+      if (!pa.isShot) return true;
+      // Against SHOT attacks: requires DEFLECT tag, OR attacker & defender sharing exact same space (lunge does NOT count!)
+      if (defCard.deflect) return true;
+      const a = state.units[pa.attackerId];
+      const d = state.units[pa.defenderId];
+      return Boolean(a && d && a.row === d.row && a.col === d.col);
+    }
+    return false;
+  }
+
   // Compute defender's PRB for ANY Reaction card:
-  // COUNTER -> Defender TAC + Style triangle (±2/0) (+2 PRB if standing on Training Mat)
-  // DODGE   -> Defender MBL (+2 PRB if standing in Fog Space)
-  // BLOCK   -> Defender TGH (+2 PRB if standing on Reinforced Tile)
-  function computeReactionPrb(attacker, atkCard, defender, defCard) {
+  // COUNTER/DEFLECT -> Defender TAC + Style triangle (±2/0 vs Melee, 0 vs Shot) (+2 Training Mat) (+2 Shot range penalty)
+  // DODGE           -> Defender MBL (+2 Fog Space) (+2 Shot range penalty)
+  // BLOCK           -> Defender TGH (+2 Reinforced Tile) (+2 Shot range penalty)
+  function computeReactionPrb(attacker, atkCard, defender, defCard, isShot = false) {
     const atkStatVal = effectiveStat(attacker, atkCard.statKey);
     let defStatKey = "tac";
     let defStatLabel = "TAC";
@@ -188,7 +267,7 @@
     if (defCard.reactionKind === "COUNTER") {
       defStatKey = "tac";
       defStatLabel = "TAC";
-      styleAdv = counterStyleAdvantage(defCard.counterStyle, atkCard.counterStyle);
+      styleAdv = isShot ? 0 : counterStyleAdvantage(defCard.counterStyle, atkCard.counterStyle);
       if (isOnTileType(defender, "training_mat")) {
         tileBonus = 2;
         tileBonusLabel = "Training Mat (+2)";
@@ -209,9 +288,13 @@
       }
     }
 
+    const rangePen = getShotRangePenalty(atkCard, attacker, defender, isShot);
+    const rangeBonus = rangePen.defBonus;
+    const rangeBonusLabel = rangePen.label;
+
     const defStatVal = effectiveStat(defender, defStatKey);
     const statDiff = defStatVal - atkStatVal;
-    const prb = Math.max(-4, Math.min(4, statDiff + styleAdv + tileBonus));
+    const prb = Math.max(-4, Math.min(4, statDiff + styleAdv + tileBonus + rangeBonus));
     return {
       atkStatVal,
       defStatVal,
@@ -220,13 +303,19 @@
       styleAdv,
       tileBonus,
       tileBonusLabel,
+      rangeBonus,
+      rangeBonusLabel,
       prb,
       rule: PRB_CHART[String(prb)]
     };
   }
 
-  function calcCardDamage(card, user) {
-    return card.baseDmg + card.perStat * effectiveStat(user, card.statKey);
+  function calcCardDamage(card, user, isShot = false) {
+    if (isShot && card.throwable) {
+      return Math.max(card.throwMinDmg || 30, (card.throwPerStat || 10) * effectiveStat(user, card.statKey));
+    }
+    const raw = card.baseDmg + card.perStat * effectiveStat(user, card.statKey);
+    return card.minDmg ? Math.max(card.minDmg, raw) : raw;
   }
 
   function calcBaseBlockPower(card, defender) {
@@ -260,12 +349,21 @@
 
   function cardTagsHtml(card) {
     if (card.kind === "melee") {
-      const lungeTag = card.lungeHalf > 0 ? `<span class="card-tag-pill tag-lunge">LUNGING</span>` : "";
+      const pills = [`<span class="card-tag-pill">MELEE</span>`];
+      if (card.lungeHalf > 0) pills.push(`<span class="card-tag-pill tag-lunge">LUNGING</span>`);
+      if (card.throwable) pills.push(`<span class="card-tag-pill tag-throw">THROWABLE</span>`);
+      if (card.deflect) pills.push(`<span class="card-tag-pill tag-deflect">DEFLECT</span>`);
+      if (card.canPull) pills.push(`<span class="card-tag-pill tag-pull">PULL</span>`);
+      if (card.canPush) pills.push(`<span class="card-tag-pill tag-push">PUSH</span>`);
+      if (card.reactionKind === "COUNTER") {
+        pills.push(`<span class="card-tag-pill style-${card.counterStyle.toLowerCase()}">COUNTER (${card.counterStyle})</span>`);
+      }
+      return `<div class="card-tags-row">${pills.join("")}</div>`;
+    }
+    if (card.kind === "shot") {
       return `
         <div class="card-tags-row">
-          <span class="card-tag-pill">MELEE</span>
-          ${lungeTag}
-          <span class="card-tag-pill style-${card.counterStyle.toLowerCase()}">COUNTER (${card.counterStyle})</span>
+          <span class="card-tag-pill tag-shot">SHOT</span>
         </div>`;
     }
     if (card.id === "quick_step") {
@@ -540,6 +638,9 @@
     quickStepDeckIndex: null,
     quickStepQuickDrawHandIndex: null,
     quickStepRecallInfo: null, // { source, discardIdx, qdDeckIdx } when Quick Step is launched via Emergency Recall
+    palmApproach: null,        // { sourceInfo, fromLabel, toLabel, distStr } when choosing Lunge vs Pull for Solar Palm
+    pushChoice: null,          // { pusherId, targetId, options: [{row,col}...] } after Solar Palm hits
+    shotBeam: null,            // { _id, fromRow, fromCol, toRow, toCol, color, framesLeft, maxFrames }
     hasAttackedThisTurn: false, // locks normal Brace for Impact once an attack card is used this turn
     pendingAttack: null,
     units: {
@@ -563,7 +664,8 @@
     log: [],
     timers: [],
     fxSeq: 0,
-    clashSeq: 0
+    clashSeq: 0,
+    shotSeq: 0
   };
 
   // ---------------------------------------------------------------------------
@@ -572,7 +674,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v56";
+  const BUILD_VERSION = "v60";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
@@ -605,6 +707,7 @@
     savedMyName: loadSavedPlayerName(),
     lastSentSig: "",
     lastAppliedFxId: 0,
+    lastAppliedShotId: 0,
     lastRenderedClashId: 0,
     suppressBroadcast: false,
     guestGlide: { p1: null, p2: null }
@@ -822,13 +925,20 @@
     return solidNeighbors <= 2;
   }
 
+  function formatLogEntryForViewer(entry, viewerSide) {
+    if (typeof entry === "string") return entry;
+    if (!entry || typeof entry !== "object") return "";
+    if (!isOnline() || viewerSide === entry.owner) return entry.priv || entry.pub || "";
+    return entry.pub || "";
+  }
+
   function renderLog() {
     const ul = document.getElementById("turn-log");
     if (!ul) return;
     ul.innerHTML = "";
     state.log.forEach((msg) => {
       const li = document.createElement("li");
-      li.textContent = msg;
+      li.textContent = formatLogEntryForViewer(msg, net.localSide);
       ul.appendChild(li);
     });
   }
@@ -975,7 +1085,7 @@
   }
 
   function refreshReachable() {
-    if (!state.busy && !state.winnerId && !state.pendingAttack && !state.quickStepActive && !isAdminBoardMode() && isMyTurn()) {
+    if (!state.busy && !state.winnerId && !state.pendingAttack && !state.quickStepActive && !state.pushChoice && !isAdminBoardMode() && isMyTurn()) {
       state.reachable = computeReachable(state.activeSide);
     } else {
       state.reachable = new Map();
@@ -2978,7 +3088,7 @@
   }
 
   function endActiveTurn(forceEnd = false) {
-    if (state.busy || state.winnerId || state.pendingAttack || state.magnetChoice) return;
+    if (state.busy || state.winnerId || state.pendingAttack || state.magnetChoice || state.pushChoice) return;
     if (!forceEnd && !isMyTurn()) return;
     const endingId = state.activeSide;
     const endingUnit = state.units[endingId];
@@ -3002,7 +3112,12 @@
       });
       endingUnit.stagedDownloads = [];
       if (lockedNames.length > 0) {
-        pushLog(`${endingUnit.name} locked in download: ${lockedNames.join(" & ")} (arrives next turn).`);
+        const cnt = lockedNames.length;
+        pushLog({
+          owner: endingId,
+          priv: `${endingUnit.name} locked in download: ${lockedNames.join(" & ")} (arrives next turn).`,
+          pub: `${endingUnit.name} locked in ${cnt} card download${cnt === 1 ? "" : "s"} (arrives next turn).`
+        });
       }
     }
 
@@ -3109,7 +3224,12 @@
             arrivedNames.push(BATTLE_CARDS[dlCardId].name);
           }
           if (arrivedNames.length > 0) {
-            pushLog(`${nextUnit.name} downloaded ${arrivedNames.join(" & ")} into Hand (${nextUnit.hand.length}/${HAND_MAX_SIZE})!`);
+            const cnt = arrivedNames.length;
+            pushLog({
+              owner: nextId,
+              priv: `${nextUnit.name} downloaded ${arrivedNames.join(" & ")} into Hand (${nextUnit.hand.length}/${HAND_MAX_SIZE})!`,
+              pub: `${nextUnit.name} downloaded ${cnt} card${cnt === 1 ? "" : "s"} into Hand (${nextUnit.hand.length}/${HAND_MAX_SIZE})!`
+            });
           }
         }
         const gained = earnTurnMp(nextUnit);
@@ -3235,6 +3355,80 @@
     return cid;
   }
 
+  function getPushTilesForTarget(targetUnit, maxDistHalf = 4) {
+    const out = [];
+    for (let r = 0; r < GRID_SIZE; r++) {
+      for (let c = 0; c < GRID_SIZE; c++) {
+        const d = calcGridDistHalf(targetUnit.row, targetUnit.col, r, c);
+        if (d > 0 && d <= maxDistHalf) out.push({ row: r, col: c });
+      }
+    }
+    return out;
+  }
+
+  function offerSolarPalmPush(pusherId, targetId) {
+    const targetUnit = state.units[targetId];
+    if (!targetUnit || targetUnit.hp <= 0) return;
+    const options = getPushTilesForTarget(targetUnit, 4);
+    if (options.length === 0) return;
+    state.pushChoice = { pusherId, targetId, options };
+    refreshReachable();
+    syncUI();
+  }
+
+  function executeSolarPalmPush(row, col) {
+    const pc = state.pushChoice;
+    if (!pc || !canControlSide(pc.pusherId)) return;
+    const valid = pc.options.some((o) => o.row === row && o.col === col);
+    if (!valid) return;
+    if (isGuest()) {
+      sendGuestAction("PUSH_CHOICE", { row, col });
+      return;
+    }
+    const pusher = state.units[pc.pusherId];
+    const target = state.units[pc.targetId];
+    const fromLabel = coordLabel(target.row, target.col);
+    const toLabel = coordLabel(row, col);
+    state.pushChoice = null;
+    state.touchPendingMove = null;
+    animateUnitAlongPath(target.id, [{ row: target.row, col: target.col }, { row, col }], 0.18, () => {
+      state.hitFx = { row, col, text: "PUSHED!", fxType: "dodge", framesLeft: 42, maxFrames: 42 };
+      pushLog(`${pusher.name} shoved ${target.name} ${fromLabel} → ${toLabel} with Solar Palm PUSH!`);
+      state.inspectedTile = { row, col };
+      refreshReachable();
+      syncUI();
+    });
+  }
+
+  function skipSolarPalmPush() {
+    const pc = state.pushChoice;
+    if (!pc || !canControlSide(pc.pusherId)) return;
+    if (isGuest()) {
+      sendGuestAction("PUSH_SKIP", {});
+      return;
+    }
+    const pusher = state.units[pc.pusherId];
+    const target = state.units[pc.targetId];
+    state.pushChoice = null;
+    state.touchPendingMove = null;
+    pushLog(`${pusher.name} chose not to push ${target.name}.`);
+    refreshReachable();
+    syncUI();
+  }
+
+  function fireShotBeam(fromUnit, toUnit, color = "#fb923c") {
+    state.shotBeam = {
+      _id: ++state.shotSeq,
+      fromRow: fromUnit.row,
+      fromCol: fromUnit.col,
+      toRow: toUnit.row,
+      toCol: toUnit.col,
+      color,
+      framesLeft: 26,
+      maxFrames: 26
+    };
+  }
+
   function isCardPlayableOnTurn(unit, cardId) {
     const card = BATTLE_CARDS[cardId];
     if (!card) return false;
@@ -3245,15 +3439,133 @@
     }
     if (card.kind === "movement") return getCardinalNeighbors(unit.row, unit.col).length > 0;
     if (card.kind === "defense") return !state.hasAttackedThisTurn;
+    if (card.kind === "shot") return true;
     if (card.kind === "melee") {
+      if (card.throwable) return true;
       const target = state.units[opponentIdOf(unit.id)];
       return getMeleeStrikeInfo(unit, target, card).canHit;
     }
     return false;
   }
 
+  function consumeAttackCardSource(activeUnit, src) {
+    if (src.kind === "hand") {
+      discardFromHand(activeUnit, src.handIndex);
+    } else if (src.kind === "recall") {
+      recycleDiscardIndex(activeUnit, src.discardIdx);
+      consumeRetrievalSource(activeUnit, src.retrievalSource);
+    } else if (src.kind === "quick_draw") {
+      if (src.fromRecall) {
+        recycleDiscardIndex(activeUnit, src.fromRecall.discardIdx);
+        consumeRetrievalSource(activeUnit, src.fromRecall.source);
+        discardFromDeck(activeUnit, src.deckIndex);
+      } else {
+        discardFromHand(activeUnit, src.qdHandIdx);
+        discardFromDeck(activeUnit, src.deckIndex);
+      }
+    }
+  }
+
+  function formatAttackSourcePrefix(src) {
+    if (src.kind === "recall") {
+      const via = src.retrievalSource && src.retrievalSource.mode === "quick_draw" ? "Quick Draw → Emergency Recall" : "Emergency Recall";
+      return `sacrificed ${via} to `;
+    }
+    if (src.kind === "quick_draw") {
+      const via = src.fromRecall ? "Emergency Recall → Quick Draw" : "Quick Draw";
+      return `sacrificed ${via} to `;
+    }
+    return "";
+  }
+
+  function launchAttackCard(cardId, src, palmMode = "lunge") {
+    if (state.busy || state.winnerId || state.pendingAttack || state.pushChoice || !isMyTurn()) return;
+    const activeUnit = state.units[state.activeSide];
+    const targetId = opponentIdOf(state.activeSide);
+    const targetUnit = state.units[targetId];
+    const card = BATTLE_CARDS[cardId];
+    if (!card) return;
+
+    const strike = card.kind === "melee" ? getMeleeStrikeInfo(activeUnit, targetUnit, card) : { canHit: false, isLunge: false, path: null, costHalf: 0 };
+    const asShot = card.kind === "shot" || (card.kind === "melee" && card.throwable && !strike.canHit);
+    if (!asShot && !strike.canHit) return;
+
+    if (isGuest()) {
+      closeCardModal();
+      sendGuestAction("ATTACK_CARD", { cardId, src, palmMode });
+      return;
+    }
+
+    markMatchStarted();
+    consumeAttackCardSource(activeUnit, src);
+    state.hasAttackedThisTurn = true;
+    closeCardModal();
+
+    const via = formatAttackSourcePrefix(src);
+    if (asShot) {
+      const shotColor = card.id === "solar_arrow" ? "#fde047" : card.id === "solar_magnum" ? "#fb923c" : "#67e8f9";
+      fireShotBeam(activeUnit, targetUnit, shotColor);
+      const verb = card.throwable ? "threw" : "fired";
+      const distHalf = calcGridDistHalf(activeUnit.row, activeUnit.col, targetUnit.row, targetUnit.col);
+      pushLog(`${activeUnit.name} ${via}${verb} ${card.name} (SHOT, ${formatMp(distHalf)}px) at ${targetUnit.name}!`);
+      openReactionPrompt(state.activeSide, targetId, cardId, { isShot: true });
+      return;
+    }
+
+    if (card.canPull && strike.isLunge && palmMode === "pull" && strike.path) {
+      const pulledFrom = { row: targetUnit.row, col: targetUnit.col };
+      const fromLabel = coordLabel(targetUnit.row, targetUnit.col);
+      const toLabel = coordLabel(activeUnit.row, activeUnit.col);
+      const revPath = [...strike.path].reverse();
+      animateUnitAlongPath(targetUnit.id, revPath, 0.22, () => {
+        pushLog(`${activeUnit.name} ${via}reeled ${targetUnit.name} ${fromLabel} → ${toLabel} with ${card.name} PULL!`);
+        state.inspectedTile = { row: activeUnit.row, col: activeUnit.col };
+        openReactionPrompt(state.activeSide, targetId, cardId, { isShot: false, pulledFrom });
+      });
+      return;
+    }
+
+    if (strike.isLunge && strike.path) {
+      const fromLabel = coordLabel(activeUnit.row, activeUnit.col);
+      const toLabel = coordLabel(targetUnit.row, targetUnit.col);
+      const pxDist = formatMp(strike.costHalf);
+      animateUnitAlongPath(activeUnit.id, strike.path, 0.22, () => {
+        pushLog(`${activeUnit.name} ${via}lunged ${fromLabel} → ${toLabel} (${pxDist}px, 0 MP) with ${card.name}!`);
+        state.inspectedTile = { row: targetUnit.row, col: targetUnit.col };
+        openReactionPrompt(state.activeSide, targetId, cardId, { isShot: false });
+      });
+    } else {
+      if (via) pushLog(`${activeUnit.name} ${via}attack with ${card.name}!`);
+      openReactionPrompt(state.activeSide, targetId, cardId, { isShot: false });
+    }
+  }
+
+  function promptOrLaunchAttackCard(cardId, src) {
+    const activeUnit = state.units[state.activeSide];
+    const targetUnit = state.units[opponentIdOf(state.activeSide)];
+    const card = BATTLE_CARDS[cardId];
+    if (!card) return;
+    if (card.canPull) {
+      const strike = getMeleeStrikeInfo(activeUnit, targetUnit, card);
+      if (strike.canHit && strike.isLunge) {
+        state.palmApproach = {
+          cardId,
+          src,
+          fromLabel: coordLabel(activeUnit.row, activeUnit.col),
+          toLabel: coordLabel(targetUnit.row, targetUnit.col),
+          distStr: formatMp(strike.costHalf)
+        };
+        state.modalMode = "palm_approach";
+        hideCursorTooltip();
+        renderCardModal();
+        return;
+      }
+    }
+    launchAttackCard(cardId, src, "lunge");
+  }
+
   function playHandCard(handIndex) {
-    if (state.busy || state.winnerId || state.pendingAttack || !isMyTurn()) return;
+    if (state.busy || state.winnerId || state.pendingAttack || state.pushChoice || !isMyTurn()) return;
     const activeUnit = state.units[state.activeSide];
     if (isOnTileType(activeUnit, "void")) return;
     const entry = activeUnit.hand[handIndex];
@@ -3334,34 +3646,8 @@
       return;
     }
 
-    if (card.kind === "melee") {
-      const targetId = opponentIdOf(state.activeSide);
-      const targetUnit = state.units[targetId];
-      const strike = getMeleeStrikeInfo(activeUnit, targetUnit, card);
-      if (!strike.canHit) return;
-      if (isGuest()) {
-        closeCardModal();
-        sendGuestAction("PLAY_HAND", { handIndex });
-        return;
-      }
-
-      markMatchStarted();
-      discardFromHand(activeUnit, handIndex);
-      state.hasAttackedThisTurn = true;
-      closeCardModal();
-
-      if (strike.isLunge && strike.path) {
-        const fromLabel = coordLabel(activeUnit.row, activeUnit.col);
-        const toLabel = coordLabel(targetUnit.row, targetUnit.col);
-        const pxDist = formatMp(strike.costHalf);
-        animateUnitAlongPath(activeUnit.id, strike.path, 0.22, () => {
-          pushLog(`${activeUnit.name} lunged ${fromLabel} → ${toLabel} (${pxDist}px, 0 MP) with ${card.name}!`);
-          state.inspectedTile = { row: targetUnit.row, col: targetUnit.col };
-          openReactionPrompt(state.activeSide, targetId, cardId);
-        });
-      } else {
-        openReactionPrompt(state.activeSide, targetId, cardId);
-      }
+    if (card.kind === "melee" || card.kind === "shot") {
+      promptOrLaunchAttackCard(cardId, { kind: "hand", handIndex });
     }
   }
 
@@ -3469,37 +3755,8 @@
       return;
     }
 
-    if (card.kind === "melee") {
-      const targetId = opponentIdOf(state.activeSide);
-      const targetUnit = state.units[targetId];
-      const strike = getMeleeStrikeInfo(activeUnit, targetUnit, card);
-      if (!strike.canHit) return;
-      if (isGuest()) {
-        sendGuestAction("RECALL_PLAY", { source: src, discardIdx });
-        closeCardModal();
-        return;
-      }
-
-      markMatchStarted();
-      recycleDiscardIndex(activeUnit, discardIdx);
-      consumeRetrievalSource(activeUnit, src);
-      state.hasAttackedThisTurn = true;
-      closeCardModal();
-
-      const viaStr = src.mode === "quick_draw" ? "Quick Draw → Emergency Recall" : "Emergency Recall";
-      if (strike.isLunge && strike.path) {
-        const fromLabel = coordLabel(activeUnit.row, activeUnit.col);
-        const toLabel = coordLabel(targetUnit.row, targetUnit.col);
-        const pxDist = formatMp(strike.costHalf);
-        animateUnitAlongPath(activeUnit.id, strike.path, 0.22, () => {
-          pushLog(`${activeUnit.name} sacrificed ${viaStr} to lunge ${fromLabel} → ${toLabel} (${pxDist}px, 0 MP) with ${card.name}!`);
-          state.inspectedTile = { row: targetUnit.row, col: targetUnit.col };
-          openReactionPrompt(state.activeSide, targetId, cardId);
-        });
-      } else {
-        pushLog(`${activeUnit.name} sacrificed ${viaStr} to attack with ${card.name} from Discard!`);
-        openReactionPrompt(state.activeSide, targetId, cardId);
-      }
+    if (card.kind === "melee" || card.kind === "shot") {
+      promptOrLaunchAttackCard(cardId, { kind: "recall", discardIdx, retrievalSource: src });
     }
   }
 
@@ -3587,43 +3844,8 @@
       return;
     }
 
-    if (card.kind === "melee") {
-      const targetId = opponentIdOf(state.activeSide);
-      const targetUnit = state.units[targetId];
-      const strike = getMeleeStrikeInfo(activeUnit, targetUnit, card);
-      if (!strike.canHit) return;
-      if (isGuest()) {
-        sendGuestAction("QUICK_DRAW_PLAY", { qdHandIdx, fromRecall, deckIndex });
-        closeCardModal();
-        return;
-      }
-
-      markMatchStarted();
-      if (fromRecall) {
-        recycleDiscardIndex(activeUnit, fromRecall.discardIdx);
-        consumeRetrievalSource(activeUnit, fromRecall.source);
-        discardFromDeck(activeUnit, deckIndex);
-      } else {
-        discardFromHand(activeUnit, qdHandIdx);
-        discardFromDeck(activeUnit, deckIndex);
-      }
-      state.hasAttackedThisTurn = true;
-      closeCardModal();
-
-      const viaStr = fromRecall ? "Emergency Recall → Quick Draw" : "Quick Draw";
-      if (strike.isLunge && strike.path) {
-        const fromLabel = coordLabel(activeUnit.row, activeUnit.col);
-        const toLabel = coordLabel(targetUnit.row, targetUnit.col);
-        const pxDist = formatMp(strike.costHalf);
-        animateUnitAlongPath(activeUnit.id, strike.path, 0.22, () => {
-          pushLog(`${activeUnit.name} sacrificed ${viaStr} to lunge ${fromLabel} → ${toLabel} (${pxDist}px, 0 MP) with ${card.name} from Deck!`);
-          state.inspectedTile = { row: targetUnit.row, col: targetUnit.col };
-          openReactionPrompt(state.activeSide, targetId, cardId);
-        });
-      } else {
-        pushLog(`${activeUnit.name} sacrificed ${viaStr} to attack with ${card.name} from Deck!`);
-        openReactionPrompt(state.activeSide, targetId, cardId);
-      }
+    if (card.kind === "melee" || card.kind === "shot") {
+      promptOrLaunchAttackCard(cardId, { kind: "quick_draw", qdHandIdx, fromRecall, deckIndex });
     }
   }
 
@@ -3713,9 +3935,16 @@
     });
   }
 
-  function openReactionPrompt(attackerId, defenderId, atkCardId) {
+  function openReactionPrompt(attackerId, defenderId, atkCardId, opts = {}) {
     if (state.statsEditorUnitId) closeStatsModal();
-    state.pendingAttack = { attackerId, defenderId, atkCardId, phase: "choose" };
+    state.pendingAttack = {
+      attackerId,
+      defenderId,
+      atkCardId,
+      isShot: !!opts.isShot,
+      pulledFrom: opts.pulledFrom ? { row: opts.pulledFrom.row, col: opts.pulledFrom.col } : null,
+      phase: "choose"
+    };
     hideEntityTooltip();
     renderPendingAttackModal();
     refreshReachable();
@@ -3741,8 +3970,24 @@
     const attacker = state.units[pa.attackerId];
     const defender = state.units[pa.defenderId];
     const atkCard = BATTLE_CARDS[pa.atkCardId];
+    const isShot = !!pa.isShot;
     closeReactionOverlay();
-    applyDamageHit(attacker, defender, atkCard, "attack");
+    applyDamageHit(attacker, defender, atkCard, "attack", isShot);
+  }
+
+  function formatIncomingBannerHtml(attacker, defender, atkCard, isShot) {
+    const atkDmg = calcCardDamage(atkCard, attacker, isShot);
+    const rangePen = getShotRangePenalty(atkCard, attacker, defender, isShot);
+    const badgeHtml = isShot
+      ? `<span class="card-tag-pill tag-shot">SHOT</span>`
+      : `<span class="card-tag-pill style-${atkCard.counterStyle.toLowerCase()}">${atkCard.counterStyle}</span>`;
+    const penHtml = rangePen.defBonus > 0
+      ? `<span class="prb-badge pos">${rangePen.label}</span>`
+      : "";
+    return `
+      <span>Incoming: <strong>${attacker.name}'s ${atkCard.name}</strong> (${atkDmg} ${atkCard.statLabel}-based DMG)</span>
+      <span style="display:inline-flex;gap:5px;align-items:center">${badgeHtml}${penHtml}</span>
+    `;
   }
 
   function renderPendingAttackModal() {
@@ -3776,18 +4021,16 @@
     const attacker = state.units[pa.attackerId];
     const defender = state.units[pa.defenderId];
     const atkCard = BATTLE_CARDS[pa.atkCardId];
-    const atkDmg = calcCardDamage(atkCard, attacker);
+    const isShot = !!pa.isShot;
+    const atkDmg = calcCardDamage(atkCard, attacker, isShot);
 
     reactModalEl.className = "deck-modal react-modal " + (defender.id === "p1" ? "def-p1" : "def-p2");
     if (!isLocalPlayerSide(pa.defenderId)) {
       document.getElementById("react-title").textContent = `${defender.name} — Reacting…`;
-      document.getElementById("react-sub").textContent = `${attacker.name} attacked with ${atkCard.name} (${atkDmg} DMG)`;
+      document.getElementById("react-sub").textContent = `${attacker.name} attacked with ${atkCard.name} (${atkDmg} ${atkCard.statLabel}-based DMG)`;
       const body = document.getElementById("react-body");
       body.innerHTML = `
-        <div class="react-incoming">
-          <span>Incoming: <strong>${attacker.name}'s ${atkCard.name}</strong> (${atkDmg} DMG · ${atkCard.statLabel} ${effectiveStat(attacker, atkCard.statKey)})</span>
-          <span class="card-tag-pill style-${atkCard.counterStyle.toLowerCase()}">${atkCard.counterStyle}</span>
-        </div>
+        <div class="react-incoming">${formatIncomingBannerHtml(attacker, defender, atkCard, isShot)}</div>
         <div class="react-wait-box">Waiting for <strong>${defender.name}</strong> to choose a reaction…</div>
       `;
       return;
@@ -3798,6 +4041,7 @@
     if (isOnTileType(defender, "metal")) defTileBonuses.push("Reinforced: +2 BLOCK PRB");
     if (isOnTileType(defender, "training_mat")) defTileBonuses.push("Training Mat: +2 COUNTER PRB");
     if (isOnTileType(defender, "void")) defTileBonuses.push("Void Space: Actions Locked");
+    if (pa.pulledFrom) defTileBonuses.push(`Pulled from ${coordLabel(pa.pulledFrom.row, pa.pulledFrom.col)}: Counter can return free!`);
     document.getElementById("react-sub").textContent =
       `COUNTER uses TAC ${effectiveStat(defender, "tac")} · DODGE uses MBL ${effectiveStat(defender, "mbl")} · BLOCK uses TGH ${effectiveStat(defender, "tgh")}`
       + (defTileBonuses.length ? ` · ${defTileBonuses.join(" · ")}` : "");
@@ -3807,10 +4051,7 @@
 
     const incoming = document.createElement("div");
     incoming.className = "react-incoming";
-    incoming.innerHTML = `
-      <span>Incoming: <strong>${attacker.name}'s ${atkCard.name}</strong> (${atkDmg} DMG · ${atkCard.statLabel} ${effectiveStat(attacker, atkCard.statKey)})</span>
-      <span class="card-tag-pill style-${atkCard.counterStyle.toLowerCase()}">${atkCard.counterStyle}</span>
-    `;
+    incoming.innerHTML = formatIncomingBannerHtml(attacker, defender, atkCard, isShot);
     body.appendChild(incoming);
 
     const grid = document.createElement("div");
@@ -3841,10 +4082,7 @@
         grid.appendChild(emptyMsg);
       } else reactHandEntries.forEach(({ defCardId, copyKind, handIdx, defCard }) => {
         if (defCard.kind === "utility") {
-          const deckReacts = getDeckCardGroups(defender, (cid) => {
-            const c = BATTLE_CARDS[cid];
-            return c && ["COUNTER", "DODGE", "BLOCK"].includes(c.reactionKind);
-          });
+          const deckReacts = getEligibleDeckReactionGroups(defender, true);
           const totalAvail = deckReacts.reduce((sum, g) => sum + g.count, 0);
           const btn = document.createElement("button");
           btn.type = "button";
@@ -3861,6 +4099,8 @@
           btn.addEventListener("click", () => {
             pa.phase = "quick_draw_choose";
             pa.quickDrawHandIndex = handIdx;
+            pa.quickDrawFromRecall = null;
+            pa.recallFromQuickDraw = null;
             renderReactionQuickDraw();
           });
           grid.appendChild(btn);
@@ -3868,10 +4108,7 @@
         }
 
         if (defCard.id === "emergency_recall") {
-          const discReacts = getDiscardCardGroups(defender, (cid) => {
-            const c = BATTLE_CARDS[cid];
-            return c && !c.isRetrieval && ["COUNTER", "DODGE", "BLOCK"].includes(c.reactionKind);
-          });
+          const discReacts = getEligibleDiscardReactionGroups(defender, true);
           const totalAvail = discReacts.reduce((sum, g) => sum + g.count, 0);
           const btn = document.createElement("button");
           btn.type = "button";
@@ -3887,13 +4124,16 @@
           btn.addEventListener("click", () => {
             pa.phase = "recall_choose";
             pa.recallHandIndex = handIdx;
+            pa.recallFromQuickDraw = null;
+            pa.quickDrawFromRecall = null;
             renderReactionRecall();
           });
           grid.appendChild(btn);
           return;
         }
 
-        const calc = computeReactionPrb(attacker, atkCard, defender, defCard);
+        const usableVsAtk = isReactionCardUsableAgainstAttack(defCard, pa);
+        const calc = computeReactionPrb(attacker, atkCard, defender, defCard, isShot);
         const prbClass = calc.prb > 0 ? "pos" : calc.prb < 0 ? "neg" : "neu";
 
         let cardExtraCls = copyKind ? ` card-${copyKind}` : "";
@@ -3902,28 +4142,39 @@
         let ctaText = `▶ REACT (${spendLbl})`;
 
         if (defCard.reactionKind === "COUNTER") {
-          const defDmg = calcCardDamage(defCard, defender);
+          const defDmg = calcCardDamage(defCard, defender, false);
+          const isDeflectShot = isShot && defCard.deflect;
           const advText = calc.styleAdv > 0 ? " (+2)" : calc.styleAdv < 0 ? " (-2)" : "";
           const matNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
-          detailLine = `${prbRuleText(calc.prb)}<br/>TAC · Counter DMG: <strong>${defDmg}</strong>${advText}${matNote}`;
-          ctaText = `▶ COUNTER (${spendLbl})`;
+          const rngNote = calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
+          detailLine = usableVsAtk
+            ? `${prbRuleText(calc.prb)}<br/>${isDeflectShot ? "DEFLECT" : "COUNTER"} · <strong>${defDmg} ${defCard.statLabel}-based DMG</strong>${advText}${matNote}${rngNote}`
+            : `Cannot counter a distant SHOT without the <strong>DEFLECT</strong> tag (must share same space).`;
+          ctaText = !usableVsAtk
+            ? "Needs DEFLECT or Same Space"
+            : isDeflectShot
+              ? `▶ DEFLECT (${spendLbl})`
+              : `▶ COUNTER (${spendLbl})`;
         } else if (defCard.reactionKind === "DODGE") {
           cardExtraCls += " card-dodge";
           const fogNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
-          detailLine = `${prbRuleText(calc.prb)}<br/>MBL · Evade &amp; move 1 cardinal${fogNote}`;
+          const rngNote = calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
+          detailLine = `${prbRuleText(calc.prb)}<br/>MBL · Evade &amp; move 1 cardinal${fogNote}${rngNote}`;
           ctaText = `▶ DODGE (${spendLbl})`;
         } else if (defCard.reactionKind === "BLOCK") {
           cardExtraCls += " card-block";
           const blk = calcReactionBlockPower(defCard, defender);
           const chip = Math.max(0, atkDmg - blk);
           const reinfNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
-          detailLine = `${prbRuleText(calc.prb)}<br/>TGH · Blocks <strong>${blk}</strong> DMG (${chip > 0 ? chip + " chip" : "0 chip"})${reinfNote}`;
+          const rngNote = calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
+          detailLine = `${prbRuleText(calc.prb)}<br/>TGH · Blocks <strong>${blk}</strong> DMG (${chip > 0 ? chip + " chip" : "0 chip"})${reinfNote}${rngNote}`;
           ctaText = `▶ BLOCK (${spendLbl})`;
         }
 
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "battle-card" + cardExtraCls;
+        btn.disabled = !usableVsAtk;
         btn.innerHTML = `
           ${cardTagsHtml(defCard)}
           ${copyKind ? `<div class="card-tags-row">${copyTagPillHtml(copyKind)}</div>` : ""}
@@ -3932,7 +4183,9 @@
           <span class="card-desc">${detailLine}</span>
           <span class="card-cta">${ctaText}</span>
         `;
-        btn.addEventListener("click", () => startReactionClash(defCardId, handIdx));
+        btn.addEventListener("click", () => {
+          if (usableVsAtk) startReactionClash(defCardId, handIdx);
+        });
         grid.appendChild(btn);
       });
     }
@@ -3958,35 +4211,61 @@
     body.appendChild(foot);
   }
 
+  function getEligibleDiscardReactionGroups(defender, allowQuickDraw = false) {
+    const pa = state.pendingAttack;
+    const hasBasicDeckReacts = getDeckCardGroups(defender, (cid) => {
+      const c = BATTLE_CARDS[cid];
+      return isReactionCardUsableAgainstAttack(c, pa);
+    }).length > 0;
+    return getDiscardCardGroups(defender, (cid) => {
+      const c = BATTLE_CARDS[cid];
+      if (!c || c.isRetrieval) return false;
+      if (isReactionCardUsableAgainstAttack(c, pa)) return true;
+      if (allowQuickDraw && c.kind === "utility" && hasBasicDeckReacts) return true;
+      return false;
+    });
+  }
+
+  function getEligibleDeckReactionGroups(defender, allowRecall = false) {
+    const pa = state.pendingAttack;
+    const hasBasicDiscardReacts = getEligibleDiscardReactionGroups(defender, false).length > 0;
+    return getDeckCardGroups(defender, (cid) => {
+      const c = BATTLE_CARDS[cid];
+      if (!c) return false;
+      if (isReactionCardUsableAgainstAttack(c, pa)) return true;
+      if (allowRecall && c.id === "emergency_recall" && hasBasicDiscardReacts) return true;
+      return false;
+    });
+  }
+
   function renderReactionQuickDraw() {
     const pa = state.pendingAttack;
     if (!pa) return;
     const attacker = state.units[pa.attackerId];
     const defender = state.units[pa.defenderId];
     const atkCard = BATTLE_CARDS[pa.atkCardId];
-    const atkDmg = calcCardDamage(atkCard, attacker);
+    const isShot = !!pa.isShot;
+    const atkDmg = calcCardDamage(atkCard, attacker, isShot);
+    const fromRecall = pa.quickDrawFromRecall || null;
 
-    document.getElementById("react-title").textContent = `${defender.name} — Quick Draw Reaction`;
-    document.getElementById("react-sub").textContent =
-      `Sacrifice Quick Draw to instantly react with any Reaction card still in your Deck (both go to Discard).`;
+    document.getElementById("react-title").textContent = fromRecall
+      ? `${defender.name} — Recall → Quick Draw Reaction`
+      : `${defender.name} — Quick Draw Reaction`;
+    document.getElementById("react-sub").textContent = fromRecall
+      ? `Pick a Reaction card from your Deck to react immediately via Emergency Recall → Quick Draw.`
+      : `Sacrifice Quick Draw to instantly react with any Reaction card still in your Deck (both go to Discard).`;
 
     const body = document.getElementById("react-body");
     body.innerHTML = "";
 
     const incoming = document.createElement("div");
     incoming.className = "react-incoming";
-    incoming.innerHTML = `
-      <span>Incoming: <strong>${attacker.name}'s ${atkCard.name}</strong> (${atkDmg} DMG · ${atkCard.statLabel} ${effectiveStat(attacker, atkCard.statKey)})</span>
-      <span class="card-tag-pill style-${atkCard.counterStyle.toLowerCase()}">${atkCard.counterStyle}</span>
-    `;
+    incoming.innerHTML = formatIncomingBannerHtml(attacker, defender, atkCard, isShot);
     body.appendChild(incoming);
 
     const grid = document.createElement("div");
     grid.className = "deck-cards";
-    const groups = getDeckCardGroups(defender, (cid) => {
-      const c = BATTLE_CARDS[cid];
-      return c && ["COUNTER", "DODGE", "BLOCK"].includes(c.reactionKind);
-    });
+    const groups = getEligibleDeckReactionGroups(defender, !fromRecall);
 
     if (groups.length === 0) {
       const emptyMsg = document.createElement("div");
@@ -3996,7 +4275,34 @@
     } else {
       groups.forEach((grp) => {
         const defCard = BATTLE_CARDS[grp.cardId];
-        const calc = computeReactionPrb(attacker, atkCard, defender, defCard);
+        if (defCard.id === "emergency_recall") {
+          const discReacts = getEligibleDiscardReactionGroups(defender, false);
+          const totalDisc = discReacts.reduce((sum, g) => sum + g.count, 0);
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "battle-card card-retrieval";
+          btn.disabled = totalDisc === 0;
+          btn.innerHTML = `
+            <div class="card-tags-row">
+              <span class="card-tag-pill tag-utility">DECK ×${grp.count}</span>
+              <span class="card-tag-pill tag-retrieval">RETRIEVAL</span>
+            </div>
+            <span class="card-name">${defCard.name}</span>
+            <span class="prb-badge retr">DISCARD REACT</span>
+            <span class="card-desc">Sacrifice Quick Draw &amp; Emergency Recall to react with a non-Retrieval card from Discard (${totalDisc} left).</span>
+            <span class="card-cta" style="color:#99f6e4">${totalDisc > 0 ? "▶ PICK FROM DISCARD (QD)" : "No Reactions in Discard"}</span>
+          `;
+          btn.addEventListener("click", () => {
+            pa.phase = "recall_choose";
+            pa.recallFromQuickDraw = { quickDrawHandIdx: pa.quickDrawHandIndex, deckIdx: grp.pickDeckIdx };
+            pa.recallHandIndex = null;
+            renderReactionRecall();
+          });
+          grid.appendChild(btn);
+          return;
+        }
+
+        const calc = computeReactionPrb(attacker, atkCard, defender, defCard, isShot);
         const prbClass = calc.prb > 0 ? "pos" : calc.prb < 0 ? "neg" : "neu";
 
         let cardExtraCls = "";
@@ -4004,22 +4310,26 @@
         let ctaText = "▶ REACT (FROM DECK)";
 
         if (defCard.reactionKind === "COUNTER") {
-          const defDmg = calcCardDamage(defCard, defender);
+          const defDmg = calcCardDamage(defCard, defender, false);
+          const isDeflectShot = isShot && defCard.deflect;
           const advText = calc.styleAdv > 0 ? " (+2)" : calc.styleAdv < 0 ? " (-2)" : "";
           const matNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
-          detailLine = `${prbRuleText(calc.prb)}<br/>TAC · Counter DMG: <strong>${defDmg}</strong>${advText}${matNote}`;
-          ctaText = "▶ COUNTER (QUICK DRAW)";
+          const rngNote = calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
+          detailLine = `${prbRuleText(calc.prb)}<br/>${isDeflectShot ? "DEFLECT" : "COUNTER"} · <strong>${defDmg} ${defCard.statLabel}-based DMG</strong>${advText}${matNote}${rngNote}`;
+          ctaText = isDeflectShot ? "▶ DEFLECT (QUICK DRAW)" : "▶ COUNTER (QUICK DRAW)";
         } else if (defCard.reactionKind === "DODGE") {
           cardExtraCls = " card-dodge";
           const fogNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
-          detailLine = `${prbRuleText(calc.prb)}<br/>MBL · Evade &amp; move 1 cardinal${fogNote}`;
+          const rngNote = calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
+          detailLine = `${prbRuleText(calc.prb)}<br/>MBL · Evade &amp; move 1 cardinal${fogNote}${rngNote}`;
           ctaText = "▶ DODGE (QUICK DRAW)";
         } else if (defCard.reactionKind === "BLOCK") {
           cardExtraCls = " card-block";
           const blk = calcReactionBlockPower(defCard, defender);
           const chip = Math.max(0, atkDmg - blk);
           const reinfNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
-          detailLine = `${prbRuleText(calc.prb)}<br/>TGH · Blocks <strong>${blk}</strong> DMG (${chip > 0 ? chip + " chip" : "0 chip"})${reinfNote}`;
+          const rngNote = calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
+          detailLine = `${prbRuleText(calc.prb)}<br/>TGH · Blocks <strong>${blk}</strong> DMG (${chip > 0 ? chip + " chip" : "0 chip"})${reinfNote}${rngNote}`;
           ctaText = "▶ BLOCK (QUICK DRAW)";
         }
 
@@ -4036,10 +4346,21 @@
           <span class="card-desc">${detailLine}</span>
           <span class="card-cta">${ctaText}</span>
         `;
-        btn.addEventListener("click", () => startReactionClash(grp.cardId, null, {
-          quickDrawHandIdx: pa.quickDrawHandIndex,
-          deckIdx: grp.pickDeckIdx
-        }));
+        btn.addEventListener("click", () => {
+          if (fromRecall) {
+            startReactionClash(grp.cardId, null, {
+              kind: "recall_qd",
+              recallHandIdx: fromRecall.recallHandIdx,
+              discardIdx: fromRecall.discardIdx,
+              deckIdx: grp.pickDeckIdx
+            });
+          } else {
+            startReactionClash(grp.cardId, null, {
+              quickDrawHandIdx: pa.quickDrawHandIndex,
+              deckIdx: grp.pickDeckIdx
+            });
+          }
+        });
         grid.appendChild(btn);
       });
     }
@@ -4052,11 +4373,18 @@
     const backBtn = document.createElement("button");
     backBtn.type = "button";
     backBtn.className = "qd-back-btn";
-    backBtn.textContent = "← Back to Hand";
+    backBtn.textContent = fromRecall ? "← Back to Discard" : "← Back to Hand";
     backBtn.addEventListener("click", () => {
-      pa.phase = "choose";
-      pa.quickDrawHandIndex = null;
-      renderReactionChoose();
+      if (fromRecall) {
+        pa.phase = "recall_choose";
+        pa.recallHandIndex = fromRecall.recallHandIdx;
+        pa.quickDrawFromRecall = null;
+        renderReactionRecall();
+      } else {
+        pa.phase = "choose";
+        pa.quickDrawHandIndex = null;
+        renderReactionChoose();
+      }
     });
     foot.appendChild(backBtn);
 
@@ -4084,29 +4412,28 @@
     const attacker = state.units[pa.attackerId];
     const defender = state.units[pa.defenderId];
     const atkCard = BATTLE_CARDS[pa.atkCardId];
-    const atkDmg = calcCardDamage(atkCard, attacker);
+    const isShot = !!pa.isShot;
+    const atkDmg = calcCardDamage(atkCard, attacker, isShot);
+    const fromQd = pa.recallFromQuickDraw || null;
 
-    document.getElementById("react-title").textContent = `${defender.name} — Emergency Recall Reaction`;
-    document.getElementById("react-sub").textContent =
-      `Sacrifice Emergency Recall to instantly react with a non-Retrieval Reaction card from your Discard Pile.`;
+    document.getElementById("react-title").textContent = fromQd
+      ? `${defender.name} — Quick Draw → Recall Reaction`
+      : `${defender.name} — Emergency Recall Reaction`;
+    document.getElementById("react-sub").textContent = fromQd
+      ? `Pick a non-Retrieval Reaction card from Discard to react immediately via Quick Draw → Emergency Recall.`
+      : `Sacrifice Emergency Recall to instantly react with a non-Retrieval Reaction card from your Discard Pile.`;
 
     const body = document.getElementById("react-body");
     body.innerHTML = "";
 
     const incoming = document.createElement("div");
     incoming.className = "react-incoming";
-    incoming.innerHTML = `
-      <span>Incoming: <strong>${attacker.name}'s ${atkCard.name}</strong> (${atkDmg} DMG · ${atkCard.statLabel} ${effectiveStat(attacker, atkCard.statKey)})</span>
-      <span class="card-tag-pill style-${atkCard.counterStyle.toLowerCase()}">${atkCard.counterStyle}</span>
-    `;
+    incoming.innerHTML = formatIncomingBannerHtml(attacker, defender, atkCard, isShot);
     body.appendChild(incoming);
 
     const grid = document.createElement("div");
     grid.className = "deck-cards";
-    const groups = getDiscardCardGroups(defender, (cid) => {
-      const c = BATTLE_CARDS[cid];
-      return c && !c.isRetrieval && ["COUNTER", "DODGE", "BLOCK"].includes(c.reactionKind);
-    });
+    const groups = getEligibleDiscardReactionGroups(defender, !fromQd);
 
     if (groups.length === 0) {
       const emptyMsg = document.createElement("div");
@@ -4116,7 +4443,34 @@
     } else {
       groups.forEach((grp) => {
         const defCard = BATTLE_CARDS[grp.cardId];
-        const calc = computeReactionPrb(attacker, atkCard, defender, defCard);
+        if (defCard.kind === "utility") {
+          const deckReacts = getEligibleDeckReactionGroups(defender, false);
+          const totalDeck = deckReacts.reduce((sum, g) => sum + g.count, 0);
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "battle-card card-utility";
+          btn.disabled = totalDeck === 0;
+          btn.innerHTML = `
+            <div class="card-tags-row">
+              <span class="card-tag-pill tag-retrieval">DISC ×${grp.count}</span>
+              <span class="card-tag-pill tag-utility">UTILITY</span>
+            </div>
+            <span class="card-name">${defCard.name}</span>
+            <span class="prb-badge util">DECK REACT</span>
+            <span class="card-desc">Recall Quick Draw to immediately react with any Reaction card still in your Deck (${totalDeck} left).</span>
+            <span class="card-cta" style="color:#e9d5ff">${totalDeck > 0 ? "▶ PICK FROM DECK (RECALL)" : "No Reactions in Deck"}</span>
+          `;
+          btn.addEventListener("click", () => {
+            pa.phase = "quick_draw_choose";
+            pa.quickDrawFromRecall = { recallHandIdx: pa.recallHandIndex, discardIdx: grp.pickDiscardIdx };
+            pa.quickDrawHandIndex = null;
+            renderReactionQuickDraw();
+          });
+          grid.appendChild(btn);
+          return;
+        }
+
+        const calc = computeReactionPrb(attacker, atkCard, defender, defCard, isShot);
         const prbClass = calc.prb > 0 ? "pos" : calc.prb < 0 ? "neg" : "neu";
 
         let cardExtraCls = "";
@@ -4124,22 +4478,26 @@
         let ctaText = "▶ REACT (RECALL)";
 
         if (defCard.reactionKind === "COUNTER") {
-          const defDmg = calcCardDamage(defCard, defender);
+          const defDmg = calcCardDamage(defCard, defender, false);
+          const isDeflectShot = isShot && defCard.deflect;
           const advText = calc.styleAdv > 0 ? " (+2)" : calc.styleAdv < 0 ? " (-2)" : "";
           const matNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
-          detailLine = `${prbRuleText(calc.prb)}<br/>TAC · Counter DMG: <strong>${defDmg}</strong>${advText}${matNote}`;
-          ctaText = "▶ COUNTER (RECALL)";
+          const rngNote = calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
+          detailLine = `${prbRuleText(calc.prb)}<br/>${isDeflectShot ? "DEFLECT" : "COUNTER"} · <strong>${defDmg} ${defCard.statLabel}-based DMG</strong>${advText}${matNote}${rngNote}`;
+          ctaText = isDeflectShot ? "▶ DEFLECT (RECALL)" : "▶ COUNTER (RECALL)";
         } else if (defCard.reactionKind === "DODGE") {
           cardExtraCls = " card-dodge";
           const fogNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
-          detailLine = `${prbRuleText(calc.prb)}<br/>MBL · Evade &amp; move 1 cardinal${fogNote}`;
+          const rngNote = calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
+          detailLine = `${prbRuleText(calc.prb)}<br/>MBL · Evade &amp; move 1 cardinal${fogNote}${rngNote}`;
           ctaText = "▶ DODGE (RECALL)";
         } else if (defCard.reactionKind === "BLOCK") {
           cardExtraCls = " card-block";
           const blk = calcReactionBlockPower(defCard, defender);
           const chip = Math.max(0, atkDmg - blk);
           const reinfNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
-          detailLine = `${prbRuleText(calc.prb)}<br/>TGH · Blocks <strong>${blk}</strong> DMG (${chip > 0 ? chip + " chip" : "0 chip"})${reinfNote}`;
+          const rngNote = calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
+          detailLine = `${prbRuleText(calc.prb)}<br/>TGH · Blocks <strong>${blk}</strong> DMG (${chip > 0 ? chip + " chip" : "0 chip"})${reinfNote}${rngNote}`;
           ctaText = "▶ BLOCK (RECALL)";
         }
 
@@ -4156,11 +4514,22 @@
           <span class="card-desc">${detailLine}</span>
           <span class="card-cta">${ctaText}</span>
         `;
-        btn.addEventListener("click", () => startReactionClash(grp.cardId, null, {
-          kind: "recall",
-          recallHandIdx: pa.recallHandIndex,
-          discardIdx: grp.pickDiscardIdx
-        }));
+        btn.addEventListener("click", () => {
+          if (fromQd) {
+            startReactionClash(grp.cardId, null, {
+              kind: "qd_recall",
+              quickDrawHandIdx: fromQd.quickDrawHandIdx,
+              deckIdx: fromQd.deckIdx,
+              discardIdx: grp.pickDiscardIdx
+            });
+          } else {
+            startReactionClash(grp.cardId, null, {
+              kind: "recall",
+              recallHandIdx: pa.recallHandIndex,
+              discardIdx: grp.pickDiscardIdx
+            });
+          }
+        });
         grid.appendChild(btn);
       });
     }
@@ -4173,11 +4542,18 @@
     const backBtn = document.createElement("button");
     backBtn.type = "button";
     backBtn.className = "qd-back-btn";
-    backBtn.textContent = "← Back to Hand";
+    backBtn.textContent = fromQd ? "← Back to Deck" : "← Back to Hand";
     backBtn.addEventListener("click", () => {
-      pa.phase = "choose";
-      pa.recallHandIndex = null;
-      renderReactionChoose();
+      if (fromQd) {
+        pa.phase = "quick_draw_choose";
+        pa.quickDrawHandIndex = fromQd.quickDrawHandIdx;
+        pa.recallFromQuickDraw = null;
+        renderReactionQuickDraw();
+      } else {
+        pa.phase = "choose";
+        pa.recallHandIndex = null;
+        renderReactionChoose();
+      }
     });
     foot.appendChild(backBtn);
 
@@ -4220,7 +4596,17 @@
     const onTrainingMat = isOnTileType(defender, "training_mat");
 
     // Used reaction card (and sacrificed Quick Draw / Emergency Recall) go to Discard Pile (temporary copies vanish!)
-    if (specialInfo && specialInfo.kind === "recall") {
+    if (specialInfo && specialInfo.kind === "qd_recall") {
+      recycleDiscardIndex(defender, specialInfo.discardIdx);
+      discardFromHand(defender, specialInfo.quickDrawHandIdx);
+      discardFromDeck(defender, specialInfo.deckIdx);
+      pushLog(`${defender.name} sacrificed Quick Draw → Emergency Recall to react with ${defCard.name} from Discard!`);
+    } else if (specialInfo && specialInfo.kind === "recall_qd") {
+      recycleDiscardIndex(defender, specialInfo.discardIdx);
+      discardFromHand(defender, specialInfo.recallHandIdx);
+      discardFromDeck(defender, specialInfo.deckIdx);
+      pushLog(`${defender.name} sacrificed Emergency Recall → Quick Draw to react with ${defCard.name} from Deck!`);
+    } else if (specialInfo && specialInfo.kind === "recall") {
       recycleDiscardIndex(defender, specialInfo.discardIdx);
       discardFromHand(defender, specialInfo.recallHandIdx);
       pushLog(`${defender.name} sacrificed Emergency Recall to react with ${defCard.name} from Discard!`);
@@ -4235,7 +4621,9 @@
       }
     }
 
-    const calc = computeReactionPrb(attacker, atkCard, defender, defCard);
+    if (!isReactionCardUsableAgainstAttack(defCard, pa)) return;
+
+    const calc = computeReactionPrb(attacker, atkCard, defender, defCard, !!pa.isShot);
 
     // Pre-roll deterministic 1d8 sequence on Host so both devices animate identical rolls!
     const rolls = [];
@@ -4305,19 +4693,21 @@
     });
   }
 
-  function resolveReactionContinue() {
+  function resolveReactionContinue(returnToPulled = false) {
     const pa = state.pendingAttack;
     if (!pa || !pa.clash) return;
     if (isGuest()) {
-      sendGuestAction("REACT_CONTINUE", {});
+      sendGuestAction("REACT_CONTINUE", { returnToPulled: !!returnToPulled });
       return;
     }
     const attacker = state.units[pa.attackerId];
     const defender = state.units[pa.defenderId];
     const atkCard = BATTLE_CARDS[pa.atkCardId];
+    const isShot = !!pa.isShot;
+    const pulledFrom = pa.pulledFrom ? { ...pa.pulledFrom } : null;
     const { defCardId, calc, succeeded, gainedPractice, rollSummary } = pa.clash;
     const defCard = BATTLE_CARDS[defCardId];
-    const atkDmg = calcCardDamage(atkCard, attacker);
+    const atkDmg = calcCardDamage(atkCard, attacker, isShot);
     closeReactionOverlay();
 
     if (succeeded && defCard.reactionKind === "BLOCK") {
@@ -4328,8 +4718,23 @@
       return;
     }
     if (succeeded && defCard.reactionKind === "COUNTER") {
-      pushLog(`Counter (${formatPrb(calc.prb)}, d8: ${rollSummary}) SUCCEEDED!`);
-      applyDamageHit(defender, attacker, defCard, "counter");
+      const isDeflectShot = isShot && defCard.deflect;
+      if (isDeflectShot) {
+        fireShotBeam(defender, attacker, defender.id === "p1" ? "#39ff88" : "#ff5466");
+        pushLog(`DEFLECT (${formatPrb(calc.prb)}, d8: ${rollSummary}) SUCCEEDED! ${defender.name} reflected ${atkCard.name} back at ${attacker.name}!`);
+      } else {
+        pushLog(`Counter (${formatPrb(calc.prb)}, d8: ${rollSummary}) SUCCEEDED!`);
+      }
+      if (returnToPulled && pulledFrom) {
+        const fromLabel = coordLabel(defender.row, defender.col);
+        const toLabel = coordLabel(pulledFrom.row, pulledFrom.col);
+        animateUnitAlongPath(defender.id, [{ row: defender.row, col: defender.col }, pulledFrom], 0.2, () => {
+          pushLog(`${defender.name} returned ${fromLabel} → ${toLabel} for free after countering Solar Palm PULL!`);
+          applyDamageHit(defender, attacker, defCard, "counter", false);
+        });
+        return;
+      }
+      applyDamageHit(defender, attacker, defCard, "counter", false);
       return;
     }
     if (succeeded && defCard.reactionKind === "DODGE") {
@@ -4343,7 +4748,7 @@
       `${defCard.reactionKind} (${formatPrb(calc.prb)}, d8: ${rollSummary}) FAILED.`
       + (gainedPractice ? ` Training Mat granted ${defender.name} a Practice Copy of ${defCard.name} (Reaction-only)!` : "")
     );
-    applyDamageHit(attacker, defender, atkCard, "attack");
+    applyDamageHit(attacker, defender, atkCard, "attack", isShot);
   }
 
   function playSyncedClashAnimation(pa) {
@@ -4352,26 +4757,37 @@
     const defender = state.units[pa.defenderId];
     const atkCard = BATTLE_CARDS[pa.atkCardId];
     const defCard = BATTLE_CARDS[defCardId];
+    const isShot = !!pa.isShot;
+    const isDeflectShot = isShot && defCard.deflect && defCard.reactionKind === "COUNTER";
 
     reactModalEl.className = "deck-modal react-modal " + (defender.id === "p1" ? "def-p1" : "def-p2");
-    const kindTitle = defCard.reactionKind === "COUNTER"
-      ? "Counter Clash"
-      : defCard.reactionKind === "DODGE"
-        ? "Evasive Dodge"
-        : "Defensive Block";
+    const kindTitle = isDeflectShot
+      ? "Deflect Clash"
+      : defCard.reactionKind === "COUNTER"
+        ? "Counter Clash"
+        : defCard.reactionKind === "DODGE"
+          ? "Evasive Dodge"
+          : "Defensive Block";
 
     document.getElementById("react-title").textContent = `${kindTitle} — ${formatPrb(calc.prb)}`;
     document.getElementById("react-sub").textContent =
-      `${defender.name}'s ${defCard.name} (${defCard.reactionKind}) vs ${attacker.name}'s ${atkCard.name}`;
+      `${defender.name}'s ${defCard.name} (${isDeflectShot ? "DEFLECT" : defCard.reactionKind}) vs ${attacker.name}'s ${atkCard.name}`;
 
     const body = document.getElementById("react-body");
     const statDiffStr = calc.statDiff > 0 ? `+${calc.statDiff}` : String(calc.statDiff);
-    const totalMod = calc.styleAdv + calc.tileBonus;
-    const styleStepText = defCard.reactionKind === "COUNTER"
-      ? `${defCard.counterStyle} vs ${atkCard.counterStyle} (${calc.styleAdv > 0 ? "+" + calc.styleAdv : calc.styleAdv})${calc.tileBonus > 0 ? ` · ${calc.tileBonusLabel}` : ""} → <strong>${totalMod > 0 ? "+" + totalMod : totalMod}</strong>`
-      : calc.tileBonus > 0
-        ? `${calc.tileBonusLabel} → <strong>+${calc.tileBonus}</strong>`
-        : `${defCard.reactionKind} (No Mod) → <strong>0</strong>`;
+    const rangeB = calc.rangeBonus || 0;
+    const totalMod = calc.styleAdv + calc.tileBonus + rangeB;
+    const modParts = [];
+    if (defCard.reactionKind === "COUNTER" && !isShot) {
+      modParts.push(`${defCard.counterStyle} vs ${atkCard.counterStyle} (${calc.styleAdv > 0 ? "+" + calc.styleAdv : calc.styleAdv})`);
+    } else if (isDeflectShot) {
+      modParts.push("Deflect vs SHOT (0)");
+    }
+    if (calc.tileBonus > 0) modParts.push(calc.tileBonusLabel);
+    if (rangeB > 0) modParts.push(calc.rangeBonusLabel);
+    const styleStepText = modParts.length
+      ? `${modParts.join(" · ")} → <strong>${totalMod > 0 ? "+" + totalMod : totalMod}</strong>`
+      : `${defCard.reactionKind} (No Mod) → <strong>0</strong>`;
     const prbClass = calc.prb > 0 ? "pos" : calc.prb < 0 ? "neg" : "neu";
 
     body.innerHTML = `
@@ -4466,7 +4882,7 @@
       if (!state.pendingAttack || !state.pendingAttack.clash || state.pendingAttack.clash.clashId !== clashId) return;
       const outEl = document.getElementById("clash-outcome");
       const actEl = document.getElementById("clash-actions");
-      const atkDmg = calcCardDamage(atkCard, attacker);
+      const atkDmg = calcCardDamage(atkCard, attacker, isShot);
       actEl.innerHTML = "";
 
       if (succeeded && defCard.reactionKind === "DODGE") {
@@ -4502,15 +4918,42 @@
           ? `BLOCK SUCCESS! ${defCard.name} blocks ${blk} DMG — ${defender.name} takes ${chip} chip DMG!`
           : `BLOCK SUCCESS! ${defCard.name} (${blk} Power) completely negates ${atkCard.name} (${atkDmg} DMG)!`;
       } else if (succeeded && defCard.reactionKind === "COUNTER") {
-        const defDmg = calcCardDamage(defCard, defender);
+        const defDmg = calcCardDamage(defCard, defender, false);
         outEl.className = "clash-outcome success";
-        outEl.textContent = `COUNTER SUCCESS! ${defender.name} avoids damage & hits ${attacker.name} with ${defCard.name} for ${defDmg} DMG!`;
+        outEl.textContent = isDeflectShot
+          ? `DEFLECT SUCCESS! ${defender.name} reflects ${atkCard.name} back at ${attacker.name} with ${defCard.name} for ${defDmg} DMG!`
+          : `COUNTER SUCCESS! ${defender.name} avoids damage & hits ${attacker.name} with ${defCard.name} for ${defDmg} DMG!`;
+        if (pa.pulledFrom) {
+          const origLbl = coordLabel(pa.pulledFrom.row, pa.pulledFrom.col);
+          if (isLocalPlayerSide(pa.defenderId)) {
+            outEl.textContent += ` Choose whether to return to ${origLbl} for free:`;
+            const row = document.createElement("div");
+            row.className = "dodge-dir-row";
+            const retBtn = document.createElement("button");
+            retBtn.type = "button";
+            retBtn.className = "dodge-dir-btn";
+            retBtn.textContent = `↩ Return to ${origLbl} (Free)`;
+            retBtn.addEventListener("click", () => resolveReactionContinue(true));
+            const stayBtn = document.createElement("button");
+            stayBtn.type = "button";
+            stayBtn.className = "end-turn-btn";
+            stayBtn.textContent = `Stay at ${coordLabel(defender.row, defender.col)}`;
+            stayBtn.addEventListener("click", () => resolveReactionContinue(false));
+            row.appendChild(retBtn);
+            row.appendChild(stayBtn);
+            actEl.style.justifyContent = "center";
+            actEl.appendChild(row);
+          } else {
+            outEl.textContent += ` Waiting for ${defender.name} to choose Stay or Return to ${origLbl}…`;
+          }
+          return;
+        }
       } else if (succeeded && defCard.reactionKind === "DODGE") {
         outEl.className = "clash-outcome success";
         outEl.textContent = `DODGE SUCCESS! ${defender.name} avoids all damage!`;
       } else {
         outEl.className = "clash-outcome failed";
-        outEl.textContent = `${defCard.reactionKind} FAILED! ${attacker.name}'s ${atkCard.name} hits ${defender.name} for ${atkDmg} DMG!`
+        outEl.textContent = `${isDeflectShot ? "DEFLECT" : defCard.reactionKind} FAILED! ${attacker.name}'s ${atkCard.name} hits ${defender.name} for ${atkDmg} DMG!`
           + (gainedPractice ? ` Training Mat granted a Practice Copy of ${defCard.name} (Reaction-only)!` : "");
       }
 
@@ -4518,7 +4961,7 @@
       contBtn.type = "button";
       contBtn.className = "end-turn-btn";
       contBtn.textContent = "Continue";
-      contBtn.addEventListener("click", resolveReactionContinue);
+      contBtn.addEventListener("click", () => resolveReactionContinue(false));
       actEl.appendChild(contBtn);
     }
 
@@ -4550,8 +4993,8 @@
     syncUI();
   }
 
-  function applyDamageHit(dealer, victim, card, fxType) {
-    const rawDmg = calcCardDamage(card, dealer);
+  function applyDamageHit(dealer, victim, card, fxType, isShot = false) {
+    const rawDmg = calcCardDamage(card, dealer, isShot);
     let finalDmg = rawDmg;
     let absorbed = 0;
 
@@ -4581,7 +5024,7 @@
       maxFrames: 48
     };
 
-    const verb = fxType === "counter" ? "countered with" : "hit with";
+    const verb = fxType === "counter" ? "countered with" : isShot ? "shot with" : "hit with";
     if (absorbed > 0) {
       pushLog(`${victim.name}'s Brace Buff absorbed ${absorbed} DMG from ${card.name}! Took ${finalDmg} DMG (${victim.hp}/${victim.maxHp} HP).`);
     } else {
@@ -4592,13 +5035,21 @@
       state.winnerId = dealer.id;
       pushLog(`${dealer.name} wins the battle!`);
       refreshReachable();
+      syncUI();
+      return;
+    }
+
+    // Solar Palm PUSH: when Solar Palm hits (as attack OR counter reaction!), offer 2px shove!
+    if (card.canPush) {
+      offerSolarPalmPush(dealer.id, victim.id);
+      return;
     }
 
     syncUI();
   }
 
   function openCardModal(mode) {
-    if (state.busy || state.winnerId || state.pendingAttack || state.magnetChoice) return;
+    if (state.busy || state.winnerId || state.pendingAttack || state.magnetChoice || state.pushChoice) return;
     const viewerSide = isOnline() ? net.localSide : state.activeSide;
     const viewerUnit = state.units[viewerSide];
     if (mode === "hand" && (viewerUnit.hand.length === 0 || (isMyTurn() && isOnTileType(viewerUnit, "void")))) return;
@@ -4613,6 +5064,7 @@
     state.quickStepRecallInfo = null;
     state.quickDrawHandIndex = null;
     state.quickDrawFromRecall = null;
+    state.palmApproach = null;
     state.retrievalSource = null;
     state.returnSelectedIndices = [];
     state.touchPendingMove = null;
@@ -4632,6 +5084,7 @@
     state.modalMode = null;
     state.quickDrawHandIndex = null;
     state.quickDrawFromRecall = null;
+    state.palmApproach = null;
     state.retrievalSource = null;
     state.returnSelectedIndices = [];
     hideCursorTooltip();
@@ -4645,40 +5098,34 @@
     if (!card) return null;
     let powerText = "";
     let powerCls = "";
-    let descHtml = "";
+    const flavor = card.flavor || "";
     if (card.kind === "melee") {
-      const dmg = calcCardDamage(card, user);
-      const beats = card.counterStyle === "CRUSH" ? "GUARD" : card.counterStyle === "GUARD" ? "RAPID" : "CRUSH";
-      const lungeInfo = card.lungeHalf > 0
-        ? `<br/>Lunging (${formatMp(card.lungeHalf)}px): target enemy within ${formatMp(card.lungeHalf)}px &amp; move into their space free (0 MP).`
-        : "";
-      powerText = `${dmg} DMG`;
-      descHtml = `Base ${card.baseDmg} + ${card.perStat}×${card.statLabel} (${effectiveStat(user, card.statKey)}).${lungeInfo}<br/>Reaction: COUNTER (${card.counterStyle}) uses TAC (${effectiveStat(user, "tac")}); +2 PRB vs ${beats}.`;
+      const dmg = calcCardDamage(card, user, false);
+      const throwNote = card.throwable ? ` · Throw: ${calcCardDamage(card, user, true)} ${card.statLabel}-based SHOT` : "";
+      powerText = `${dmg} ${card.statLabel}-based DMG${throwNote}`;
+    } else if (card.kind === "shot") {
+      const dmg = calcCardDamage(card, user, true);
+      powerText = `${dmg} ${card.statLabel}-based DMG`;
+      powerCls = "shot";
     } else if (card.kind === "movement") {
       powerText = "0 MP STEP";
       powerCls = "dodge";
-      descHtml = `Move 1 cardinal space at no MP cost.<br/>Reaction: DODGE uses MBL (${effectiveStat(user, "mbl")}) to evade &amp; step 1 cardinal space.`;
     } else if (card.kind === "utility") {
       powerText = "PLAY FROM DECK";
       powerCls = "utility";
-      descHtml = `Sacrifice to instantly play any playable card still in your Deck as if it were in your Hand.<br/>Reaction: Sacrifice to instantly react with any Reaction card still in your Deck.`;
     } else if (card.id === "card_return") {
       powerText = "RETURN 2 CARDS";
       powerCls = "retrieval";
-      descHtml = `Sacrifice to bring 2 cards from your Discard Pile back into your Deck.<br/>Cannot be used on Retrieval cards.`;
     } else if (card.id === "emergency_recall") {
       powerText = "PLAY FROM DISCARD";
       powerCls = "retrieval";
-      descHtml = `Sacrifice to draw a card from your Discard Pile and immediately use it (also usable as a Reaction).<br/>Cannot be used on Retrieval cards.`;
     } else {
       const preBlk = calcBlockPower(card, user);
-      const reactBlk = calcReactionBlockPower(card, user);
-      const reinf = isOnTileType(user, "metal") ? " · 2× Reinforced" : "";
-      powerText = `${reactBlk} BLOCK / +${preBlk} DEF${reinf}`;
+      const reinf = isOnTileType(user, "metal") ? " (2×)" : "";
+      powerText = `+${preBlk} TGH-based DEF${reinf}`;
       powerCls = "block";
-      descHtml = `Normal: Gain guaranteed +${preBlk} DEF (${card.baseBlock}+${card.perStat}×TGH${reinf}) &amp; end turn (locked after attacking).<br/>Reaction: BLOCK (${reactBlk}) uses TGH (${effectiveStat(user, "tgh")})${isOnTileType(user, "metal") ? " · +2 PRB on Reinforced" : ""}.`;
     }
-    return { card, powerText, powerCls, descHtml };
+    return { card, powerText, powerCls, descHtml: flavor };
   }
 
   function showModalCardInspect(cardId, user, hintText) {
@@ -4805,7 +5252,7 @@
         const isSelected = user.stagedDownloads.includes(idx);
         const btn = document.createElement("button");
         btn.type = "button";
-        const typeCls = card.kind === "movement" ? " item-dodge" : card.kind === "defense" ? " item-block" : card.kind === "utility" ? " item-utility" : card.kind === "retrieval" ? " item-retrieval" : "";
+        const typeCls = card.kind === "movement" ? " item-dodge" : card.kind === "defense" ? " item-block" : card.kind === "utility" ? " item-utility" : card.kind === "retrieval" ? " item-retrieval" : card.kind === "shot" ? " item-shot" : "";
         const stateCls = isSelected ? " selected-dl" : (canSelectMore ? "" : " locked");
         btn.className = "deck-name-item" + typeCls + stateCls;
         btn.setAttribute("aria-disabled", (isSelected || canSelectMore) ? "false" : "true");
@@ -4840,6 +5287,69 @@
       return;
     }
 
+    if (state.modalMode === "palm_approach" && state.palmApproach) {
+      const pa = state.palmApproach;
+      const card = BATTLE_CARDS[pa.cardId];
+      const target = state.units[opponentIdOf(viewerSide)];
+      const dmg = calcCardDamage(card, user, false);
+      dlBanner.classList.remove("hidden");
+      dlBanner.innerHTML = "";
+      const backBtn = document.createElement("button");
+      backBtn.type = "button";
+      backBtn.className = "qd-back-btn";
+      backBtn.textContent = pa.src.kind === "quick_draw" ? "← Back to Quick Draw" : pa.src.kind === "recall" ? "← Back to Emergency Recall" : "← Back to Hand";
+      backBtn.addEventListener("click", () => {
+        state.palmApproach = null;
+        state.modalMode = pa.src.kind === "quick_draw" ? "quick_draw" : pa.src.kind === "recall" ? "emergency_recall" : "hand";
+        renderCardModal();
+      });
+      const note = document.createElement("span");
+      note.textContent = `${target.name} is ${pa.distStr}px away — choose LUNGE or PULL (REEL)!`;
+      dlBanner.appendChild(backBtn);
+      dlBanner.appendChild(note);
+
+      titleEl.textContent = `${card.name} — Choose Approach`;
+      subEl.textContent = `${dmg} TGH-based DMG · Target at ${pa.toLabel}`;
+      grid.className = "palm-approach-grid";
+
+      const lungeBtn = document.createElement("button");
+      lungeBtn.type = "button";
+      lungeBtn.className = "battle-card";
+      lungeBtn.innerHTML = `
+        <div class="card-tags-row"><span class="card-tag-pill tag-lunge">LUNGE</span></div>
+        <span class="card-name">Lunge to ${pa.toLabel}</span>
+        <span class="card-dmg-stat">${dmg} TGH-based DMG</span>
+        <span class="card-desc">Move ${pa.fromLabel} → ${pa.toLabel} (0 MP) into ${target.name}'s space and strike!</span>
+        <span class="card-cta">▶ LUNGE &amp; STRIKE</span>
+      `;
+      lungeBtn.addEventListener("click", () => {
+        const cur = state.palmApproach;
+        state.palmApproach = null;
+        launchAttackCard(cur.cardId, cur.src, "lunge");
+      });
+
+      const pullBtn = document.createElement("button");
+      pullBtn.type = "button";
+      pullBtn.className = "battle-card";
+      pullBtn.style.borderColor = "rgba(232, 121, 249, 0.65)";
+      pullBtn.innerHTML = `
+        <div class="card-tags-row"><span class="card-tag-pill tag-pull">PULL / REEL</span></div>
+        <span class="card-name">Reel ${target.name} to ${pa.fromLabel}</span>
+        <span class="card-dmg-stat">${dmg} TGH-based DMG</span>
+        <span class="card-desc">Pull ${target.name} ${pa.toLabel} → ${pa.fromLabel} into your space and strike! (If they Counter, they can return to ${pa.toLabel} free.)</span>
+        <span class="card-cta" style="color:#f5d0fe">▶ PULL &amp; STRIKE</span>
+      `;
+      pullBtn.addEventListener("click", () => {
+        const cur = state.palmApproach;
+        state.palmApproach = null;
+        launchAttackCard(cur.cardId, cur.src, "pull");
+      });
+
+      grid.appendChild(lungeBtn);
+      grid.appendChild(pullBtn);
+      return;
+    }
+
     if (state.modalMode === "hand") {
       grid.className = "deck-cards";
       const target = state.units[opponentIdOf(viewerSide)];
@@ -4854,8 +5364,8 @@
         : inRange
           ? "Melee range! Play a card from Hand — used cards go to Discard Pile."
           : lungeCheck
-            ? `Lunge range (${formatMp(lungeCheck.costHalf)}px)! Lunging melee cards move into target's space free (0 MP).`
-            : "Play Quick Step / Brace, or move within 2px for Lunging melee. Used cards go to Discard.";
+            ? `Lunge range (${formatMp(lungeCheck.costHalf)}px)! Play Melee, Shot, or Utility cards from Hand.`
+            : "Play Shot / Throwable / Utility cards, or move within 2px for Lunging melee.";
 
       if (user.hand.length === 0) {
         const empty = document.createElement("div");
@@ -4878,41 +5388,59 @@
         btn.type = "button";
 
         if (card.kind === "melee") {
-          const dmg = calcCardDamage(card, user);
           const strike = getMeleeStrikeInfo(user, target, card);
-          btn.className = "battle-card" + copyCls;
-          btn.disabled = isPractice || !strike.canHit;
+          const asThrow = !strike.canHit && Boolean(card.throwable);
+          const dmg = calcCardDamage(card, user, asThrow);
+          btn.className = "battle-card" + (asThrow ? " card-shot" : "") + copyCls;
+          btn.disabled = isPractice || (!strike.canHit && !asThrow);
           const ctaLabel = isPractice
             ? "Reaction Only (Vanishes on Use)"
-            : !strike.canHit
-              ? (card.lungeHalf > 0 ? `Out of Range (>${formatMp(card.lungeHalf)}px)` : "Requires Melee Range")
-              : strike.isLunge
-                ? `▶ LUNGE ${formatMp(strike.costHalf)}px (0 MP)`
-                : `▶ ATTACK (${spendWord})`;
-          const lungeDesc = card.lungeHalf > 0 ? ` · Lunging (${formatMp(card.lungeHalf)}px, 0 MP)` : "";
+            : asThrow
+              ? `▶ THROW SHOT (${spendWord})`
+              : !strike.canHit
+                ? `Out of Range (>${formatMp(card.lungeHalf)}px)`
+                : strike.isLunge
+                  ? (card.canPull ? `▶ LUNGE / PULL ${formatMp(strike.costHalf)}px` : `▶ LUNGE ${formatMp(strike.costHalf)}px (0 MP)`)
+                  : `▶ ATTACK (${spendWord})`;
+          const dmgLine = asThrow
+            ? `${dmg} ${card.statLabel}-based SHOT DMG`
+            : `${dmg} ${card.statLabel}-based DMG`;
           btn.innerHTML = `
             ${cardTagsHtml(card)}
             ${copyBadgeRow}
             <span class="card-name">${card.name}</span>
-            <span class="card-dmg">${dmg} DMG</span>
-            <span class="card-desc">Base ${card.baseDmg} + ${card.perStat} × ${card.statLabel} (${effectiveStat(user, card.statKey)})${lungeDesc}</span>
+            <span class="card-dmg-stat${asThrow ? " shot" : ""}">${dmgLine}</span>
+            <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta">${ctaLabel}</span>
+          `;
+        } else if (card.kind === "shot") {
+          const dmg = calcCardDamage(card, user, true);
+          const distHalf = calcGridDistHalf(user.row, user.col, target.row, target.col);
+          const rangePen = getShotRangePenalty(card, user, target, true);
+          btn.className = "battle-card card-shot" + copyCls;
+          btn.disabled = isPractice;
+          const penTag = rangePen.defBonus > 0 ? " (-2 PRB)" : "";
+          btn.innerHTML = `
+            ${cardTagsHtml(card)}
+            ${copyBadgeRow}
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg-stat shot">${dmg} ${card.statLabel}-based DMG</span>
+            <span class="card-flavor">${card.flavor}</span>
+            <span class="card-cta" style="color:#fed7aa">${isPractice ? "Reaction Only" : `▶ FIRE SHOT (${formatMp(distHalf)}px${penTag})`}</span>
           `;
         } else if (card.kind === "movement") {
           btn.className = "battle-card card-dodge" + copyCls;
           btn.disabled = isPractice || !canQuickStep;
-          const fogCopyHint = !copyKind && isOnTileType(user, "mist") ? " · <strong>Fog: +Illusory Copy!</strong>" : "";
           btn.innerHTML = `
             ${cardTagsHtml(card)}
             ${copyBadgeRow}
             <span class="card-name">${card.name}</span>
-            <span class="card-dmg" style="color:#67e8f9">0 MP STEP</span>
-            <span class="card-desc">Move 1 cardinal space free. Reaction: Dodge using MBL (${effectiveStat(user, "mbl")}).${fogCopyHint}</span>
+            <span class="card-dmg-stat dodge">0 MP STEP</span>
+            <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta" style="color:#a5f3fc">${isPractice ? "Reaction Only" : canQuickStep ? `▶ MOVE FREE (${spendWord})` : "No Open Space"}</span>
           `;
         } else if (card.kind === "utility") {
           const deckAvail = getDeckCardGroups(user, (cid) => cid !== "quick_draw");
-          const playableCount = deckAvail.filter((g) => isCardPlayableOnTurn(user, g.cardId)).length;
           const totalInDeck = deckAvail.reduce((sum, g) => sum + g.count, 0);
           btn.className = "battle-card card-utility" + copyCls;
           btn.disabled = isPractice || totalInDeck === 0;
@@ -4920,8 +5448,8 @@
             ${cardTagsHtml(card)}
             ${copyBadgeRow}
             <span class="card-name">${card.name}</span>
-            <span class="card-dmg" style="color:#d8b4fe">PLAY FROM DECK</span>
-            <span class="card-desc">Sacrifice to instantly play any card still in your Deck as if it were in Hand (${playableCount} type${playableCount === 1 ? "" : "s"} playable now). Also works as a Reaction.</span>
+            <span class="card-dmg-stat utility">PLAY FROM DECK</span>
+            <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta" style="color:#e9d5ff">${totalInDeck > 0 ? "▶ CHOOSE FROM DECK" : "Deck Empty"}</span>
           `;
         } else if (card.id === "card_return") {
@@ -4933,13 +5461,12 @@
             ${cardTagsHtml(card)}
             ${copyBadgeRow}
             <span class="card-name">${card.name}</span>
-            <span class="card-dmg" style="color:#5eead4">RETURN 2 CARDS</span>
-            <span class="card-desc">Sacrifice to return up to 2 non-Retrieval cards from your Discard Pile back into your Deck (${eligCount} eligible).</span>
+            <span class="card-dmg-stat retrieval">RETURN 2 CARDS</span>
+            <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta" style="color:#99f6e4">${eligCount > 0 ? `▶ PICK ${retAmt} FROM DISCARD` : "No Eligible Discards"}</span>
           `;
         } else if (card.id === "emergency_recall") {
           const discGrps = getDiscardCardGroups(user, (cid) => !isRetrievalCard(cid));
-          const playableCount = discGrps.filter((g) => isCardPlayableOnTurn(user, g.cardId)).length;
           const totalElig = discGrps.reduce((sum, g) => sum + g.count, 0);
           btn.className = "battle-card card-retrieval" + copyCls;
           btn.disabled = isPractice || totalElig === 0;
@@ -4947,8 +5474,8 @@
             ${cardTagsHtml(card)}
             ${copyBadgeRow}
             <span class="card-name">${card.name}</span>
-            <span class="card-dmg" style="color:#5eead4">PLAY FROM DISCARD</span>
-            <span class="card-desc">Sacrifice to draw &amp; immediately use a non-Retrieval card from Discard (${playableCount} playable now). Also reacts.</span>
+            <span class="card-dmg-stat retrieval">PLAY FROM DISCARD</span>
+            <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta" style="color:#99f6e4">${totalElig > 0 ? "▶ CHOOSE FROM DISCARD" : "No Eligible Discards"}</span>
           `;
         } else {
@@ -4960,8 +5487,8 @@
             ${cardTagsHtml(card)}
             ${copyBadgeRow}
             <span class="card-name">${card.name}</span>
-            <span class="card-dmg" style="color:#cbd5e1">+${blk} DEF${isOnTileType(user, "metal") ? " (2×)" : ""}</span>
-            <span class="card-desc">Gain +${blk} guaranteed DEF (${card.baseBlock}+${card.perStat}×TGH${isOnTileType(user, "metal") ? " ×2 Reinforced" : ""}). Ends turn.</span>
+            <span class="card-dmg-stat block">+${blk} TGH-based DEF${isOnTileType(user, "metal") ? " (2×)" : ""}</span>
+            <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta" style="color:${canBrace ? "#e2e8f0" : "#94a3b8"}">${isPractice ? "Reaction Only" : canBrace ? `▶ BRACE (${isIllusory ? "VANISHES" : "ENDS TURN"})` : "Locked (Attacked)"}</span>
           `;
         }
@@ -5024,7 +5551,7 @@
         const canPick = !blocked && (isSel || selCount < needed);
         const btn = document.createElement("button");
         btn.type = "button";
-        const typeCls = card.kind === "movement" ? " item-dodge" : card.kind === "defense" ? " item-block" : card.kind === "utility" ? " item-utility" : card.kind === "retrieval" ? " item-retrieval" : "";
+        const typeCls = card.kind === "movement" ? " item-dodge" : card.kind === "defense" ? " item-block" : card.kind === "utility" ? " item-utility" : card.kind === "retrieval" ? " item-retrieval" : card.kind === "shot" ? " item-shot" : "";
         const stateCls = isSel ? " selected-return" : (canPick ? "" : " locked");
         btn.className = "deck-name-item" + typeCls + stateCls;
         const nameSpan = document.createElement("span");
@@ -5102,39 +5629,47 @@
         const countPill = `<span class="card-tag-pill tag-disc-count">DISC ×${grp.count}</span>`;
 
         if (card.kind === "melee") {
-          const dmg = calcCardDamage(card, user);
           const strike = getMeleeStrikeInfo(user, target, card);
-          btn.className = "battle-card";
-          btn.disabled = !strike.canHit;
-          const ctaLabel = !strike.canHit
-            ? (card.lungeHalf > 0 ? `Out of Range (>${formatMp(card.lungeHalf)}px)` : "Requires Melee Range")
-            : strike.isLunge
-              ? `▶ LUNGE ${formatMp(strike.costHalf)}px (RECALL)`
-              : "▶ ATTACK (RECALL)";
-          const lungeDesc = card.lungeHalf > 0 ? ` · Lunging (${formatMp(card.lungeHalf)}px, 0 MP)` : "";
+          const asThrow = !strike.canHit && Boolean(card.throwable);
+          const dmg = calcCardDamage(card, user, asThrow);
+          btn.className = "battle-card" + (asThrow ? " card-shot" : "");
+          btn.disabled = !strike.canHit && !asThrow;
+          const ctaLabel = asThrow
+            ? "▶ THROW SHOT (RECALL)"
+            : !strike.canHit
+              ? `Out of Range (>${formatMp(card.lungeHalf)}px)`
+              : strike.isLunge
+                ? (card.canPull ? `▶ LUNGE / PULL ${formatMp(strike.costHalf)}px` : `▶ LUNGE ${formatMp(strike.costHalf)}px (RECALL)`)
+                : "▶ ATTACK (RECALL)";
           btn.innerHTML = `
-            <div class="card-tags-row">
-              <span class="card-tag-pill">MELEE</span>
-              ${card.lungeHalf > 0 ? `<span class="card-tag-pill tag-lunge">LUNGING</span>` : ""}
-              ${countPill}
-            </div>
+            ${cardTagsHtml(card)}
+            <div class="card-tags-row">${countPill}</div>
             <span class="card-name">${card.name}</span>
-            <span class="card-dmg">${dmg} DMG</span>
-            <span class="card-desc">Base ${card.baseDmg} + ${card.perStat} × ${card.statLabel} (${effectiveStat(user, card.statKey)})${lungeDesc}</span>
+            <span class="card-dmg-stat${asThrow ? " shot" : ""}">${dmg} ${card.statLabel}-based${asThrow ? " SHOT" : ""} DMG</span>
+            <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta">${ctaLabel}</span>
+          `;
+        } else if (card.kind === "shot") {
+          const dmg = calcCardDamage(card, user, true);
+          const distHalf = calcGridDistHalf(user.row, user.col, target.row, target.col);
+          btn.className = "battle-card card-shot";
+          btn.innerHTML = `
+            ${cardTagsHtml(card)}
+            <div class="card-tags-row">${countPill}</div>
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg-stat shot">${dmg} ${card.statLabel}-based DMG</span>
+            <span class="card-flavor">${card.flavor}</span>
+            <span class="card-cta" style="color:#fed7aa">▶ FIRE SHOT (${formatMp(distHalf)}px · RECALL)</span>
           `;
         } else if (card.kind === "movement") {
           btn.className = "battle-card card-dodge";
           btn.disabled = !canQuickStep;
           btn.innerHTML = `
-            <div class="card-tags-row">
-              <span class="card-tag-pill tag-move">MOVEMENT</span>
-              <span class="card-tag-pill tag-dodge">DODGE</span>
-              ${countPill}
-            </div>
+            ${cardTagsHtml(card)}
+            <div class="card-tags-row">${countPill}</div>
             <span class="card-name">${card.name}</span>
-            <span class="card-dmg" style="color:#67e8f9">0 MP STEP</span>
-            <span class="card-desc">Move 1 cardinal space free. Reaction: Dodge using MBL (${effectiveStat(user, "mbl")}).</span>
+            <span class="card-dmg-stat dodge">0 MP STEP</span>
+            <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta" style="color:#a5f3fc">${canQuickStep ? "▶ MOVE FREE (RECALL)" : "No Open Space"}</span>
           `;
         } else if (card.kind === "utility") {
@@ -5143,13 +5678,11 @@
           btn.className = "battle-card card-utility";
           btn.disabled = totalInDeck === 0;
           btn.innerHTML = `
-            <div class="card-tags-row">
-              <span class="card-tag-pill tag-utility">UTILITY</span>
-              ${countPill}
-            </div>
+            ${cardTagsHtml(card)}
+            <div class="card-tags-row">${countPill}</div>
             <span class="card-name">${card.name}</span>
-            <span class="card-dmg" style="color:#d8b4fe">PLAY FROM DECK</span>
-            <span class="card-desc">Chain into Quick Draw to play a card directly from your Deck.</span>
+            <span class="card-dmg-stat utility">PLAY FROM DECK</span>
+            <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta" style="color:#e9d5ff">${totalInDeck > 0 ? "▶ PLAY FROM DECK (RECALL)" : "Deck Empty"}</span>
           `;
         } else {
@@ -5158,13 +5691,11 @@
           btn.className = "battle-card card-block";
           btn.disabled = !canBrace;
           btn.innerHTML = `
-            <div class="card-tags-row">
-              <span class="card-tag-pill tag-block">BLOCK</span>
-              ${countPill}
-            </div>
+            ${cardTagsHtml(card)}
+            <div class="card-tags-row">${countPill}</div>
             <span class="card-name">${card.name}</span>
-            <span class="card-dmg" style="color:#cbd5e1">+${blk} DEF${isOnTileType(user, "metal") ? " (2×)" : ""}</span>
-            <span class="card-desc">Gain +${blk} guaranteed DEF (${card.baseBlock}+${card.perStat}×TGH${isOnTileType(user, "metal") ? " ×2 Reinforced" : ""}). Ends turn.</span>
+            <span class="card-dmg-stat block">+${blk} TGH-based DEF${isOnTileType(user, "metal") ? " (2×)" : ""}</span>
+            <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta" style="color:${canBrace ? "#e2e8f0" : "#94a3b8"}">${canBrace ? "▶ BRACE (RECALL)" : "Locked (Attacked)"}</span>
           `;
         }
@@ -5220,39 +5751,47 @@
         const countPill = `<span class="card-tag-pill tag-deck-count">DECK ×${grp.count}</span>`;
 
         if (card.kind === "melee") {
-          const dmg = calcCardDamage(card, user);
           const strike = getMeleeStrikeInfo(user, target, card);
-          btn.className = "battle-card";
-          btn.disabled = !strike.canHit;
-          const ctaLabel = !strike.canHit
-            ? (card.lungeHalf > 0 ? `Out of Range (>${formatMp(card.lungeHalf)}px)` : "Requires Melee Range")
-            : strike.isLunge
-              ? `▶ LUNGE ${formatMp(strike.costHalf)}px (QUICK DRAW)`
-              : "▶ ATTACK (QUICK DRAW)";
-          const lungeDesc = card.lungeHalf > 0 ? ` · Lunging (${formatMp(card.lungeHalf)}px, 0 MP)` : "";
+          const asThrow = !strike.canHit && Boolean(card.throwable);
+          const dmg = calcCardDamage(card, user, asThrow);
+          btn.className = "battle-card" + (asThrow ? " card-shot" : "");
+          btn.disabled = !strike.canHit && !asThrow;
+          const ctaLabel = asThrow
+            ? "▶ THROW SHOT (QUICK DRAW)"
+            : !strike.canHit
+              ? `Out of Range (>${formatMp(card.lungeHalf)}px)`
+              : strike.isLunge
+                ? (card.canPull ? `▶ LUNGE / PULL ${formatMp(strike.costHalf)}px` : `▶ LUNGE ${formatMp(strike.costHalf)}px (QUICK DRAW)`)
+                : "▶ ATTACK (QUICK DRAW)";
           btn.innerHTML = `
-            <div class="card-tags-row">
-              <span class="card-tag-pill">MELEE</span>
-              ${card.lungeHalf > 0 ? `<span class="card-tag-pill tag-lunge">LUNGING</span>` : ""}
-              ${countPill}
-            </div>
+            ${cardTagsHtml(card)}
+            <div class="card-tags-row">${countPill}</div>
             <span class="card-name">${card.name}</span>
-            <span class="card-dmg">${dmg} DMG</span>
-            <span class="card-desc">Base ${card.baseDmg} + ${card.perStat} × ${card.statLabel} (${effectiveStat(user, card.statKey)})${lungeDesc}</span>
+            <span class="card-dmg-stat${asThrow ? " shot" : ""}">${dmg} ${card.statLabel}-based${asThrow ? " SHOT" : ""} DMG</span>
+            <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta">${ctaLabel}</span>
+          `;
+        } else if (card.kind === "shot") {
+          const dmg = calcCardDamage(card, user, true);
+          const distHalf = calcGridDistHalf(user.row, user.col, target.row, target.col);
+          btn.className = "battle-card card-shot";
+          btn.innerHTML = `
+            ${cardTagsHtml(card)}
+            <div class="card-tags-row">${countPill}</div>
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg-stat shot">${dmg} ${card.statLabel}-based DMG</span>
+            <span class="card-flavor">${card.flavor}</span>
+            <span class="card-cta" style="color:#fed7aa">▶ FIRE SHOT (${formatMp(distHalf)}px · QD)</span>
           `;
         } else if (card.kind === "movement") {
           btn.className = "battle-card card-dodge";
           btn.disabled = !canQuickStep;
           btn.innerHTML = `
-            <div class="card-tags-row">
-              <span class="card-tag-pill tag-move">MOVEMENT</span>
-              <span class="card-tag-pill tag-dodge">DODGE</span>
-              ${countPill}
-            </div>
+            ${cardTagsHtml(card)}
+            <div class="card-tags-row">${countPill}</div>
             <span class="card-name">${card.name}</span>
-            <span class="card-dmg" style="color:#67e8f9">0 MP STEP</span>
-            <span class="card-desc">Move 1 cardinal space free. Reaction: Dodge using MBL (${effectiveStat(user, "mbl")}).</span>
+            <span class="card-dmg-stat dodge">0 MP STEP</span>
+            <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta" style="color:#a5f3fc">${canQuickStep ? "▶ MOVE FREE (QUICK DRAW)" : "No Open Space"}</span>
           `;
         } else if (card.id === "card_return") {
@@ -5260,13 +5799,11 @@
           btn.className = "battle-card card-retrieval";
           btn.disabled = eligCount === 0;
           btn.innerHTML = `
-            <div class="card-tags-row">
-              <span class="card-tag-pill tag-retrieval">RETRIEVAL</span>
-              ${countPill}
-            </div>
+            ${cardTagsHtml(card)}
+            <div class="card-tags-row">${countPill}</div>
             <span class="card-name">${card.name}</span>
-            <span class="card-dmg" style="color:#5eead4">RETURN 2 CARDS</span>
-            <span class="card-desc">Return up to 2 non-Retrieval cards from Discard to Deck (${eligCount} eligible).</span>
+            <span class="card-dmg-stat retrieval">RETURN 2 CARDS</span>
+            <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta" style="color:#99f6e4">${eligCount > 0 ? "▶ PICK FROM DISCARD (QD)" : "No Eligible Discards"}</span>
           `;
         } else if (card.id === "emergency_recall") {
@@ -5274,13 +5811,11 @@
           btn.className = "battle-card card-retrieval";
           btn.disabled = discElig === 0;
           btn.innerHTML = `
-            <div class="card-tags-row">
-              <span class="card-tag-pill tag-retrieval">RETRIEVAL</span>
-              ${countPill}
-            </div>
+            ${cardTagsHtml(card)}
+            <div class="card-tags-row">${countPill}</div>
             <span class="card-name">${card.name}</span>
-            <span class="card-dmg" style="color:#5eead4">PLAY FROM DISCARD</span>
-            <span class="card-desc">Draw &amp; immediately play a non-Retrieval card from Discard (${discElig} eligible).</span>
+            <span class="card-dmg-stat retrieval">PLAY FROM DISCARD</span>
+            <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta" style="color:#99f6e4">${discElig > 0 ? "▶ PICK FROM DISCARD (QD)" : "No Eligible Discards"}</span>
           `;
         } else {
@@ -5289,13 +5824,11 @@
           btn.className = "battle-card card-block";
           btn.disabled = !canBrace;
           btn.innerHTML = `
-            <div class="card-tags-row">
-              <span class="card-tag-pill tag-block">BLOCK</span>
-              ${countPill}
-            </div>
+            ${cardTagsHtml(card)}
+            <div class="card-tags-row">${countPill}</div>
             <span class="card-name">${card.name}</span>
-            <span class="card-dmg" style="color:#cbd5e1">+${blk} DEF${isOnTileType(user, "metal") ? " (2×)" : ""}</span>
-            <span class="card-desc">Gain +${blk} guaranteed DEF (${card.baseBlock}+${card.perStat}×TGH${isOnTileType(user, "metal") ? " ×2 Reinforced" : ""}). Ends turn.</span>
+            <span class="card-dmg-stat block">+${blk} TGH-based DEF${isOnTileType(user, "metal") ? " (2×)" : ""}</span>
+            <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta" style="color:${canBrace ? "#e2e8f0" : "#94a3b8"}">${canBrace ? "▶ BRACE (QUICK DRAW)" : "Locked (Attacked)"}</span>
           `;
         }
@@ -5320,7 +5853,7 @@
     user.discard.forEach((cardId) => {
       const card = BATTLE_CARDS[cardId];
       const item = document.createElement("div");
-      const typeCls = card.kind === "movement" ? " item-dodge" : card.kind === "defense" ? " item-block" : card.kind === "utility" ? " item-utility" : card.kind === "retrieval" ? " item-retrieval" : "";
+      const typeCls = card.kind === "movement" ? " item-dodge" : card.kind === "defense" ? " item-block" : card.kind === "utility" ? " item-utility" : card.kind === "retrieval" ? " item-retrieval" : card.kind === "shot" ? " item-shot" : "";
       item.className = "deck-name-item discarded" + typeCls;
       const nameSpan = document.createElement("span");
       nameSpan.textContent = card.name;
@@ -5431,7 +5964,7 @@
         full: "Toughness",
         val: unit.stats.tgh,
         effectHtml: `Max HP: <strong>${TGH_MAX_HP[unit.stats.tgh]} HP</strong> (360 base, +180/rank)`,
-        extraHtml: `Solar Palm: ${25 + 25 * unit.stats.tgh} DMG · Brace: ${25 + 25 * unit.stats.tgh} DEF · Abyss: ${TGH_ABYSS_DMG[unit.stats.tgh]} DMG`
+        extraHtml: `Solar Palm: ${Math.max(75, 25 + 25 * unit.stats.tgh)} DMG · Magnum: ${Math.max(30, 10 * unit.stats.tgh)} DMG · Brace: ${25 + 25 * unit.stats.tgh} DEF`
       },
       {
         key: "mbl",
@@ -5439,7 +5972,7 @@
         full: "Mobility",
         val: unit.stats.mbl,
         effectHtml: `MP Earned: <strong>+${formatMp(MBL_MP_GAIN_HALF[unit.stats.mbl])} MP/turn</strong> (1.0 base, +0.5/rank)`,
-        extraHtml: `Solar Fangs: ${25 + 25 * unit.stats.mbl} DMG · Dodge PRB stat`
+        extraHtml: `Solar Fangs: ${Math.max(75, 25 + 25 * unit.stats.mbl)} DMG (Throw: ${Math.max(30, 10 * unit.stats.mbl)}) · Dodge PRB stat`
       },
       {
         key: "tac",
@@ -5447,7 +5980,7 @@
         full: "Tactics",
         val: unit.stats.tac,
         effectHtml: `Downloads: <strong>${formatTacRateText(unit.stats.tac)}</strong> (1.0 base, +0.5/rank)`,
-        extraHtml: `Solar Edge: ${25 + 25 * unit.stats.tac} DMG · Counter PRB stat`
+        extraHtml: `Solar Edge: ${Math.max(75, 25 + 25 * unit.stats.tac)} DMG · Arrow: ${Math.max(30, 10 * unit.stats.tac)} DMG · Counter PRB stat`
       }
     ];
 
@@ -5677,6 +6210,7 @@
     net.guestGlide = { p1: null, p2: null };
     net.lastRenderedClashId = 0;
     net.lastAppliedFxId = 0;
+    net.lastAppliedShotId = 0;
     state.crumbleTimers.clear();
     state.grid = state.baseGrid.map((row, r) => row.map((cell, c) => {
       if (cell === "cracked_crumbling") {
@@ -5702,6 +6236,9 @@
     state.quickStepRecallInfo = null;
     state.quickDrawHandIndex = null;
     state.quickDrawFromRecall = null;
+    state.palmApproach = null;
+    state.pushChoice = null;
+    state.shotBeam = null;
     state.retrievalSource = null;
     state.returnSelectedIndices = [];
     state.hasAttackedThisTurn = false;
@@ -6067,6 +6604,7 @@
     const qsNeighbors = state.quickStepActive ? getCardinalNeighbors(state.units[state.activeSide].row, state.units[state.activeSide].col) : [];
     const qsSet = new Set(qsNeighbors.map((n) => tileKey(n.row, n.col)));
     const magOptSet = state.magnetChoice ? new Set(state.magnetChoice.options.map((m) => tileKey(m.row, m.col))) : null;
+    const pushOptSet = state.pushChoice ? new Set(state.pushChoice.options.map((m) => tileKey(m.row, m.col))) : null;
 
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
@@ -6124,11 +6662,15 @@
         } else if (state.quickStepActive && qsSet.has(k)) {
           const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
           fillPoly3D(hPts, isHov ? "rgba(56, 189, 248, 0.42)" : "rgba(56, 189, 248, 0.24)", isHov ? "#e0f2fe" : "#38bdf8", isHov ? 2.1 : 1.5);
+        } else if (pushOptSet && pushOptSet.has(k)) {
+          const pPulse = 0.65 + 0.35 * Math.sin(state.tick * 0.22);
+          const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
+          fillPoly3D(hPts, isHov ? "rgba(251, 146, 60, 0.48)" : `rgba(251, 146, 60, ${(0.24 * pPulse).toFixed(2)})`, isHov ? "#fff7ed" : "#fb923c", isHov ? 2.2 : 1.7);
         } else if (magOptSet && magOptSet.has(k)) {
           const mPulse = 0.65 + 0.35 * Math.sin(state.tick * 0.2);
           const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
           fillPoly3D(hPts, isHov ? "rgba(120, 195, 255, 0.42)" : `rgba(110, 175, 255, ${(0.24 * mPulse).toFixed(2)})`, isHov ? "#ffffff" : "#78c8ff", isHov ? 2.2 : 1.7);
-        } else if (!state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pendingAttack && !state.quickStepActive && !state.magnetChoice) {
+        } else if (!state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pendingAttack && !state.quickStepActive && !state.magnetChoice && !state.pushChoice) {
           if (state.reachable.has(k)) {
             fillPoly3D(hPts, isP2 ? "rgba(255, 68, 88, 0.18)" : "rgba(56, 255, 138, 0.16)", isP2 ? "rgba(255, 96, 114, 0.78)" : "rgba(74, 255, 148, 0.75)", 1.3);
           }
@@ -6157,6 +6699,11 @@
     });
 
     // Magnet Choice beams
+    if (state.pushChoice) {
+      if (!hit || !canControlSide(state.pushChoice.pusherId)) return;
+      executeSolarPalmPush(hit.row, hit.col);
+      return;
+    }
     if (state.magnetChoice) {
       const mc = state.magnetChoice, u = state.units[mc.unitId];
       const uP = proj.project(tileWx(u.col), tileWy(u.row), tileHeight3D(tileAt(u.row, u.col)) + 6);
@@ -6225,6 +6772,27 @@
         ctx.fillText(costText, badgeP.x, badgeP.y);
         ctx.restore();
       }
+    }
+
+    // Active Shot / Deflect projectile beam FX (3D)
+    if (state.shotBeam) {
+      const sb = state.shotBeam;
+      const frac = 1 - sb.framesLeft / sb.maxFrames;
+      const alpha = Math.max(0, sb.framesLeft / sb.maxFrames);
+      const p0 = proj.project(tileWx(sb.fromCol), tileWy(sb.fromRow), 18);
+      const p1 = proj.project(tileWx(sb.toCol), tileWy(sb.toRow), 18);
+      const curX = p0.x + (p1.x - p0.x) * Math.min(1, frac * 1.65);
+      const curY = p0.y + (p1.y - p0.y) * Math.min(1, frac * 1.65);
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, alpha * 1.35);
+      ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(curX, curY);
+      ctx.strokeStyle = sb.color || "#fb923c";
+      ctx.lineWidth = 4.2; ctx.lineCap = "round"; ctx.stroke();
+      ctx.beginPath(); ctx.arc(curX, curY, 5.5, 0, Math.PI * 2);
+      ctx.fillStyle = "#ffffff"; ctx.fill();
+      ctx.restore();
+      sb.framesLeft--;
+      if (sb.framesLeft <= 0) state.shotBeam = null;
     }
 
     // Active Magnet pull plasma beam
@@ -6663,6 +7231,34 @@
         ctx.strokeStyle = "#67e8f9";
         ctx.stroke();
       });
+    } else if (state.pushChoice) {
+      const pc = state.pushChoice;
+      const target = state.units[pc.targetId];
+      const tcx = ORIGIN_X + target.col * CELL + CELL / 2;
+      const tcy = ORIGIN_Y + target.row * CELL + CELL / 2;
+      const pulse = 0.65 + 0.35 * Math.sin(state.tick * 0.24);
+      pc.options.forEach((o) => {
+        const ocx = ORIGIN_X + o.col * CELL + CELL / 2;
+        const ocy = ORIGIN_Y + o.row * CELL + CELL / 2;
+        const isHov = state.hoveredTile && state.hoveredTile.row === o.row && state.hoveredTile.col === o.col;
+        drawOctagonPath(ctx, ocx, ocy, CELL / 2 - 1.1, 7.8);
+        ctx.fillStyle = isHov ? "rgba(251, 146, 60, 0.45)" : `rgba(251, 146, 60, ${(0.22 * pulse).toFixed(2)})`;
+        ctx.fill();
+        ctx.lineWidth = isHov ? 2.0 : 1.4;
+        ctx.strokeStyle = isHov ? "#fff7ed" : "#fb923c";
+        ctx.stroke();
+        if (isHov) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(tcx, tcy);
+          ctx.lineTo(ocx, ocy);
+          ctx.strokeStyle = "#fed7aa";
+          ctx.lineWidth = 2.0;
+          ctx.setLineDash([2.5, 2]);
+          ctx.stroke();
+          ctx.restore();
+        }
+      });
     } else if (state.magnetChoice) {
       const mc = state.magnetChoice;
       const u = state.units[mc.unitId];
@@ -6770,6 +7366,33 @@
         ctx.strokeStyle = isP2 ? "rgba(255, 200, 206, 0.48)" : "rgba(220, 255, 232, 0.45)";
         ctx.stroke();
       }
+    }
+
+    // Shot / Deflect projectile beam FX (2D)
+    if (state.shotBeam) {
+      const sb = state.shotBeam;
+      const frac = 1 - sb.framesLeft / sb.maxFrames;
+      const alpha = Math.max(0, sb.framesLeft / sb.maxFrames);
+      const x0 = ORIGIN_X + sb.fromCol * CELL + 16, y0 = ORIGIN_Y + sb.fromRow * CELL + 16;
+      const x1 = ORIGIN_X + sb.toCol * CELL + 16, y1 = ORIGIN_Y + sb.toRow * CELL + 16;
+      const cx = x0 + (x1 - x0) * Math.min(1, frac * 1.65);
+      const cy = y0 + (y1 - y0) * Math.min(1, frac * 1.65);
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, alpha * 1.35);
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(cx, cy);
+      ctx.strokeStyle = sb.color || "#fb923c";
+      ctx.lineWidth = 3.2;
+      ctx.lineCap = "round";
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx, cy, 3.6, 0, Math.PI * 2);
+      ctx.fillStyle = "#ffffff";
+      ctx.fill();
+      ctx.restore();
+      sb.framesLeft--;
+      if (sb.framesLeft <= 0) state.shotBeam = null;
     }
 
     // Magnet pull beam
@@ -7171,7 +7794,7 @@
     }
     renderMpPips(activeUnit.mpHalf);
 
-    const locked = state.busy || !!state.winnerId || !!state.pendingAttack || !!state.magnetChoice;
+    const locked = state.busy || !!state.winnerId || !!state.pendingAttack || !!state.magnetChoice || !!state.pushChoice;
     const viewerSide = isOnline() ? net.localSide : state.activeSide;
     const viewerUnit = state.units[viewerSide];
     const canAct = isViewerTurn();
@@ -7188,7 +7811,9 @@
     const canStrikeFromHand = canAct && !onVoid && activeUnit.hand.some((entry) => {
       if (handCopyKind(entry) === "practice") return false;
       const c = BATTLE_CARDS[handCardId(entry)];
-      return c && c.kind === "melee" && getMeleeStrikeInfo(activeUnit, targetUnit, c).canHit;
+      if (!c) return false;
+      if (c.kind === "shot") return true;
+      return c.kind === "melee" && (Boolean(c.throwable) || getMeleeStrikeInfo(activeUnit, targetUnit, c).canHit);
     });
     canvas.classList.toggle("painting-touch", !!state.mapEditorOpen);
     const lungeDist = !shared ? findLungePath(activeUnit, targetUnit, 4) : null;
@@ -7218,6 +7843,12 @@
     endBtn.classList.toggle("is-disabled", locked || !canAct || needDL);
     endBtn.setAttribute("aria-disabled", locked || !canAct || needDL ? "true" : "false");
 
+    const skipPushBtn = document.getElementById("btn-skip-push");
+    if (skipPushBtn) {
+      const showSkipPush = Boolean(state.pushChoice && isLocalPlayerSide(state.pushChoice.pusherId));
+      skipPushBtn.classList.toggle("hidden", !showSkipPush);
+    }
+
     const hint = document.getElementById("stage-hint");
     if (state.spawnEditMode === "select_unit") {
       hint.innerHTML = `<strong>Move Spawn Point (1/2):</strong> Click a player on the field to relocate their spawn point.`;
@@ -7231,9 +7862,43 @@
         : `<strong>${state.units[state.winnerId].name} wins!</strong> Press Rematch or Reset to play again.`;
     } else if (isHost() && net.status === "waiting") {
       hint.innerHTML = `<strong>Room ${net.roomCode}:</strong> Waiting for Player 2… You can edit the arena or pass First Move while waiting!`;
+    } else if (state.pushChoice) {
+      const pusher = state.units[state.pushChoice.pusherId];
+      const pushedTarget = state.units[state.pushChoice.targetId];
+      hint.innerHTML = isLocalPlayerSide(state.pushChoice.pusherId)
+        ? `<strong>Solar Palm PUSH!</strong> Click any highlighted space within 2px to shove <strong>${pushedTarget.name}</strong>, or press <strong>Skip Push</strong>.`
+        : `<strong>Solar Palm PUSH!</strong> Waiting for <strong>${pusher.name}</strong> to choose a shove destination…`;
     } else if (state.quickStepActive) {
       const qdNote = state.quickStepRecallInfo ? " via Emergency Recall" : state.quickStepDeckIndex !== null ? " via Quick Draw" : "";
       hint.innerHTML = `<strong>Quick Step${qdNote} (0 MP):</strong> Click a highlighted cyan cardinal space (or click elsewhere to cancel).`;
+    } else if (state.pushChoice) {
+      const pc = state.pushChoice;
+      const target = state.units[pc.targetId];
+      const tcx = ORIGIN_X + target.col * CELL + CELL / 2;
+      const tcy = ORIGIN_Y + target.row * CELL + CELL / 2;
+      const pulse = 0.65 + 0.35 * Math.sin(state.tick * 0.24);
+      pc.options.forEach((o) => {
+        const ocx = ORIGIN_X + o.col * CELL + CELL / 2;
+        const ocy = ORIGIN_Y + o.row * CELL + CELL / 2;
+        const isHov = state.hoveredTile && state.hoveredTile.row === o.row && state.hoveredTile.col === o.col;
+        drawOctagonPath(ctx, ocx, ocy, CELL / 2 - 1.1, 7.8);
+        ctx.fillStyle = isHov ? "rgba(251, 146, 60, 0.45)" : `rgba(251, 146, 60, ${(0.22 * pulse).toFixed(2)})`;
+        ctx.fill();
+        ctx.lineWidth = isHov ? 2.0 : 1.4;
+        ctx.strokeStyle = isHov ? "#fff7ed" : "#fb923c";
+        ctx.stroke();
+        if (isHov) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(tcx, tcy);
+          ctx.lineTo(ocx, ocy);
+          ctx.strokeStyle = "#fed7aa";
+          ctx.lineWidth = 2.0;
+          ctx.setLineDash([2.5, 2]);
+          ctx.stroke();
+          ctx.restore();
+        }
+      });
     } else if (state.magnetChoice) {
       const mList = state.magnetChoice.options.map((m) => `<strong>${coordLabel(m.row, m.col)}</strong>`).join(" / ");
       hint.innerHTML = isLocalPlayerSide(state.magnetChoice.unitId)
@@ -7251,8 +7916,10 @@
       hint.innerHTML = `<strong>Void Space!</strong> Only moving &amp; downloading allowed — ending turn here deals <strong>${calcAbyssDamage(activeUnit)} Abyss DMG</strong>!`;
     } else if (canStrikeFromHand) {
       hint.innerHTML = shared
-        ? `<strong>Melee Range!</strong> Open <strong>Hand</strong> to strike with a Melee card!`
-        : `<strong>Lunge Range (${formatMp(lungeDist.costHalf)}px)!</strong> Open <strong>Hand</strong> to lunge into target's space &amp; attack (0 MP)!`;
+        ? `<strong>Melee Range!</strong> Open <strong>Hand</strong> to strike with a Melee or Shot card!`
+        : lungeDist
+          ? `<strong>Lunge / Pull Range (${formatMp(lungeDist.costHalf)}px)!</strong> Open <strong>Hand</strong> to Lunge, Pull, or Fire a Shot!`
+          : `<strong>Shot / Throw Ready!</strong> Open <strong>Hand</strong> to fire a Shot or throw Solar Fangs!`;
     } else if (needDL) {
       const dlRangeStr = dlLimit === 1 ? "1 card" : `1–${dlLimit} cards`;
       hint.innerHTML = `<strong>${activeUnit.name}</strong>: open <strong>Deck</strong> to select ${dlRangeStr} to download before ending your turn.`;
@@ -7658,6 +8325,11 @@
     const isTouch = lastPointerType === "touch";
     const { bx, by, sx, sy } = canvasToBoardXY(e.clientX, e.clientY);
     const hit = hitTestTile(e.clientX, e.clientY);
+    if (state.pushChoice) {
+      if (!hit || !canControlSide(state.pushChoice.pusherId)) return;
+      executeSolarPalmPush(hit.row, hit.col);
+      return;
+    }
     if (state.magnetChoice) {
       if (!hit || !canControlSide(state.magnetChoice.unitId)) return;
       const chosen = state.magnetChoice.options.find((m) => m.row === hit.row && m.col === hit.col);
@@ -7773,6 +8445,9 @@
       adminHeaderEl.addEventListener("click", toggleMobileAdmin);
     }
   }
+
+  const btnSkipPushEl = document.getElementById("btn-skip-push");
+  if (btnSkipPushEl) btnSkipPushEl.addEventListener("click", skipSolarPalmPush);
 
   document.getElementById("btn-map-editor").addEventListener("click", toggleMapEditor);
   document.getElementById("btn-move-spawn").addEventListener("click", toggleMoveSpawn);
@@ -7958,11 +8633,19 @@
       magnetChoice: state.magnetChoice
         ? { unitId: state.magnetChoice.unitId, options: state.magnetChoice.options.map((m) => ({ row: m.row, col: m.col })) }
         : null,
+      pushChoice: state.pushChoice
+        ? { pusherId: state.pushChoice.pusherId, targetId: state.pushChoice.targetId, options: state.pushChoice.options.map((m) => ({ row: m.row, col: m.col })) }
+        : null,
+      shotBeam: state.shotBeam
+        ? { _id: state.shotBeam._id, fromRow: state.shotBeam.fromRow, fromCol: state.shotBeam.fromCol, toRow: state.shotBeam.toRow, toCol: state.shotBeam.toCol, color: state.shotBeam.color, maxFrames: state.shotBeam.maxFrames }
+        : null,
       pendingAttack: state.pendingAttack
         ? {
             attackerId: state.pendingAttack.attackerId,
             defenderId: state.pendingAttack.defenderId,
             atkCardId: state.pendingAttack.atkCardId,
+            isShot: !!state.pendingAttack.isShot,
+            pulledFrom: state.pendingAttack.pulledFrom ? { ...state.pendingAttack.pulledFrom } : null,
             phase: state.pendingAttack.phase === "clash" ? "clash" : "choose",
             defCardId: state.pendingAttack.defCardId || null,
             clash: state.pendingAttack.clash ? JSON.parse(JSON.stringify(state.pendingAttack.clash)) : null
@@ -7971,7 +8654,7 @@
       hitFx: state.hitFx
         ? { _id: state.hitFx._id, row: state.hitFx.row, col: state.hitFx.col, text: state.hitFx.text, fxType: state.hitFx.fxType, maxFrames: state.hitFx.maxFrames }
         : null,
-      log: state.log.slice(0, 36),
+      log: state.log.slice(0, 36).map((e) => formatLogEntryForViewer(e, "p2")),
       units: {
         p1: serializeUnitForGuest(state.units.p1, true),
         p2: serializeUnitForGuest(state.units.p2, false)
@@ -8044,6 +8727,24 @@
       ? { unitId: snap.magnetChoice.unitId, options: snap.magnetChoice.options, onComplete: null }
       : null;
 
+    state.pushChoice = snap.pushChoice
+      ? { pusherId: snap.pushChoice.pusherId, targetId: snap.pushChoice.targetId, options: snap.pushChoice.options }
+      : null;
+
+    if (snap.shotBeam && snap.shotBeam._id && snap.shotBeam._id !== net.lastAppliedShotId) {
+      net.lastAppliedShotId = snap.shotBeam._id;
+      state.shotBeam = {
+        _id: snap.shotBeam._id,
+        fromRow: snap.shotBeam.fromRow,
+        fromCol: snap.shotBeam.fromCol,
+        toRow: snap.shotBeam.toRow,
+        toCol: snap.shotBeam.toCol,
+        color: snap.shotBeam.color,
+        framesLeft: snap.shotBeam.maxFrames,
+        maxFrames: snap.shotBeam.maxFrames
+      };
+    }
+
     if (snap.hitFx && snap.hitFx._id && snap.hitFx._id !== net.lastAppliedFxId) {
       net.lastAppliedFxId = snap.hitFx._id;
       state.hitFx = {
@@ -8098,14 +8799,29 @@
     const { action, payload } = msg;
     const p = payload || {};
 
-    // Reaction & Magnet Choice actions can happen outside P2's main turn!
+    // Reaction, Push Choice & Magnet Choice actions can happen outside P2's main turn!
+    if (action === "PUSH_CHOICE") {
+      if (state.pushChoice && state.pushChoice.pusherId === "p2") {
+        net.actingAsSide = "p2";
+        try { executeSolarPalmPush(p.row, p.col); } finally { net.actingAsSide = null; }
+      }
+      return;
+    }
+    if (action === "PUSH_SKIP") {
+      if (state.pushChoice && state.pushChoice.pusherId === "p2") {
+        net.actingAsSide = "p2";
+        try { skipSolarPalmPush(); } finally { net.actingAsSide = null; }
+      }
+      return;
+    }
     if (action === "REACT_SKIP") {
       if (state.pendingAttack && state.pendingAttack.defenderId === "p2") {
         const attacker = state.units[state.pendingAttack.attackerId];
         const defender = state.units[state.pendingAttack.defenderId];
         const atkCard = BATTLE_CARDS[state.pendingAttack.atkCardId];
+        const isShot = !!state.pendingAttack.isShot;
         closeReactionOverlay();
-        applyDamageHit(attacker, defender, atkCard, "attack");
+        applyDamageHit(attacker, defender, atkCard, "attack", isShot);
       }
       return;
     }
@@ -8133,7 +8849,7 @@
     }
     if (action === "REACT_CONTINUE") {
       if (state.pendingAttack && state.pendingAttack.clash) {
-        resolveReactionContinue();
+        resolveReactionContinue(!!p.returnToPulled);
       }
       return;
     }
@@ -8150,7 +8866,7 @@
     }
 
     // All remaining actions require it to be Player 2's turn!
-    if (state.activeSide !== "p2" || state.busy || state.winnerId || state.pendingAttack || state.magnetChoice) return;
+    if (state.activeSide !== "p2" || state.busy || state.winnerId || state.pendingAttack || state.magnetChoice || state.pushChoice) return;
 
     net.actingAsSide = "p2";
     try {
@@ -8161,6 +8877,8 @@
         toggleStageDownload(p.deckIndex);
       } else if (action === "PLAY_HAND") {
         playHandCard(p.handIndex);
+      } else if (action === "ATTACK_CARD") {
+        launchAttackCard(p.cardId, p.src, p.palmMode || "lunge");
       } else if (action === "CARD_RETURN") {
         state.retrievalSource = p.source || null;
         state.returnSelectedIndices = Array.isArray(p.indices) ? [...p.indices] : [];

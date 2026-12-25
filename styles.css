@@ -1267,6 +1267,13 @@ body {
   color: #ccfbf1;
 }
 
+.deck-name-item.item-shot {
+  background: rgba(28, 12, 6, 0.92);
+  border-color: rgba(251, 146, 60, 0.52);
+  border-left-color: #fb923c;
+  color: #ffedd5;
+}
+
 .deck-name-item:hover:not(.locked):not(.discarded) {
   transform: translateY(-1px);
   border-color: #ffe070;
@@ -1291,6 +1298,11 @@ body {
 .deck-name-item.item-retrieval:hover:not(.locked):not(.discarded) {
   border-color: #5eead4;
   background: rgba(10, 44, 44, 0.96);
+}
+
+.deck-name-item.item-shot:hover:not(.locked):not(.discarded) {
+  border-color: #fdba74;
+  background: rgba(48, 20, 8, 0.96);
 }
 
 .deck-name-item.selected-dl {
@@ -1371,6 +1383,11 @@ body {
   border-color: rgba(45, 212, 191, 0.58);
 }
 
+.battle-card.card-shot {
+  background: linear-gradient(180deg, rgba(251, 146, 60, 0.22), rgba(24, 10, 5, 0.95));
+  border-color: rgba(251, 146, 60, 0.6);
+}
+
 .battle-card:hover:not(:disabled) {
   transform: translateY(-2px);
   border-color: #ffe070;
@@ -1395,6 +1412,11 @@ body {
 .battle-card.card-retrieval:hover:not(:disabled) {
   border-color: #5eead4;
   box-shadow: 0 8px 20px rgba(20, 184, 166, 0.3);
+}
+
+.battle-card.card-shot:hover:not(:disabled) {
+  border-color: #fdba74;
+  box-shadow: 0 8px 20px rgba(251, 146, 60, 0.32);
 }
 
 .battle-card:disabled {
@@ -1497,6 +1519,100 @@ body {
   background: rgba(251, 146, 60, 0.22);
   color: #fdba74;
   border-color: rgba(251, 146, 60, 0.55);
+}
+
+.card-tag-pill.tag-shot {
+  background: rgba(249, 115, 22, 0.24);
+  color: #fed7aa;
+  border-color: rgba(251, 146, 60, 0.65);
+}
+
+.card-tag-pill.tag-throw {
+  background: rgba(234, 179, 8, 0.22);
+  color: #fef08a;
+  border-color: rgba(250, 204, 21, 0.58);
+}
+
+.card-tag-pill.tag-deflect {
+  background: rgba(16, 185, 129, 0.24);
+  color: #6ee7b7;
+  border-color: rgba(52, 211, 153, 0.6);
+}
+
+.card-tag-pill.tag-pull {
+  background: rgba(217, 70, 239, 0.22);
+  color: #f5d0fe;
+  border-color: rgba(232, 121, 249, 0.58);
+}
+
+.card-tag-pill.tag-push {
+  background: rgba(244, 63, 94, 0.22);
+  color: #fecdd3;
+  border-color: rgba(251, 113, 133, 0.58);
+}
+
+.card-flavor {
+  font-size: 0.72rem;
+  font-style: italic;
+  color: #d9cfb5;
+  line-height: 1.38;
+}
+
+.card-dmg-stat {
+  font-size: 0.92rem;
+  font-weight: 800;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  color: #ffbd4a;
+}
+
+.card-dmg-stat.shot { color: #fb923c; }
+.card-dmg-stat.dodge { color: #67e8f9; }
+.card-dmg-stat.block { color: #cbd5e1; }
+.card-dmg-stat.utility { color: #d8b4fe; }
+.card-dmg-stat.retrieval { color: #5eead4; }
+
+.stage-hint-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.skip-push-btn {
+  appearance: none;
+  padding: 6px 13px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  background: rgba(251, 146, 60, 0.22);
+  color: #ffedd5;
+  border: 1px solid rgba(251, 146, 60, 0.68);
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.skip-push-btn:hover {
+  background: rgba(251, 146, 60, 0.36);
+  border-color: #fed7aa;
+}
+
+.skip-push-btn.hidden {
+  display: none;
+}
+
+.palm-approach-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+@media (max-width: 640px) {
+  .palm-approach-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .card-tag-pill.tag-utility {
@@ -2134,6 +2250,9 @@ body {
 
 .cursor-tooltip .ctt-power.dodge { color: #67e8f9; }
 .cursor-tooltip .ctt-power.block { color: #cbd5e1; }
+.cursor-tooltip .ctt-power.shot { color: #fb923c; }
+.cursor-tooltip .ctt-power.utility { color: #d8b4fe; }
+.cursor-tooltip .ctt-power.retrieval { color: #5eead4; }
 
 .cursor-tooltip .ctt-desc {
   margin-top: 4px;

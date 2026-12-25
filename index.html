@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Project Last Hope — 5×5 Battle Prototype</title>
-  <link rel="stylesheet" href="styles.css?v=56" />
+  <link rel="stylesheet" href="styles.css?v=60" />
 </head>
 <body>
   <div class="viewport-wrap">
@@ -143,9 +143,12 @@
       <!-- Wide open battlefield area floating over the Matrix background -->
       <main class="battlefield-area" aria-label="5 by 5 tactical battlefield">
         <canvas id="battlefield-canvas" width="540" height="540"></canvas>
-        <p class="stage-hint" id="stage-hint">
-          Move into the opponent's space to strike with <strong>Deck</strong> Battle Cards, or press <strong>End Turn</strong>.
-        </p>
+        <div class="stage-hint-wrap">
+          <p class="stage-hint" id="stage-hint">
+            Move into the opponent's space to strike with <strong>Deck</strong> Battle Cards, or press <strong>End Turn</strong>.
+          </p>
+          <button id="btn-skip-push" class="skip-push-btn hidden" type="button">Skip Push</button>
+        </div>
 
         <!-- In-game Deck / Hand / Discard Overlay inside the battlefield viewport -->
         <div id="deck-overlay" class="deck-overlay" aria-hidden="true">
@@ -326,6 +329,6 @@
   </div>
 
   <script async src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-  <script src="battlefield.js?v=56"></script>
+  <script src="battlefield.js?v=60"></script>
 </body>
 </html>
