@@ -574,7 +574,8 @@
   const PEER_PREFIX = "plh-battle-v1-";
   const net = {
     mode: "local",       // "local" | "host" | "guest"
-    localSide: null,     // null | "p1" | "p2"
+    localSide: null,     // null | "p1" | "p2" (NEVER mutated during remote action execution!)
+    actingAsSide: null,  // temporary "p2" while Host executes a validated Guest action
     status: "offline",   // "offline" | "connecting" | "waiting" | "connected" | "error"
     roomCode: "",
     peer: null,
@@ -594,8 +595,10 @@
   const isHost = () => net.mode === "host";
   const isGuest = () => net.mode === "guest";
   const isOnlineConnected = () => net.mode !== "local" && net.status === "connected";
-  const canControlSide = (side) => net.mode === "local" || (net.status === "connected" && net.localSide === side);
-  const isMyTurn = () => net.mode === "local" || (net.status === "connected" && net.localSide === state.activeSide);
+  const isLocalPlayerSide = (side) => net.mode === "local" || (net.status === "connected" && net.localSide === side);
+  const isViewerTurn = () => net.mode === "local" || (net.status === "connected" && net.localSide === state.activeSide);
+  const canControlSide = (side) => net.mode === "local" || (net.status === "connected" && (net.actingAsSide || net.localSide) === side);
+  const isMyTurn = () => net.mode === "local" || (net.status === "connected" && (net.actingAsSide || net.localSide) === state.activeSide);
   const canUseAdminTools = () => net.mode === "local" || (net.mode === "host" && !net.matchStarted);
 
   function markMatchStarted() {
@@ -3735,9 +3738,9 @@
       }
       return;
     }
-    if (pa.phase === "quick_draw_choose" && canControlSide(pa.defenderId)) {
+    if (pa.phase === "quick_draw_choose" && isLocalPlayerSide(pa.defenderId)) {
       renderReactionQuickDraw();
-    } else if (pa.phase === "recall_choose" && canControlSide(pa.defenderId)) {
+    } else if (pa.phase === "recall_choose" && isLocalPlayerSide(pa.defenderId)) {
       renderReactionRecall();
     } else {
       renderReactionChoose();
@@ -3753,7 +3756,7 @@
     const atkDmg = calcCardDamage(atkCard, attacker);
 
     reactModalEl.className = "deck-modal react-modal " + (defender.id === "p1" ? "def-p1" : "def-p2");
-    if (!canControlSide(pa.defenderId)) {
+    if (!isLocalPlayerSide(pa.defenderId)) {
       document.getElementById("react-title").textContent = `${defender.name} — Reacting…`;
       document.getElementById("react-sub").textContent = `${attacker.name} attacked with ${atkCard.name} (${atkDmg} DMG)`;
       const body = document.getElementById("react-body");
@@ -4447,7 +4450,7 @@
         const neighbors = getCardinalNeighbors(defender.row, defender.col);
         outEl.className = "clash-outcome success";
         if (neighbors.length > 0) {
-          if (canControlSide(pa.defenderId)) {
+          if (isLocalPlayerSide(pa.defenderId)) {
             outEl.textContent = `DODGE SUCCESS! ${defender.name} avoids all damage — choose a cardinal space to Quick Step into:`;
             const dirRow = document.createElement("div");
             dirRow.className = "dodge-dir-row";
@@ -7070,7 +7073,7 @@
     }
 
     document.getElementById("turn-pill").textContent = isOnline()
-      ? (isMyTurn() ? `YOUR TURN (${state.activeSide.toUpperCase()})` : `${state.activeSide.toUpperCase()} TURN`)
+      ? (isViewerTurn() ? `YOUR TURN (${state.activeSide.toUpperCase()})` : `${state.activeSide.toUpperCase()} TURN`)
       : (isP1 ? "P1 TURN" : "P2 TURN");
     const roundEl = document.getElementById("round-num");
     if (roundEl) roundEl.textContent = `ROUNDS ${state.roundCount}`;
@@ -7134,7 +7137,7 @@
     const locked = state.busy || !!state.winnerId || !!state.pendingAttack || !!state.magnetChoice;
     const viewerSide = isOnline() ? net.localSide : state.activeSide;
     const viewerUnit = state.units[viewerSide];
-    const canAct = isMyTurn();
+    const canAct = isViewerTurn();
 
     const deckBtn = document.getElementById("btn-deck");
     document.getElementById("deck-count").textContent = `${viewerUnit.deck.length}/${DECK_MAX_SIZE}`;
@@ -7196,7 +7199,7 @@
       hint.innerHTML = `<strong>Quick Step${qdNote} (0 MP):</strong> Click a highlighted cyan cardinal space (or click elsewhere to cancel).`;
     } else if (state.magnetChoice) {
       const mList = state.magnetChoice.options.map((m) => `<strong>${coordLabel(m.row, m.col)}</strong>`).join(" / ");
-      hint.innerHTML = canControlSide(state.magnetChoice.unitId)
+      hint.innerHTML = isLocalPlayerSide(state.magnetChoice.unitId)
         ? `<strong>Magnet Choice!</strong> Click a highlighted Magnet Tile (${mList}) to choose where <strong>${state.units[state.magnetChoice.unitId].name}</strong> is pulled.`
         : `<strong>Magnet Choice!</strong> Waiting for <strong>${state.units[state.magnetChoice.unitId].name}</strong> to choose Magnet pull (${mList})…`;
     } else if (state.magnetBeam) {
@@ -8068,25 +8071,22 @@
     }
     if (action === "REACT_START") {
       if (state.pendingAttack && state.pendingAttack.defenderId === "p2") {
-        // Temporarily allow Host to execute Defender's clash on P2's behalf
-        const savedSide = net.localSide;
-        net.localSide = "p2";
+        net.actingAsSide = "p2";
         try {
           startReactionClash(p.defCardId, p.defHandIndex, p.specialInfo || null);
         } finally {
-          net.localSide = savedSide;
+          net.actingAsSide = null;
         }
       }
       return;
     }
     if (action === "REACT_DODGE_DIR") {
       if (state.pendingAttack && state.pendingAttack.defenderId === "p2") {
-        const savedSide = net.localSide;
-        net.localSide = "p2";
+        net.actingAsSide = "p2";
         try {
           resolveReactionDodgeStep(p.row, p.col);
         } finally {
-          net.localSide = savedSide;
+          net.actingAsSide = null;
         }
       }
       return;
@@ -8112,8 +8112,7 @@
     // All remaining actions require it to be Player 2's turn!
     if (state.activeSide !== "p2" || state.busy || state.winnerId || state.pendingAttack || state.magnetChoice) return;
 
-    const savedSide = net.localSide;
-    net.localSide = "p2";
+    net.actingAsSide = "p2";
     try {
       refreshReachable();
       if (action === "MOVE") {
@@ -8144,7 +8143,7 @@
         endActiveTurn(false);
       }
     } finally {
-      net.localSide = savedSide;
+      net.actingAsSide = null;
       refreshReachable();
       syncUI();
     }
@@ -8395,6 +8394,11 @@
       row.appendChild(joinBtn);
       joinCard.appendChild(row);
       body.appendChild(joinCard);
+
+      const vpnNote = document.createElement("div");
+      vpnNote.className = "mp-card-desc";
+      vpnNote.textContent = "Note: Active VPNs or strict firewalls may block peer-to-peer rooms — pause your VPN if a room won't connect.";
+      body.appendChild(vpnNote);
 
       if (typeof Peer === "undefined") {
         const note = document.createElement("div");
