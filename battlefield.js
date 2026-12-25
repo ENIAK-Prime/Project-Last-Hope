@@ -5314,8 +5314,10 @@
   }
 
   function openStatsModal(unitId) {
+    if (!canUseAdminTools()) return;
     if (!state.units[unitId]) return;
     if (isCardModalOpen()) closeCardModal();
+    if (net.modalOpen) closeMpModal();
     exitAdminBoardModes();
     state.statsEditorUnitId = unitId;
     hideEntityTooltip();
@@ -5332,6 +5334,7 @@
   }
 
   function setUnitStat(unitId, statKey, rawVal) {
+    if (!canUseAdminTools()) return;
     const clamped = Math.max(1, Math.min(STAT_RANK_MAX, rawVal));
     const unit = state.units[unitId];
     if (!unit) return;
@@ -5365,6 +5368,7 @@
   }
 
   function resetUnitStats(unitId) {
+    if (!canUseAdminTools()) return;
     const unit = state.units[unitId];
     if (!unit) return;
     state.customStats[unitId] = { tgh: 3, mbl: 3, tac: 3 };
@@ -5510,6 +5514,7 @@
   }
 
   function toggleMapEditor() {
+    if (!canUseAdminTools()) return;
     if (state.busy || state.pendingAttack || state.magnetChoice) return;
     if (state.mapEditorOpen) {
       state.mapEditorOpen = false;
@@ -5529,6 +5534,7 @@
   }
 
   function toggleMoveSpawn() {
+    if (!canUseAdminTools()) return;
     if (state.busy || state.pendingAttack || state.magnetChoice) return;
     if (state.spawnEditMode !== null) {
       state.spawnEditMode = null;
@@ -5581,6 +5587,7 @@
   }
 
   function paintTileAt(row, col) {
+    if (!canUseAdminTools()) return;
     const brush = state.editorBrush;
     const isCrumCracked = brush === "cracked_crumbling";
     const isCrumThinIce = brush === "thin_ice_crumbling";
@@ -5636,7 +5643,12 @@
   }
 
   function resetBattlefield() {
+    if (isGuest()) return;
     clearScheduledTimeouts();
+    net.matchStarted = false;
+    net.guestGlide = { p1: null, p2: null };
+    net.lastRenderedClashId = 0;
+    net.lastAppliedFxId = 0;
     state.crumbleTimers.clear();
     state.grid = state.baseGrid.map((row, r) => row.map((cell, c) => {
       if (cell === "cracked_crumbling") {
@@ -5649,9 +5661,10 @@
       }
       return cell;
     }));
+    const startSide = isOnline() ? net.firstTurnSide : "p1";
     state.roundCount = 0;
     state.turnNumber = 1;
-    state.activeSide = "p1";
+    state.activeSide = startSide;
     state.winnerId = null;
     state.busy = false;
     state.quickStepActive = false;
@@ -5681,20 +5694,21 @@
     hideCursorTooltip();
     state.units.p1 = makeEntity("p1", "Player 1", "P1", state.spawns.p1.row, state.spawns.p1.col, state.customStats.p1);
     state.units.p2 = makeEntity("p2", "Player 2", "P2", state.spawns.p2.row, state.spawns.p2.col, state.customStats.p2);
-    if ((isOnTileType(state.units.p1, "ocean") || isOnTileType(state.units.p1, "ice")) && state.units.p1.stats.mbl > 1) {
-      state.units.p1.mblPenalty = 1;
-      state.units.p1.mblPenaltySource = isOnTileType(state.units.p1, "ice") ? "Ice" : "Ocean";
+    const firstUnit = state.units[startSide];
+    if ((isOnTileType(firstUnit, "ocean") || isOnTileType(firstUnit, "ice")) && firstUnit.stats.mbl > 1) {
+      firstUnit.mblPenalty = 1;
+      firstUnit.mblPenaltySource = isOnTileType(firstUnit, "ice") ? "Ice" : "Ocean";
     }
-    const p1Gain = earnTurnMp(state.units.p1);
-    beginTurnDownloadBudget(state.units.p1);
-    state.inspectedTile = { row: state.spawns.p1.row, col: state.spawns.p1.col };
+    const startGain = earnTurnMp(firstUnit);
+    beginTurnDownloadBudget(firstUnit);
+    state.inspectedTile = { row: state.spawns[startSide].row, col: state.spawns[startSide].col };
     state.log = [
-      `${state.battlefieldName}: P1 at ${coordLabel(state.spawns.p1.row, state.spawns.p1.col)} (+${formatMp(p1Gain)} MP), P2 at ${coordLabel(state.spawns.p2.row, state.spawns.p2.col)}. Download cards from Deck into Hand!`
+      `${state.battlefieldName}: P1 at ${coordLabel(state.spawns.p1.row, state.spawns.p1.col)}, P2 at ${coordLabel(state.spawns.p2.row, state.spawns.p2.col)}. ${firstUnit.name} moves first (+${formatMp(startGain)} MP)!`
     ];
-    if (isOnTileType(state.units.p1, "lava")) {
-      applyLavaDamage(state.units.p1, "started turn on");
+    if (isOnTileType(firstUnit, "lava")) {
+      applyLavaDamage(firstUnit, "started turn on");
     }
-    triggerCrumbleAt(state.units.p1.row, state.units.p1.col);
+    triggerCrumbleAt(firstUnit.row, firstUnit.col);
     renderLog();
     initUnitSwatches();
     refreshReachable();
@@ -7055,10 +7069,61 @@
       }
     }
 
-    document.getElementById("turn-pill").textContent = isP1 ? "P1 TURN" : "P2 TURN";
+    document.getElementById("turn-pill").textContent = isOnline()
+      ? (isMyTurn() ? `YOUR TURN (${state.activeSide.toUpperCase()})` : `${state.activeSide.toUpperCase()} TURN`)
+      : (isP1 ? "P1 TURN" : "P2 TURN");
     const roundEl = document.getElementById("round-num");
     if (roundEl) roundEl.textContent = `ROUNDS ${state.roundCount}`;
     document.getElementById("turn-num").textContent = `TURN ${String(state.turnNumber).padStart(2, "0")}`;
+
+    // Sync Online Multiplayer header bar & Host pre-match controls
+    const netPillEl = document.getElementById("net-status-pill");
+    const netBtnEl = document.getElementById("btn-online-lobby");
+    const firstTurnBtnEl = document.getElementById("btn-first-turn");
+    if (netPillEl) {
+      if (!isOnline()) {
+        netPillEl.className = "net-pill local";
+        netPillEl.textContent = "LOCAL";
+      } else if (net.status === "connected") {
+        netPillEl.className = "net-pill " + (isHost() ? "host" : "guest");
+        netPillEl.textContent = isHost() ? "ONLINE · P1" : "ONLINE · P2";
+      } else if (net.status === "waiting") {
+        netPillEl.className = "net-pill waiting";
+        netPillEl.textContent = "WAITING · P1";
+      } else {
+        netPillEl.className = "net-pill waiting";
+        netPillEl.textContent = "CONNECTING…";
+      }
+    }
+    if (netBtnEl) {
+      netBtnEl.textContent = isOnline() && net.roomCode ? `Room: ${net.roomCode}` : "Online Match";
+    }
+    if (firstTurnBtnEl) {
+      const showFirstToggle = isHost() && !net.matchStarted;
+      firstTurnBtnEl.classList.toggle("hidden", !showFirstToggle);
+      if (showFirstToggle) {
+        firstTurnBtnEl.textContent = net.firstTurnSide === "p1"
+          ? "First Move: P1 (You) ⇄"
+          : "First Move: P2 (Guest) ⇄";
+      }
+    }
+
+    // Sync Admin Console lock state (Host unlocked pre-match, locked after first move; Guest read-only)
+    const adminAllowed = canUseAdminTools();
+    if (adminConsoleEl) adminConsoleEl.classList.toggle("tools-locked", !adminAllowed);
+    if (adminLockBadgeEl) {
+      adminLockBadgeEl.classList.toggle("hidden", adminAllowed);
+      adminLockBadgeEl.textContent = isGuest() ? "HOST ONLY" : "LOCKED";
+    }
+    if (adminToolsWrapEl) {
+      adminToolsWrapEl.setAttribute(
+        "data-lock-note",
+        isGuest()
+          ? "Only the Host can use Admin tools before the match starts."
+          : "Admin tools locked once a player makes a move."
+      );
+    }
+
     document.getElementById("mp-value").textContent = `${formatMp(activeUnit.mpHalf)} / ${formatMp(MAX_MP_HALF)} MP`;
     const mpRuleEl = document.getElementById("mp-rule");
     if (mpRuleEl) {
@@ -7067,46 +7132,51 @@
     renderMpPips(activeUnit.mpHalf);
 
     const locked = state.busy || !!state.winnerId || !!state.pendingAttack || !!state.magnetChoice;
+    const viewerSide = isOnline() ? net.localSide : state.activeSide;
+    const viewerUnit = state.units[viewerSide];
+    const canAct = isMyTurn();
 
     const deckBtn = document.getElementById("btn-deck");
-    document.getElementById("deck-count").textContent = `${activeUnit.deck.length}/${DECK_MAX_SIZE}`;
+    document.getElementById("deck-count").textContent = `${viewerUnit.deck.length}/${DECK_MAX_SIZE}`;
     deckBtn.disabled = locked;
 
     const handBtn = document.getElementById("btn-hand");
-    const handEmpty = activeUnit.hand.length === 0;
+    const handEmpty = viewerUnit.hand.length === 0;
     const onVoid = isOnTileType(activeUnit, "void");
+    const viewerOnVoid = isOnTileType(viewerUnit, "void");
     const targetUnit = state.units[opponentIdOf(state.activeSide)];
-    const canStrikeFromHand = !onVoid && activeUnit.hand.some((entry) => {
+    const canStrikeFromHand = canAct && !onVoid && activeUnit.hand.some((entry) => {
       if (handCopyKind(entry) === "practice") return false;
       const c = BATTLE_CARDS[handCardId(entry)];
       return c && c.kind === "melee" && getMeleeStrikeInfo(activeUnit, targetUnit, c).canHit;
     });
     canvas.classList.toggle("painting-touch", !!state.mapEditorOpen);
     const lungeDist = !shared ? findLungePath(activeUnit, targetUnit, 4) : null;
-    document.getElementById("hand-count").textContent = `${activeUnit.hand.length}/${HAND_MAX_SIZE}`;
-    handBtn.classList.toggle("is-disabled", locked || handEmpty || onVoid);
-    handBtn.setAttribute("aria-disabled", locked || handEmpty || onVoid ? "true" : "false");
+    document.getElementById("hand-count").textContent = `${viewerUnit.hand.length}/${HAND_MAX_SIZE}`;
+    const handDisabled = locked || handEmpty || (canAct && viewerOnVoid);
+    handBtn.classList.toggle("is-disabled", handDisabled);
+    handBtn.setAttribute("aria-disabled", handDisabled ? "true" : "false");
     handBtn.classList.toggle("melee-ready", !locked && canStrikeFromHand);
 
     const discardBtn = document.getElementById("btn-discard");
-    document.getElementById("discard-count").textContent = String(activeUnit.discard.length);
+    document.getElementById("discard-count").textContent = String(viewerUnit.discard.length);
     discardBtn.disabled = locked;
 
     const dlStatus = document.getElementById("download-status");
-    const dlLimit = activeUnit.dlBudget || 1;
-    if (activeUnit.stagedDownloads.length > 0) {
-      const dlNames = activeUnit.stagedDownloads.map((idx) => BATTLE_CARDS[activeUnit.deck[idx]].name).join(", ");
+    const dlLimit = viewerUnit.dlBudget || 1;
+    if (canAct && viewerUnit.stagedDownloads.length > 0) {
+      const dlNames = viewerUnit.stagedDownloads.map((idx) => BATTLE_CARDS[viewerUnit.deck[idx]].name).join(", ");
       dlStatus.classList.remove("hidden");
-      dlStatus.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">⬇ DL (${activeUnit.stagedDownloads.length}/${dlLimit}): ${dlNames}</span><span>1t</span>`;
+      dlStatus.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">⬇ DL (${viewerUnit.stagedDownloads.length}/${dlLimit}): ${dlNames}</span><span>1t</span>`;
     } else {
       dlStatus.classList.add("hidden");
       dlStatus.innerHTML = "";
     }
 
-    const needDL = mustDownloadToEndTurn(activeUnit);
+    const needDL = canAct && mustDownloadToEndTurn(activeUnit);
     const endBtn = document.getElementById("btn-end-turn");
-    endBtn.classList.toggle("is-disabled", locked || needDL);
-    endBtn.setAttribute("aria-disabled", locked || needDL ? "true" : "false");
+    endBtn.classList.toggle("is-disabled", locked || !canAct || needDL);
+    endBtn.setAttribute("aria-disabled", locked || !canAct || needDL ? "true" : "false");
 
     const hint = document.getElementById("stage-hint");
     if (state.spawnEditMode === "select_unit") {
@@ -7116,15 +7186,23 @@
     } else if (state.mapEditorOpen) {
       hint.innerHTML = `<strong>Map Editor:</strong> Click or drag on the battlefield to place <strong>${TILE_META[state.editorBrush].label}</strong>.`;
     } else if (state.winnerId) {
-      hint.innerHTML = `<strong>${state.units[state.winnerId].name} wins!</strong> Press Rematch or Reset to play again.`;
+      hint.innerHTML = isGuest()
+        ? `<strong>${state.units[state.winnerId].name} wins!</strong> Waiting for Host to start Rematch.`
+        : `<strong>${state.units[state.winnerId].name} wins!</strong> Press Rematch or Reset to play again.`;
+    } else if (isHost() && net.status === "waiting") {
+      hint.innerHTML = `<strong>Room ${net.roomCode}:</strong> Waiting for Player 2… You can edit the arena or pass First Move while waiting!`;
     } else if (state.quickStepActive) {
       const qdNote = state.quickStepRecallInfo ? " via Emergency Recall" : state.quickStepDeckIndex !== null ? " via Quick Draw" : "";
       hint.innerHTML = `<strong>Quick Step${qdNote} (0 MP):</strong> Click a highlighted cyan cardinal space (or click elsewhere to cancel).`;
     } else if (state.magnetChoice) {
       const mList = state.magnetChoice.options.map((m) => `<strong>${coordLabel(m.row, m.col)}</strong>`).join(" / ");
-      hint.innerHTML = `<strong>Magnet Choice!</strong> Click a highlighted Magnet Tile (${mList}) to choose where <strong>${state.units[state.magnetChoice.unitId].name}</strong> is pulled.`;
+      hint.innerHTML = canControlSide(state.magnetChoice.unitId)
+        ? `<strong>Magnet Choice!</strong> Click a highlighted Magnet Tile (${mList}) to choose where <strong>${state.units[state.magnetChoice.unitId].name}</strong> is pulled.`
+        : `<strong>Magnet Choice!</strong> Waiting for <strong>${state.units[state.magnetChoice.unitId].name}</strong> to choose Magnet pull (${mList})…`;
     } else if (state.magnetBeam) {
       hint.innerHTML = "<strong>Magnet Pull!</strong> Pulling unit into the Magnet tile…";
+    } else if (isOnline() && !canAct) {
+      hint.innerHTML = `<strong>Waiting for ${activeUnit.name}'s turn…</strong> Switch camera views or inspect your cards anytime.`;
     } else if (state.touchPendingMove && state.reachable.has(tileKey(state.touchPendingMove.row, state.touchPendingMove.col))) {
       const pm = state.touchPendingMove;
       const pmReach = state.reachable.get(tileKey(pm.row, pm.col));
@@ -7177,11 +7255,20 @@
 
     document.getElementById("card-p1").className = "unit-card" + (isP1 ? " active-turn" : "");
     document.getElementById("card-p2").className = "unit-card" + (!isP1 ? " active-turn" : "");
+    const p1NameEl = document.querySelector("#card-p1 .unit-name");
+    const p2NameEl = document.querySelector("#card-p2 .unit-name");
+    if (p1NameEl) p1NameEl.textContent = isOnline() && net.localSide === "p1" ? "Player 1 (You)" : "Player 1";
+    if (p2NameEl) p2NameEl.textContent = isOnline() && net.localSide === "p2" ? "Player 2 (You)" : "Player 2";
 
     // Victory overlay
+    const rematchBtn = document.getElementById("btn-rematch");
     if (state.winnerId) {
       document.getElementById("victory-title").textContent = `${state.units[state.winnerId].name} Wins!`;
       document.getElementById("victory-sub").textContent = `${state.units[opponentIdOf(state.winnerId)].name} reduced to 0 HP.`;
+      if (rematchBtn) {
+        rematchBtn.disabled = isGuest();
+        rematchBtn.textContent = isGuest() ? "Waiting for Host…" : "Rematch";
+      }
       victoryOverlayEl.classList.add("open");
       victoryOverlayEl.setAttribute("aria-hidden", "false");
     } else {
@@ -7191,6 +7278,7 @@
 
     if (isCardModalOpen()) renderCardModal();
     if (state.statsEditorUnitId) renderStatsModal();
+    if (net.modalOpen) renderMpModal();
 
     // Space inspector
     const target = state.hoveredTile || state.inspectedTile;
@@ -7235,6 +7323,8 @@
         sctx.drawImage(occ[0].id === "p1" ? sprites.p1 : sprites.p2, 0, 0, swEl.width, swEl.height);
       }
     }
+
+    broadcastNetState();
   }
 
   // ---------------------------------------------------------------------------
@@ -7529,9 +7619,13 @@
     const { bx, by, sx, sy } = canvasToBoardXY(e.clientX, e.clientY);
     const hit = hitTestTile(e.clientX, e.clientY);
     if (state.magnetChoice) {
-      if (!hit) return;
+      if (!hit || !canControlSide(state.magnetChoice.unitId)) return;
       const chosen = state.magnetChoice.options.find((m) => m.row === hit.row && m.col === hit.col);
       if (!chosen) return;
+      if (isGuest()) {
+        sendGuestAction("MAGNET_CHOICE", { row: chosen.row, col: chosen.col });
+        return;
+      }
       const { unitId, onComplete } = state.magnetChoice;
       state.magnetChoice = null;
       state.touchPendingMove = null;
@@ -7649,15 +7743,15 @@
 
   const btnHandEl = document.getElementById("btn-hand");
   btnHandEl.addEventListener("click", (e) => {
-    const au = state.units[state.activeSide];
-    if (isOnTileType(au, "void")) {
+    const vu = state.units[isOnline() ? net.localSide : state.activeSide];
+    if (isMyTurn() && isOnTileType(vu, "void")) {
       if (lastPointerType === "touch" || isMobileViewport()) {
         const r = btnHandEl.getBoundingClientRect();
         showCursorNote("Void Space: only moving & downloading allowed!", r.left + r.width * 0.5, r.top, 2200);
       }
       return;
     }
-    if (au.hand.length === 0) {
+    if (vu.hand.length === 0) {
       if (lastPointerType === "touch" || isMobileViewport()) {
         const r = btnHandEl.getBoundingClientRect();
         showCursorNote("Hand is empty! Download cards from Deck.", r.left + r.width * 0.5, r.top, 2000);
@@ -7668,10 +7762,10 @@
   });
   const onHandHover = (e) => {
     if (lastPointerType === "touch") return;
-    const au = state.units[state.activeSide];
-    if (isOnTileType(au, "void")) {
+    const vu = state.units[isOnline() ? net.localSide : state.activeSide];
+    if (isMyTurn() && isOnTileType(vu, "void")) {
       showCursorNote("Void Space: only moving & downloading allowed!", e.clientX, e.clientY);
-    } else if (au.hand.length === 0) {
+    } else if (vu.hand.length === 0) {
       showCursorNote("Hand is empty!", e.clientX, e.clientY);
     } else {
       hideCursorTooltip();
@@ -7702,7 +7796,8 @@
   });
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      if (state.statsEditorUnitId) closeStatsModal();
+      if (net.modalOpen) closeMpModal();
+      else if (state.statsEditorUnitId) closeStatsModal();
       else if (isCardModalOpen()) closeCardModal();
       else if (isAdminBoardMode()) { exitAdminBoardModes(); refreshReachable(); syncUI(); }
     }
@@ -7710,6 +7805,7 @@
 
   const btnEndEl = document.getElementById("btn-end-turn");
   btnEndEl.addEventListener("click", () => {
+    if (!isMyTurn()) return;
     const au = state.units[state.activeSide];
     if (!state.busy && !state.winnerId && !state.pendingAttack && mustDownloadToEndTurn(au)) {
       if (lastPointerType === "touch" || isMobileViewport()) {
@@ -7721,7 +7817,7 @@
     endActiveTurn(false);
   });
   const onEndHover = (e) => {
-    if (lastPointerType === "touch") return;
+    if (lastPointerType === "touch" || !isMyTurn()) return;
     const au = state.units[state.activeSide];
     if (!state.busy && !state.winnerId && !state.pendingAttack && mustDownloadToEndTurn(au)) {
       showCursorNote("Select a card to download from Deck first!", e.clientX, e.clientY);
@@ -7732,8 +7828,735 @@
   btnEndEl.addEventListener("mouseenter", onEndHover);
   btnEndEl.addEventListener("mousemove", onEndHover);
   btnEndEl.addEventListener("mouseleave", hideCursorTooltip);
-  document.getElementById("btn-reset").addEventListener("click", resetBattlefield);
-  document.getElementById("btn-rematch").addEventListener("click", resetBattlefield);
+  document.getElementById("btn-reset").addEventListener("click", () => {
+    if (canUseAdminTools()) resetBattlefield();
+  });
+  document.getElementById("btn-rematch").addEventListener("click", () => {
+    if (!isGuest()) resetBattlefield();
+  });
+
+  // ---------------------------------------------------------------------------
+  // Online Multiplayer Engine (PeerJS / WebRTC — Host-Authoritative Sync)
+  // ---------------------------------------------------------------------------
+  function generateRoomCode() {
+    const digits = String(1000 + Math.floor(Math.random() * 9000));
+    return `HOPE-${digits}`;
+  }
+
+  function normalizeRoomCode(raw) {
+    const cleaned = String(raw || "").trim().toUpperCase().replace(/[^A-Z0-9-]/g, "");
+    if (!cleaned) return "";
+    if (/^\d{4}$/.test(cleaned)) return `HOPE-${cleaned}`;
+    return cleaned;
+  }
+
+  function getInviteUrl(code) {
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set("room", code);
+      return url.toString();
+    } catch (_) {
+      return `?room=${encodeURIComponent(code)}`;
+    }
+  }
+
+  function serializeUnitForGuest(u, maskPrivate) {
+    return {
+      id: u.id,
+      name: u.name,
+      role: u.role,
+      row: u.row,
+      col: u.col,
+      hp: u.hp,
+      maxHp: u.maxHp,
+      mpHalf: u.mpHalf,
+      stats: { ...u.stats },
+      defenseBuff: u.defenseBuff,
+      mblPenalty: u.mblPenalty,
+      mblPenaltySource: u.mblPenaltySource,
+      mblSlowPending: u.mblSlowPending,
+      mblSlowSource: u.mblSlowSource,
+      lastMoveDir: u.lastMoveDir ? { ...u.lastMoveDir } : null,
+      dlBudget: u.dlBudget,
+      dlCarryHalf: u.dlCarryHalf,
+      turnStartDlCarryHalf: u.turnStartDlCarryHalf,
+      discard: [...u.discard],
+      deck: maskPrivate ? [] : [...u.deck],
+      hand: maskPrivate ? [] : u.hand.map((e) => (typeof e === "string" ? e : { ...e })),
+      stagedDownloads: maskPrivate ? [] : [...u.stagedDownloads],
+      downloading: maskPrivate ? [] : [...u.downloading],
+      deckCount: u.deck.length,
+      handCount: u.hand.length
+    };
+  }
+
+  function buildSyncSnapshot() {
+    if (state.hitFx && !state.hitFx._id) {
+      state.hitFx._id = ++state.fxSeq;
+    }
+    return {
+      battlefieldName: state.battlefieldName,
+      grid: state.grid.map((r) => [...r]),
+      baseGrid: state.baseGrid.map((r) => [...r]),
+      spawns: {
+        p1: { ...state.spawns.p1 },
+        p2: { ...state.spawns.p2 }
+      },
+      customStats: {
+        p1: { ...state.customStats.p1 },
+        p2: { ...state.customStats.p2 }
+      },
+      roundCount: state.roundCount,
+      turnNumber: state.turnNumber,
+      activeSide: state.activeSide,
+      winnerId: state.winnerId,
+      hasAttackedThisTurn: state.hasAttackedThisTurn,
+      matchStarted: net.matchStarted,
+      firstTurnSide: net.firstTurnSide,
+      crumbleTimers: Array.from(state.crumbleTimers.values()).map((c) => ({ ...c })),
+      magnetChoice: state.magnetChoice
+        ? { unitId: state.magnetChoice.unitId, options: state.magnetChoice.options.map((m) => ({ row: m.row, col: m.col })) }
+        : null,
+      pendingAttack: state.pendingAttack
+        ? {
+            attackerId: state.pendingAttack.attackerId,
+            defenderId: state.pendingAttack.defenderId,
+            atkCardId: state.pendingAttack.atkCardId,
+            phase: state.pendingAttack.phase === "clash" ? "clash" : "choose",
+            defCardId: state.pendingAttack.defCardId || null,
+            clash: state.pendingAttack.clash ? JSON.parse(JSON.stringify(state.pendingAttack.clash)) : null
+          }
+        : null,
+      hitFx: state.hitFx
+        ? { _id: state.hitFx._id, row: state.hitFx.row, col: state.hitFx.col, text: state.hitFx.text, fxType: state.hitFx.fxType, maxFrames: state.hitFx.maxFrames }
+        : null,
+      log: state.log.slice(0, 36),
+      units: {
+        p1: serializeUnitForGuest(state.units.p1, true),
+        p2: serializeUnitForGuest(state.units.p2, false)
+      }
+    };
+  }
+
+  function broadcastNetState(force = false) {
+    if (!isHost() || net.status !== "connected" || !net.conn || !net.conn.open || net.suppressBroadcast) return;
+    const snapshot = buildSyncSnapshot();
+    const sig = JSON.stringify(snapshot);
+    if (!force && sig === net.lastSentSig) return;
+    net.lastSentSig = sig;
+    try {
+      net.conn.send({ type: "SYNC", snapshot });
+    } catch (_) {}
+  }
+
+  function applySyncSnapshot(snap) {
+    if (!isGuest() || !snap) return;
+    const prevP1 = { row: state.units.p1.row, col: state.units.p1.col };
+    const prevP2 = { row: state.units.p2.row, col: state.units.p2.col };
+
+    net.suppressBroadcast = true;
+    state.battlefieldName = snap.battlefieldName || state.battlefieldName;
+    state.grid = snap.grid.map((r) => [...r]);
+    state.baseGrid = snap.baseGrid.map((r) => [...r]);
+    state.spawns = { p1: { ...snap.spawns.p1 }, p2: { ...snap.spawns.p2 } };
+    state.customStats = { p1: { ...snap.customStats.p1 }, p2: { ...snap.customStats.p2 } };
+    state.roundCount = snap.roundCount;
+    state.turnNumber = snap.turnNumber;
+    state.activeSide = snap.activeSide;
+    state.winnerId = snap.winnerId;
+    state.hasAttackedThisTurn = snap.hasAttackedThisTurn;
+    state.busy = false;
+    net.matchStarted = !!snap.matchStarted;
+    net.firstTurnSide = snap.firstTurnSide || "p1";
+
+    state.crumbleTimers.clear();
+    (snap.crumbleTimers || []).forEach((c) => {
+      state.crumbleTimers.set(tileKey(c.row, c.col), { ...c });
+    });
+
+    ["p1", "p2"].forEach((uid) => {
+      const su = snap.units[uid];
+      state.units[uid] = {
+        ...state.units[uid],
+        ...su,
+        stats: { ...su.stats },
+        deck: [...su.deck],
+        hand: su.hand.map((e) => (typeof e === "string" ? e : { ...e })),
+        discard: [...su.discard],
+        stagedDownloads: [...su.stagedDownloads],
+        downloading: [...su.downloading],
+        lastMoveDir: su.lastMoveDir ? { ...su.lastMoveDir } : null
+      };
+    });
+
+    // Smooth visual glide on Guest when either unit moves on Host
+    if (prevP1.row !== state.units.p1.row || prevP1.col !== state.units.p1.col) {
+      net.guestGlide.p1 = { fromRow: prevP1.row, fromCol: prevP1.col, toRow: state.units.p1.row, toCol: state.units.p1.col, t: 0 };
+    }
+    if (prevP2.row !== state.units.p2.row || prevP2.col !== state.units.p2.col) {
+      net.guestGlide.p2 = { fromRow: prevP2.row, fromCol: prevP2.col, toRow: state.units.p2.row, toCol: state.units.p2.col, t: 0 };
+    }
+
+    state.magnetChoice = snap.magnetChoice
+      ? { unitId: snap.magnetChoice.unitId, options: snap.magnetChoice.options, onComplete: null }
+      : null;
+
+    if (snap.hitFx && snap.hitFx._id && snap.hitFx._id !== net.lastAppliedFxId) {
+      net.lastAppliedFxId = snap.hitFx._id;
+      state.hitFx = {
+        row: snap.hitFx.row,
+        col: snap.hitFx.col,
+        text: snap.hitFx.text,
+        fxType: snap.hitFx.fxType,
+        framesLeft: snap.hitFx.maxFrames,
+        maxFrames: snap.hitFx.maxFrames
+      };
+    }
+
+    state.log = Array.isArray(snap.log) ? [...snap.log] : [];
+    renderLog();
+
+    if (snap.pendingAttack) {
+      const hadLocalSubMenu = state.pendingAttack &&
+        (state.pendingAttack.phase === "quick_draw_choose" || state.pendingAttack.phase === "recall_choose") &&
+        snap.pendingAttack.phase === "choose" &&
+        state.pendingAttack.atkCardId === snap.pendingAttack.atkCardId;
+      if (!hadLocalSubMenu) {
+        state.pendingAttack = snap.pendingAttack;
+        if (state.pendingAttack.phase !== "clash") net.lastRenderedClashId = 0;
+        renderPendingAttackModal();
+      }
+    } else if (state.pendingAttack) {
+      state.pendingAttack = null;
+      net.lastRenderedClashId = 0;
+      reactOverlayEl.classList.remove("open");
+      reactOverlayEl.setAttribute("aria-hidden", "true");
+    }
+
+    if (state.activeSide !== "p2") {
+      state.quickStepActive = false;
+      state.touchPendingMove = null;
+    }
+
+    refreshReachable();
+    syncUI();
+    net.suppressBroadcast = false;
+  }
+
+  function sendGuestAction(action, payload) {
+    if (!isGuest() || net.status !== "connected" || !net.conn || !net.conn.open) return;
+    try {
+      net.conn.send({ type: "ACTION", action, payload: payload || {} });
+    } catch (_) {}
+  }
+
+  function handleGuestAction(msg) {
+    if (!isHost() || !msg || msg.type !== "ACTION") return;
+    const { action, payload } = msg;
+    const p = payload || {};
+
+    // Reaction & Magnet Choice actions can happen outside P2's main turn!
+    if (action === "REACT_SKIP") {
+      if (state.pendingAttack && state.pendingAttack.defenderId === "p2") {
+        const attacker = state.units[state.pendingAttack.attackerId];
+        const defender = state.units[state.pendingAttack.defenderId];
+        const atkCard = BATTLE_CARDS[state.pendingAttack.atkCardId];
+        closeReactionOverlay();
+        applyDamageHit(attacker, defender, atkCard, "attack");
+      }
+      return;
+    }
+    if (action === "REACT_START") {
+      if (state.pendingAttack && state.pendingAttack.defenderId === "p2") {
+        // Temporarily allow Host to execute Defender's clash on P2's behalf
+        const savedSide = net.localSide;
+        net.localSide = "p2";
+        try {
+          startReactionClash(p.defCardId, p.defHandIndex, p.specialInfo || null);
+        } finally {
+          net.localSide = savedSide;
+        }
+      }
+      return;
+    }
+    if (action === "REACT_DODGE_DIR") {
+      if (state.pendingAttack && state.pendingAttack.defenderId === "p2") {
+        const savedSide = net.localSide;
+        net.localSide = "p2";
+        try {
+          resolveReactionDodgeStep(p.row, p.col);
+        } finally {
+          net.localSide = savedSide;
+        }
+      }
+      return;
+    }
+    if (action === "REACT_CONTINUE") {
+      if (state.pendingAttack && state.pendingAttack.clash) {
+        resolveReactionContinue();
+      }
+      return;
+    }
+    if (action === "MAGNET_CHOICE") {
+      if (state.magnetChoice && state.magnetChoice.unitId === "p2") {
+        const chosen = state.magnetChoice.options.find((m) => m.row === p.row && m.col === p.col);
+        if (chosen) {
+          const { unitId, onComplete } = state.magnetChoice;
+          state.magnetChoice = null;
+          pullUnitIntoMagnet(unitId, chosen, onComplete);
+        }
+      }
+      return;
+    }
+
+    // All remaining actions require it to be Player 2's turn!
+    if (state.activeSide !== "p2" || state.busy || state.winnerId || state.pendingAttack || state.magnetChoice) return;
+
+    const savedSide = net.localSide;
+    net.localSide = "p2";
+    try {
+      refreshReachable();
+      if (action === "MOVE") {
+        moveActiveUnitTo(p.row, p.col);
+      } else if (action === "STAGE_DL") {
+        toggleStageDownload(p.deckIndex);
+      } else if (action === "PLAY_HAND") {
+        playHandCard(p.handIndex);
+      } else if (action === "CARD_RETURN") {
+        state.retrievalSource = p.source || null;
+        state.returnSelectedIndices = Array.isArray(p.indices) ? [...p.indices] : [];
+        confirmCardReturn();
+      } else if (action === "RECALL_PLAY") {
+        state.retrievalSource = p.source || null;
+        playEmergencyRecallCard(p.discardIdx);
+      } else if (action === "QUICK_DRAW_PLAY") {
+        state.quickDrawHandIndex = p.qdHandIdx !== undefined ? p.qdHandIdx : null;
+        state.quickDrawFromRecall = p.fromRecall || null;
+        playQuickDrawFromDeck(p.deckIndex);
+      } else if (action === "QUICK_STEP") {
+        state.quickStepActive = true;
+        state.quickStepHandIndex = p.handIdx !== undefined ? p.handIdx : null;
+        state.quickStepDeckIndex = p.deckIdx !== undefined ? p.deckIdx : null;
+        state.quickStepQuickDrawHandIndex = p.qdHandIdx !== undefined ? p.qdHandIdx : null;
+        state.quickStepRecallInfo = p.recallInfo || null;
+        executeQuickStepMove(p.row, p.col);
+      } else if (action === "END_TURN") {
+        endActiveTurn(false);
+      }
+    } finally {
+      net.localSide = savedSide;
+      refreshReachable();
+      syncUI();
+    }
+  }
+
+  function destroyPeer() {
+    if (net.conn) {
+      try { net.conn.close(); } catch (_) {}
+      net.conn = null;
+    }
+    if (net.peer) {
+      try { net.peer.destroy(); } catch (_) {}
+      net.peer = null;
+    }
+  }
+
+  function leaveOnlineMatch() {
+    destroyPeer();
+    net.mode = "local";
+    net.localSide = null;
+    net.status = "offline";
+    net.roomCode = "";
+    net.errorMsg = "";
+    net.matchStarted = false;
+    net.firstTurnSide = "p1";
+    net.lastSentSig = "";
+    net.guestGlide = { p1: null, p2: null };
+    pushLog("[Online] Returned to Local Hot-Seat mode.");
+    refreshReachable();
+    syncUI();
+  }
+
+  function setOnlineFirstTurn(side) {
+    if (!isHost() || net.matchStarted) return;
+    if (side !== "p1" && side !== "p2") return;
+    net.firstTurnSide = side;
+    resetBattlefield();
+    pushLog(`[Host] First move assigned to ${side === "p1" ? "Player 1 (Host)" : "Player 2 (Guest)"}.`);
+    syncUI();
+    broadcastNetState(true);
+  }
+
+  function hostOnlineMatch() {
+    if (typeof Peer === "undefined") {
+      net.errorMsg = "Online service (PeerJS) didn't load — check your internet connection or play Local Hot-Seat.";
+      renderMpModal();
+      return;
+    }
+    destroyPeer();
+    const code = generateRoomCode();
+    net.mode = "host";
+    net.localSide = "p1";
+    net.roomCode = code;
+    net.status = "connecting";
+    net.errorMsg = "";
+    net.matchStarted = false;
+    net.lastSentSig = "";
+
+    const peer = new Peer(PEER_PREFIX + code.toLowerCase(), { debug: 1 });
+    net.peer = peer;
+
+    peer.on("open", () => {
+      net.status = "waiting";
+      resetBattlefield();
+      pushLog(`[Online] Hosting Room ${code} as Player 1. Share the Room Code or Invite Link with Player 2!`);
+      syncUI();
+    });
+
+    peer.on("connection", (conn) => {
+      if (net.conn && net.conn.open) {
+        try { conn.close(); } catch (_) {}
+        return;
+      }
+      net.conn = conn;
+      conn.on("open", () => {
+        net.status = "connected";
+        net.errorMsg = "";
+        net.lastSentSig = "";
+        pushLog(`[Online] Player 2 joined Room ${code}! Match ready.`);
+        refreshReachable();
+        syncUI();
+        broadcastNetState(true);
+      });
+      conn.on("data", (data) => {
+        if (data && data.type === "ACTION") handleGuestAction(data);
+      });
+      conn.on("close", () => {
+        if (isHost()) {
+          net.conn = null;
+          net.status = "waiting";
+          pushLog("[Online] Player 2 disconnected. Room is still open for reconnect.");
+          refreshReachable();
+          syncUI();
+        }
+      });
+      conn.on("error", () => {
+        net.errorMsg = "Connection hiccup with Player 2.";
+        syncUI();
+      });
+    });
+
+    peer.on("error", (err) => {
+      net.status = "error";
+      net.errorMsg = `Could not open room (${err && err.type ? err.type : "network error"}). Try hosting again.`;
+      syncUI();
+    });
+
+    syncUI();
+  }
+
+  function joinOnlineMatch(rawCode) {
+    if (typeof Peer === "undefined") {
+      net.errorMsg = "Online service (PeerJS) didn't load — check your internet connection or play Local Hot-Seat.";
+      renderMpModal();
+      return;
+    }
+    const code = normalizeRoomCode(rawCode);
+    if (!code) {
+      net.errorMsg = "Enter a Room Code (for example: HOPE-4829 or 4829).";
+      renderMpModal();
+      return;
+    }
+    destroyPeer();
+    net.mode = "guest";
+    net.localSide = "p2";
+    net.roomCode = code;
+    net.status = "connecting";
+    net.errorMsg = "";
+    net.lastSentSig = "";
+    exitAdminBoardModes();
+    closeStatsModal();
+
+    const peer = new Peer(undefined, { debug: 1 });
+    net.peer = peer;
+
+    peer.on("open", () => {
+      const conn = peer.connect(PEER_PREFIX + code.toLowerCase(), { reliable: true });
+      net.conn = conn;
+      conn.on("open", () => {
+        net.status = "connected";
+        net.errorMsg = "";
+        closeMpModal();
+        syncUI();
+      });
+      conn.on("data", (data) => {
+        if (data && data.type === "SYNC" && data.snapshot) {
+          applySyncSnapshot(data.snapshot);
+        }
+      });
+      conn.on("close", () => {
+        if (isGuest()) {
+          net.status = "error";
+          net.errorMsg = "Disconnected from Host. You can rejoin with the same Room Code or switch to Local Hot-Seat.";
+          openMpModal();
+          syncUI();
+        }
+      });
+      conn.on("error", () => {
+        net.status = "error";
+        net.errorMsg = `Could not reach Room ${code}. Double-check the Room Code and make sure the Host still has the page open.`;
+        syncUI();
+      });
+    });
+
+    peer.on("error", (err) => {
+      net.status = "error";
+      net.errorMsg = err && err.type === "peer-unavailable"
+        ? `Room ${code} was not found. Make sure the Host has opened the room and check the code.`
+        : `Connection failed (${err && err.type ? err.type : "network error"}).`;
+      syncUI();
+    });
+
+    syncUI();
+  }
+
+  function openMpModal(prefillCode = "") {
+    if (isCardModalOpen()) closeCardModal();
+    if (state.statsEditorUnitId) closeStatsModal();
+    hideEntityTooltip();
+    hideCursorTooltip();
+    net.modalOpen = true;
+    renderMpModal(prefillCode);
+    if (mpOverlayEl) {
+      mpOverlayEl.classList.add("open");
+      mpOverlayEl.setAttribute("aria-hidden", "false");
+    }
+  }
+
+  function closeMpModal() {
+    net.modalOpen = false;
+    if (mpOverlayEl) {
+      mpOverlayEl.classList.remove("open");
+      mpOverlayEl.setAttribute("aria-hidden", "true");
+    }
+  }
+
+  function renderMpModal(prefillCode = "") {
+    const body = document.getElementById("mp-modal-body");
+    if (!body) return;
+    body.innerHTML = "";
+
+    if (net.errorMsg) {
+      const errEl = document.createElement("div");
+      errEl.className = "mp-status-box err";
+      errEl.textContent = net.errorMsg;
+      body.appendChild(errEl);
+    }
+
+    if (!isOnline()) {
+      const hostCard = document.createElement("div");
+      hostCard.className = "mp-card";
+      hostCard.innerHTML = `
+        <div class="mp-card-title">Host Online Match (Player 1)</div>
+        <div class="mp-card-desc">Creates a Room Code &amp; invite link for your friend. You keep Admin Console access and can pass the first turn to P2 until the first move is made.</div>
+      `;
+      const hostBtn = document.createElement("button");
+      hostBtn.type = "button";
+      hostBtn.className = "mp-btn primary";
+      hostBtn.textContent = "Host New Room (Player 1)";
+      hostBtn.addEventListener("click", hostOnlineMatch);
+      hostCard.appendChild(hostBtn);
+      body.appendChild(hostCard);
+
+      const joinCard = document.createElement("div");
+      joinCard.className = "mp-card";
+      joinCard.innerHTML = `
+        <div class="mp-card-title">Join Online Match (Player 2)</div>
+        <div class="mp-card-desc">Enter the Host's Room Code (e.g. HOPE-4829 or just the 4 digits). Your camera view (2D / 45° Side / SE Corner) stays personal to your device!</div>
+      `;
+      const row = document.createElement("div");
+      row.className = "mp-row";
+      const inp = document.createElement("input");
+      inp.type = "text";
+      inp.id = "mp-code-input";
+      inp.className = "mp-input";
+      inp.placeholder = "HOPE-4829";
+      inp.value = prefillCode || net.roomCode || "";
+      inp.maxLength = 14;
+      const joinBtn = document.createElement("button");
+      joinBtn.type = "button";
+      joinBtn.className = "mp-btn info";
+      joinBtn.textContent = "Join";
+      joinBtn.addEventListener("click", () => joinOnlineMatch(inp.value));
+      inp.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") joinOnlineMatch(inp.value);
+      });
+      row.appendChild(inp);
+      row.appendChild(joinBtn);
+      joinCard.appendChild(row);
+      body.appendChild(joinCard);
+
+      if (typeof Peer === "undefined") {
+        const note = document.createElement("div");
+        note.className = "mp-status-box";
+        note.textContent = "Loading PeerJS online service… (Requires internet; Local Hot-Seat always works offline.)";
+        body.appendChild(note);
+      }
+      return;
+    }
+
+    if (isHost()) {
+      const statusBox = document.createElement("div");
+      statusBox.className = "mp-status-box" + (net.status === "connected" ? " ok" : "");
+      statusBox.textContent = net.status === "connected"
+        ? "Connected! Player 2 is in the match."
+        : net.status === "waiting"
+          ? "Room open! Waiting for Player 2 to join…"
+          : "Connecting to PeerJS room service…";
+      body.appendChild(statusBox);
+
+      const codeCard = document.createElement("div");
+      codeCard.className = "mp-card";
+      const inviteUrl = getInviteUrl(net.roomCode);
+      codeCard.innerHTML = `
+        <div class="mp-card-title">Room Code (Share with Player 2)</div>
+        <div class="mp-code-box">
+          <span class="mp-code-val">${net.roomCode}</span>
+          <button type="button" id="mp-copy-link-btn" class="mp-btn info">Copy Invite Link</button>
+        </div>
+        <div class="mp-card-desc">${net.matchStarted ? "Match in progress — Admin Console is now locked." : "Pre-Match: Admin Console is unlocked until the first move is made!"}</div>
+      `;
+      body.appendChild(codeCard);
+      const copyBtn = codeCard.querySelector("#mp-copy-link-btn");
+      if (copyBtn) {
+        copyBtn.addEventListener("click", () => {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(inviteUrl).then(() => {
+              copyBtn.textContent = "Copied Link!";
+              setTimeout(() => { copyBtn.textContent = "Copy Invite Link"; }, 1800);
+            }).catch(() => {
+              window.prompt("Copy this invite link:", inviteUrl);
+            });
+          } else {
+            window.prompt("Copy this invite link:", inviteUrl);
+          }
+        });
+      }
+
+      if (!net.matchStarted) {
+        const turnCard = document.createElement("div");
+        turnCard.className = "mp-card";
+        turnCard.innerHTML = `<div class="mp-card-title">Who Takes the First Move?</div>`;
+        const row = document.createElement("div");
+        row.className = "mp-row";
+        const p1Btn = document.createElement("button");
+        p1Btn.type = "button";
+        p1Btn.className = "mp-btn" + (net.firstTurnSide === "p1" ? " primary" : "");
+        p1Btn.style.flex = "1";
+        p1Btn.textContent = "Player 1 (Host)";
+        p1Btn.addEventListener("click", () => setOnlineFirstTurn("p1"));
+        const p2Btn = document.createElement("button");
+        p2Btn.type = "button";
+        p2Btn.className = "mp-btn" + (net.firstTurnSide === "p2" ? " primary" : "");
+        p2Btn.style.flex = "1";
+        p2Btn.textContent = "Player 2 (Guest)";
+        p2Btn.addEventListener("click", () => setOnlineFirstTurn("p2"));
+        row.appendChild(p1Btn);
+        row.appendChild(p2Btn);
+        turnCard.appendChild(row);
+        body.appendChild(turnCard);
+      }
+
+      const actionsRow = document.createElement("div");
+      actionsRow.className = "mp-row";
+      const backBtn = document.createElement("button");
+      backBtn.type = "button";
+      backBtn.className = "mp-btn";
+      backBtn.style.flex = "1";
+      backBtn.textContent = "Back to Battlefield";
+      backBtn.addEventListener("click", closeMpModal);
+      const leaveBtn = document.createElement("button");
+      leaveBtn.type = "button";
+      leaveBtn.className = "mp-btn danger";
+      leaveBtn.textContent = "Close Room";
+      leaveBtn.addEventListener("click", () => {
+        leaveOnlineMatch();
+        closeMpModal();
+      });
+      actionsRow.appendChild(backBtn);
+      actionsRow.appendChild(leaveBtn);
+      body.appendChild(actionsRow);
+      return;
+    }
+
+    // Guest connected / connecting view
+    const gStatus = document.createElement("div");
+    gStatus.className = "mp-status-box" + (net.status === "connected" ? " ok" : "");
+    gStatus.textContent = net.status === "connected"
+      ? `Connected to Room ${net.roomCode} as Player 2!`
+      : `Connecting to Room ${net.roomCode} as Player 2…`;
+    body.appendChild(gStatus);
+
+    const tipCard = document.createElement("div");
+    tipCard.className = "mp-card";
+    tipCard.innerHTML = `
+      <div class="mp-card-title">Player 2 Tips</div>
+      <div class="mp-card-desc">Your Display Controls (2D, 45° Side, SE Corner, Coords, Anim) are personal to your screen and won't change Player 1's view.</div>
+    `;
+    body.appendChild(tipCard);
+
+    const gRow = document.createElement("div");
+    gRow.className = "mp-row";
+    if (net.status === "error") {
+      const retryBtn = document.createElement("button");
+      retryBtn.type = "button";
+      retryBtn.className = "mp-btn info";
+      retryBtn.style.flex = "1";
+      retryBtn.textContent = "Retry Rejoin";
+      retryBtn.addEventListener("click", () => joinOnlineMatch(net.roomCode));
+      gRow.appendChild(retryBtn);
+    } else {
+      const backBtn = document.createElement("button");
+      backBtn.type = "button";
+      backBtn.className = "mp-btn";
+      backBtn.style.flex = "1";
+      backBtn.textContent = "Back to Battlefield";
+      backBtn.addEventListener("click", closeMpModal);
+      gRow.appendChild(backBtn);
+    }
+    const leaveBtn = document.createElement("button");
+    leaveBtn.type = "button";
+    leaveBtn.className = "mp-btn danger";
+    leaveBtn.textContent = "Leave Match";
+    leaveBtn.addEventListener("click", () => {
+      leaveOnlineMatch();
+      closeMpModal();
+    });
+    gRow.appendChild(leaveBtn);
+    body.appendChild(gRow);
+  }
+
+  const btnOnlineLobbyEl = document.getElementById("btn-online-lobby");
+  if (btnOnlineLobbyEl) {
+    btnOnlineLobbyEl.addEventListener("click", () => {
+      if (net.modalOpen) closeMpModal(); else openMpModal();
+    });
+  }
+  const btnCloseMpEl = document.getElementById("btn-close-mp");
+  if (btnCloseMpEl) btnCloseMpEl.addEventListener("click", closeMpModal);
+  if (mpOverlayEl) {
+    mpOverlayEl.addEventListener("click", (e) => {
+      if (e.target === mpOverlayEl) closeMpModal();
+    });
+  }
+  const btnFirstTurnHeaderEl = document.getElementById("btn-first-turn");
+  if (btnFirstTurnHeaderEl) {
+    btnFirstTurnHeaderEl.addEventListener("click", () => {
+      if (isHost() && !net.matchStarted) {
+        setOnlineFirstTurn(net.firstTurnSide === "p1" ? "p2" : "p1");
+      }
+    });
+  }
 
   const btnView2d = document.getElementById("btn-view-2d");
   const btnViewSide = document.getElementById("btn-view-side");
@@ -7808,5 +8631,27 @@
   resizeMatrix();
   resizeBattlefieldCanvas();
   resetBattlefield();
+
+  // Auto-open & join if opened via ?room=HOPE-XXXX invite link
+  try {
+    const urlRoom = new URLSearchParams(window.location.search).get("room");
+    if (urlRoom) {
+      const norm = normalizeRoomCode(urlRoom);
+      openMpModal(norm);
+      let waitTries = 0;
+      const waitForPeer = () => {
+        if (typeof Peer !== "undefined") {
+          joinOnlineMatch(norm);
+        } else if (waitTries < 24) {
+          waitTries++;
+          setTimeout(waitForPeer, 250);
+        } else {
+          renderMpModal(norm);
+        }
+      };
+      waitForPeer();
+    }
+  } catch (_) {}
+
   loop();
 })();
