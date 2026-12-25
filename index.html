@@ -23,6 +23,15 @@
               <span class="turn-num" id="turn-num">TURN 01</span>
             </span>
           </div>
+          <div class="net-bar" id="net-bar">
+            <span class="net-pill local" id="net-status-pill">LOCAL</span>
+            <button id="btn-online-lobby" class="net-lobby-btn" type="button" title="Host or join an online 2-player match">
+              Online Match
+            </button>
+          </div>
+          <button id="btn-first-turn" class="first-turn-btn hidden" type="button" title="Choose which player takes the first turn before the match starts">
+            First Move: P1 (Host) ⇄
+          </button>
         </div>
 
         <!-- Movement Points, Deck / Hand / Discard & End Turn -->
@@ -176,6 +185,20 @@
           </div>
         </div>
 
+        <!-- Online Multiplayer Lobby Overlay (PeerJS WebRTC) -->
+        <div id="mp-overlay" class="deck-overlay" aria-hidden="true">
+          <div class="deck-modal mp-modal" id="mp-modal">
+            <div class="deck-modal-head">
+              <div>
+                <h2 id="mp-modal-title">Online Match (Peer-to-Peer)</h2>
+                <p id="mp-modal-sub" class="deck-modal-sub">Host a room as Player 1 or join a friend as Player 2</p>
+              </div>
+              <button id="btn-close-mp" class="deck-close-btn" type="button" aria-label="Close online lobby">✕</button>
+            </div>
+            <div id="mp-modal-body" class="mp-body"></div>
+          </div>
+        </div>
+
         <!-- Victory Overlay -->
         <div id="victory-overlay" class="victory-overlay" aria-hidden="true">
           <div class="victory-card">
@@ -190,11 +213,13 @@
       <aside class="admin-console mobile-collapsed" id="admin-console" aria-label="Admin testing console">
         <div class="admin-header" id="admin-header">
           <span class="admin-badge">ADMIN CONSOLE</span>
-          <span class="admin-sub">The Battlefield</span>
+          <span class="admin-lock-badge hidden" id="admin-lock-badge">LOCKED</span>
+          <span class="admin-sub" id="admin-sub-label">The Battlefield</span>
           <button id="mobile-admin-toggle" class="mobile-admin-toggle" type="button" aria-expanded="false">Show ▾</button>
         </div>
 
         <div class="admin-console-body" id="admin-console-body">
+        <div class="admin-tools-wrap" id="admin-tools-wrap">
         <!-- Map Editor & Spawn Tools -->
         <section class="hud-section">
           <div class="section-label">Battlefield Tools</div>
@@ -240,6 +265,7 @@
             Reset Battlefield
           </button>
         </section>
+        </div>
 
         <!-- Battle Feed -->
         <section class="hud-section log-section">
@@ -257,6 +283,7 @@
     </div>
   </div>
 
+  <script async src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script src="battlefield.js"></script>
 </body>
 </html>

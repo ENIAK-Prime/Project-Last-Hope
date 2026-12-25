@@ -2158,8 +2158,277 @@ body {
   display: none;
 }
 
-.admin-console-body {
+.admin-console-body,
+.admin-tools-wrap {
   display: contents;
+}
+
+/* Online Multiplayer HUD Bar & Lobby Modal */
+.net-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.net-pill {
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  text-transform: uppercase;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-muted);
+}
+
+.net-pill.host,
+.net-pill.connected {
+  background: rgba(34, 255, 119, 0.16);
+  border-color: rgba(56, 255, 138, 0.55);
+  color: #9effc2;
+}
+
+.net-pill.guest {
+  background: rgba(255, 68, 88, 0.18);
+  border-color: rgba(255, 96, 114, 0.6);
+  color: #ffb3bc;
+}
+
+.net-pill.waiting {
+  background: rgba(255, 196, 56, 0.16);
+  border-color: rgba(255, 213, 112, 0.55);
+  color: #ffe28a;
+}
+
+.net-lobby-btn {
+  appearance: none;
+  padding: 3px 9px;
+  border-radius: 5px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  background: rgba(56, 189, 248, 0.14);
+  color: #bae6fd;
+  border: 1px solid rgba(125, 211, 252, 0.48);
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.net-lobby-btn:hover {
+  background: rgba(56, 189, 248, 0.26);
+  border-color: #7dd3fc;
+}
+
+.first-turn-btn {
+  appearance: none;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 0.7rem;
+  font-weight: 800;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  background: rgba(255, 196, 56, 0.14);
+  color: #ffe28a;
+  border: 1px solid rgba(255, 213, 112, 0.5);
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.first-turn-btn:hover {
+  background: rgba(255, 196, 56, 0.24);
+  border-color: #ffd570;
+}
+
+.first-turn-btn.hidden,
+.admin-lock-badge.hidden {
+  display: none;
+}
+
+.admin-lock-badge {
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  background: rgba(255, 68, 88, 0.18);
+  color: #ffa3ad;
+  border: 1px solid rgba(255, 96, 114, 0.5);
+}
+
+.admin-console.tools-locked .admin-tools-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  opacity: 0.42;
+  pointer-events: none;
+  user-select: none;
+}
+
+.admin-console.tools-locked .admin-tools-wrap::before {
+  content: attr(data-lock-note);
+  display: block;
+  font-size: 0.67rem;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  color: #ffd570;
+  background: rgba(255, 196, 56, 0.12);
+  border: 1px solid rgba(255, 196, 56, 0.35);
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+
+.mp-modal {
+  width: min(100%, 470px);
+}
+
+.mp-body {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.mp-card {
+  padding: 11px 12px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.36);
+  border: 1px solid var(--hud-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mp-card-title {
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.mp-card-desc {
+  font-size: 0.71rem;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.mp-code-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(125, 211, 252, 0.55);
+}
+
+.mp-code-val {
+  font-size: 1.15rem;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  color: #e0f2fe;
+}
+
+.mp-row {
+  display: flex;
+  gap: 7px;
+  align-items: stretch;
+}
+
+.mp-input {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--hud-border-bright);
+  background: rgba(0, 0, 0, 0.5);
+  color: #ffffff;
+  font-size: 0.86rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.mp-input::placeholder {
+  color: var(--text-muted);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+.mp-btn {
+  appearance: none;
+  padding: 9px 13px;
+  border-radius: 7px;
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  cursor: pointer;
+  border: 1px solid var(--hud-border-bright);
+  background: var(--hud-active-bg);
+  color: var(--text-main);
+  transition: filter 0.14s ease, border-color 0.14s ease;
+}
+
+.mp-btn:hover:not(:disabled) {
+  filter: brightness(1.16);
+}
+
+.mp-btn.primary {
+  background: linear-gradient(180deg, var(--accent-btn-top), var(--accent-btn-bot));
+  color: var(--accent-dark);
+}
+
+.mp-btn.danger {
+  background: rgba(255, 68, 88, 0.18);
+  border-color: rgba(255, 96, 114, 0.6);
+  color: #ffb3bc;
+}
+
+.mp-btn.info {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: rgba(125, 211, 252, 0.6);
+  color: #e0f2fe;
+}
+
+.mp-status-box {
+  padding: 8px 10px;
+  border-radius: 7px;
+  font-size: 0.73rem;
+  font-weight: 700;
+  line-height: 1.4;
+  background: rgba(255, 196, 56, 0.12);
+  border: 1px solid rgba(255, 213, 112, 0.42);
+  color: #ffe8a3;
+}
+
+.mp-status-box.ok {
+  background: rgba(34, 255, 119, 0.14);
+  border-color: rgba(56, 255, 138, 0.5);
+  color: #a6ffc8;
+}
+
+.mp-status-box.err {
+  background: rgba(255, 68, 88, 0.18);
+  border-color: rgba(255, 96, 114, 0.55);
+  color: #ffb3bc;
+}
+
+.react-wait-box {
+  padding: 16px 14px;
+  border-radius: 9px;
+  text-align: center;
+  background: rgba(0, 0, 0, 0.38);
+  border: 1px solid var(--hud-border);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.82rem;
+  color: var(--accent-soft);
+  line-height: 1.45;
 }
 
 /* Inline card inspection bar inside Deck/Discard modal (shown on tap/touch inspect) */
