@@ -734,6 +734,34 @@ body {
   border: 1px solid rgba(255, 196, 56, 0.36);
 }
 
+.object-palette {
+  max-height: 110px;
+}
+
+.admin-select {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 213, 112, 0.52);
+  background: rgba(12, 18, 24, 0.94);
+  color: #fff6d6;
+  font-size: 0.74rem;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  cursor: pointer;
+  outline: none;
+}
+
+.admin-select:focus {
+  border-color: #ffd570;
+  box-shadow: 0 0 0 2px rgba(255, 196, 56, 0.22);
+}
+
+.admin-select option {
+  background: #0d131a;
+  color: #f1f5f9;
+}
+
 .palette-head {
   display: flex;
   align-items: baseline;

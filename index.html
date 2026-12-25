@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Project Last Hope — 5×5 Battle Prototype</title>
-  <link rel="stylesheet" href="styles.css?v=72" />
+  <link rel="stylesheet" href="styles.css?v=73" />
 </head>
 <body>
   <div class="viewport-wrap">
@@ -281,20 +281,41 @@
 
         <div class="admin-console-body" id="admin-console-body">
         <div class="admin-tools-wrap" id="admin-tools-wrap">
-        <!-- Map Editor & Spawn Tools -->
+        <!-- Battlefield Tools: Tile Painter, Object Placer & Entity Placer -->
         <section class="hud-section">
           <div class="section-label">Battlefield Tools</div>
           <div class="admin-btn-stack">
             <button id="btn-map-editor" class="admin-tool-btn" type="button">
-              <span>Map Editor</span>
+              <span>Tile Painter</span>
               <span class="tool-state" id="map-editor-state">OFF</span>
             </button>
+            <button id="btn-object-placer" class="admin-tool-btn" type="button">
+              <span>Object Placer</span>
+              <span class="tool-state" id="object-placer-state">OFF</span>
+            </button>
             <button id="btn-move-spawn" class="admin-tool-btn" type="button">
-              <span>Move Spawn Point</span>
+              <span>Entity Placer</span>
               <span class="tool-state" id="move-spawn-state">OFF</span>
             </button>
           </div>
-          <div id="spawn-prompt" class="spawn-prompt hidden" aria-live="polite"></div>
+          <div id="object-placer-panel" class="map-editor-panel hidden" aria-label="Object palette">
+            <div class="palette-head">
+              <span class="palette-label">Object: <strong id="object-brush-name">Tile Stone</strong></span>
+              <span class="palette-hint">Click to place / remove</span>
+            </div>
+            <div id="object-palette" class="tile-palette object-palette"></div>
+          </div>
+          <div id="entity-placer-panel" class="map-editor-panel hidden" aria-label="Entity placer">
+            <div class="palette-head">
+              <span class="palette-label">Place Entity</span>
+              <span class="palette-hint">Click board to move</span>
+            </div>
+            <select id="entity-placer-select" class="admin-select" aria-label="Select entity to place">
+              <option value="p1">Player 1 (P1)</option>
+              <option value="p2">Player 2 (P2)</option>
+            </select>
+            <div id="spawn-prompt" class="spawn-prompt hidden" aria-live="polite"></div>
+          </div>
           <div id="map-editor-panel" class="map-editor-panel hidden" aria-label="Tile palette">
             <div class="palette-head">
               <span class="palette-label">Brush: <strong id="brush-name">Concrete Tile</strong></span>
@@ -345,6 +366,6 @@
   </div>
 
   <script async src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-  <script src="battlefield.js?v=72"></script>
+  <script src="battlefield.js?v=73"></script>
 </body>
 </html>

@@ -791,8 +791,10 @@
     mapEditorOpen: false,
     editorBrush: "concrete",
     isPainting: false,
-    spawnEditMode: null, // null | "select_unit" | "select_tile"
-    spawnEditUnitId: null, // null | "p1" | "p2"
+    objectPlacerOpen: false,
+    objectBrush: "tile_stone",
+    spawnEditMode: null, // null | "select_tile" (Entity Placer active)
+    spawnEditUnitId: "p1", // "p1" | "p2"
     customStats: {
       p1: { tgh: 3, mbl: 3, tac: 3 },
       p2: { tgh: 3, mbl: 3, tac: 3 }
@@ -851,7 +853,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v72";
+  const BUILD_VERSION = "v73";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
@@ -917,7 +919,7 @@
   const opponentIdOf = (id) => (id === "p1" ? "p2" : "p1");
   const areSharingSpace = () =>
     state.units.p1.row === state.units.p2.row && state.units.p1.col === state.units.p2.col;
-  const isAdminBoardMode = () => state.mapEditorOpen || state.spawnEditMode !== null;
+  const isAdminBoardMode = () => state.mapEditorOpen || state.objectPlacerOpen || state.spawnEditMode !== null;
 
   // ---------------------------------------------------------------------------
   // Matrix code rain background (Green on P1 turn, Red on P2 turn)
@@ -7950,13 +7952,17 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Admin Tools: Map Editor & Move Spawn Point
+  // Admin Tools: Tile Painter, Object Placer & Entity Placer
   // ---------------------------------------------------------------------------
+  const ADMIN_OBJECTS = [
+    { id: "tile_stone", label: "Tile Stone", short: "Tile Stone" }
+  ];
+
   function exitAdminBoardModes() {
     state.mapEditorOpen = false;
     state.isPainting = false;
+    state.objectPlacerOpen = false;
     state.spawnEditMode = null;
-    state.spawnEditUnitId = null;
   }
 
   function toggleMapEditor() {
@@ -7970,10 +7976,34 @@
       closeStatsModal();
       state.quickStepActive = false;
       state.quickStepHandIndex = null;
+      state.tileStonePlaceActive = false;
+      state.tileStonePlaceSrc = null;
+      state.objectPlacerOpen = false;
       state.spawnEditMode = null;
-      state.spawnEditUnitId = null;
       state.mapEditorOpen = true;
       buildTilePalette();
+    }
+    refreshReachable();
+    syncUI();
+  }
+
+  function toggleObjectPlacer() {
+    if (!canUseAdminTools()) return;
+    if (state.busy || state.pendingAttack || state.magnetChoice) return;
+    if (state.objectPlacerOpen) {
+      state.objectPlacerOpen = false;
+    } else {
+      closeCardModal();
+      closeStatsModal();
+      state.quickStepActive = false;
+      state.quickStepHandIndex = null;
+      state.tileStonePlaceActive = false;
+      state.tileStonePlaceSrc = null;
+      state.mapEditorOpen = false;
+      state.isPainting = false;
+      state.spawnEditMode = null;
+      state.objectPlacerOpen = true;
+      buildObjectPalette();
     }
     refreshReachable();
     syncUI();
@@ -7984,19 +8014,103 @@
     if (state.busy || state.pendingAttack || state.magnetChoice) return;
     if (state.spawnEditMode !== null) {
       state.spawnEditMode = null;
-      state.spawnEditUnitId = null;
     } else {
       closeCardModal();
       closeStatsModal();
       state.quickStepActive = false;
       state.quickStepHandIndex = null;
+      state.tileStonePlaceActive = false;
+      state.tileStonePlaceSrc = null;
       state.mapEditorOpen = false;
       state.isPainting = false;
-      state.spawnEditMode = "select_unit";
-      state.spawnEditUnitId = null;
+      state.objectPlacerOpen = false;
+      state.spawnEditMode = "select_tile";
+      if (!state.spawnEditUnitId) state.spawnEditUnitId = "p1";
     }
     refreshReachable();
     syncUI();
+  }
+
+  function buildObjectPalette() {
+    const container = document.getElementById("object-palette");
+    if (!container) return;
+    container.innerHTML = "";
+    ADMIN_OBJECTS.forEach((objMeta) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "tile-brush-btn" + (state.objectBrush === objMeta.id ? " selected" : "");
+      const c = document.createElement("canvas");
+      c.className = "sprite-swatch small";
+      c.width = 24;
+      c.height = 24;
+      const sctx = c.getContext("2d");
+      sctx.imageSmoothingEnabled = false;
+      sctx.clearRect(0, 0, 24, 24);
+      if (objMeta.id === "tile_stone") {
+        sctx.drawImage(sprites.tileStone.top, 2, 2, 20, 20);
+      }
+      const span = document.createElement("span");
+      span.textContent = objMeta.short;
+      btn.appendChild(c);
+      btn.appendChild(span);
+
+      const onHover = (e) => showCustomTileTooltip(
+        "Tile Stone (STRUCTURE · MASSIVE)",
+        "Click an open space to place a Tile Stone (200 HP, or 300 HP on a Reinforced Tile). Click an existing Tile Stone to remove it.",
+        e.clientX, e.clientY
+      );
+      btn.addEventListener("mouseenter", onHover);
+      btn.addEventListener("mousemove", onHover);
+      btn.addEventListener("mouseleave", hideCursorTooltip);
+      btn.addEventListener("click", () => {
+        state.objectBrush = objMeta.id;
+        buildObjectPalette();
+        syncUI();
+      });
+      container.appendChild(btn);
+    });
+  }
+
+  function handleObjectPlacerClick(hit) {
+    if (!hit || !canUseAdminTools()) return;
+    const existing = objectAt(hit.row, hit.col);
+    if (existing) {
+      state.objects = state.objects.filter((o) => o.id !== existing.id);
+      pushLog(`[Admin] Removed ${existing.name} from ${coordLabel(hit.row, hit.col)}.`);
+      state.inspectedTile = { row: hit.row, col: hit.col };
+      refreshReachable();
+      syncUI();
+      return;
+    }
+    if (tileAt(hit.row, hit.col) === "void") {
+      pushLog(`[Admin] Cannot place Tile Stone on a Void Space (${coordLabel(hit.row, hit.col)}).`);
+      return;
+    }
+    if (unitsAt(hit.row, hit.col).length > 0) {
+      pushLog(`[Admin] Space ${coordLabel(hit.row, hit.col)} is occupied by a player.`);
+      return;
+    }
+    if (state.objectBrush === "tile_stone") {
+      const onMetal = tileAt(hit.row, hit.col) === "metal";
+      const hp = 200 + (onMetal ? 100 : 0);
+      state.objects.push({
+        id: `obj_${++state.objSeq}`,
+        kind: "tile_stone",
+        name: "Tile Stone",
+        ownerId: state.activeSide,
+        row: hit.row,
+        col: hit.col,
+        hp,
+        maxHp: hp,
+        massive: true,
+        reinforcedBonus: onMetal
+      });
+      state.hitFx = { row: hit.row, col: hit.col, text: `STONE ${hp}HP`, fxType: "block", framesLeft: 36, maxFrames: 36 };
+      pushLog(`[Admin] Placed Tile Stone at ${coordLabel(hit.row, hit.col)} (${hp} HP${onMetal ? " · +100 Reinforced!" : ""}).`);
+      state.inspectedTile = { row: hit.row, col: hit.col };
+      refreshReachable();
+      syncUI();
+    }
   }
 
   function buildTilePalette() {
@@ -8059,33 +8173,22 @@
   }
 
   function handleSpawnEditClick(hit) {
-    if (!hit) return;
-    if (state.spawnEditMode === "select_unit") {
-      const occ = unitsAt(hit.row, hit.col);
-      if (occ.length === 0) return;
-      const chosen = occ.length === 2 ? (hit.lx < 16 ? state.units.p1 : state.units.p2) : occ[0];
-      state.spawnEditUnitId = chosen.id;
-      state.spawnEditMode = "select_tile";
-      pushLog(`[Admin] Selected ${chosen.name} — click a space to set their new spawn point.`);
-      syncUI();
+    if (!hit || !state.spawnEditUnitId) return;
+    if (isMassiveAt(hit.row, hit.col)) {
+      pushLog(`[Admin] Cannot place entity on ${coordLabel(hit.row, hit.col)} — occupied by a MASSIVE object.`);
       return;
     }
-
-    if (state.spawnEditMode === "select_tile" && state.spawnEditUnitId) {
-      const uid = state.spawnEditUnitId;
-      const unit = state.units[uid];
-      state.spawns[uid] = { row: hit.row, col: hit.col };
-      savePersistedBattlefield();
-      unit.row = hit.row;
-      unit.col = hit.col;
-      unit.lastMoveDir = null;
-      state.inspectedTile = { row: hit.row, col: hit.col };
-      state.spawnEditMode = null;
-      state.spawnEditUnitId = null;
-      pushLog(`[Admin] ${unit.name} spawn point moved to ${coordLabel(hit.row, hit.col)} (saved as new default).`);
-      refreshReachable();
-      syncUI();
-    }
+    const uid = state.spawnEditUnitId;
+    const unit = state.units[uid];
+    state.spawns[uid] = { row: hit.row, col: hit.col };
+    savePersistedBattlefield();
+    unit.row = hit.row;
+    unit.col = hit.col;
+    unit.lastMoveDir = null;
+    state.inspectedTile = { row: hit.row, col: hit.col };
+    pushLog(`[Admin] Placed ${unit.name} at ${coordLabel(hit.row, hit.col)} (spawn point updated).`);
+    refreshReachable();
+    syncUI();
   }
 
   function resetBattlefield() {
@@ -8142,8 +8245,8 @@
     state.touchPendingMove = null;
     state.touchEntityTooltipId = null;
     state.isPainting = false;
+    state.objectPlacerOpen = false;
     state.spawnEditMode = null;
-    state.spawnEditUnitId = null;
     closeCardModal();
     closeReactionOverlay();
     closeStatsModal();
@@ -8564,7 +8667,7 @@
           fillPoly3D(hPts, null, crEntry.roundsLeft === 1 ? `rgba(255, 78, 92, ${cPulse.toFixed(2)})` : `rgba(255, 196, 64, ${cPulse.toFixed(2)})`, 1.6);
         }
 
-        if (state.spawnEditMode === "select_tile") {
+        if (state.spawnEditMode === "select_tile" || state.objectPlacerOpen) {
           fillPoly3D(hPts, "rgba(255, 196, 56, 0.14)", "rgba(255, 213, 112, 0.55)", 1.1);
           if (state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c) {
             fillPoly3D(hPts, "rgba(255, 224, 112, 0.34)", "#ffe070", 2.0);
@@ -9253,8 +9356,8 @@
       });
     }
 
-    // Admin Mode overlays: Map Editor hover brush OR Move Spawn Point indicators
-    if (state.spawnEditMode === "select_tile") {
+    // Admin Mode overlays: Tile Painter hover brush, Object Placer, OR Entity Placer indicators
+    if (state.spawnEditMode === "select_tile" || state.objectPlacerOpen) {
       for (let r = 0; r < GRID_SIZE; r++) {
         for (let c = 0; c < GRID_SIZE; c++) {
           const cx = ORIGIN_X + c * CELL + CELL / 2;
@@ -9810,7 +9913,7 @@
     gameScreenEl.classList.toggle("theme-p1", isP1);
     gameScreenEl.classList.toggle("theme-p2", !isP1);
 
-    // Sync Admin Map Editor & Move Spawn Point UI
+    // Sync Admin Tile Painter, Object Placer & Entity Placer UI
     const mapEdBtn = document.getElementById("btn-map-editor");
     const mapEdState = document.getElementById("map-editor-state");
     const mapEdPanel = document.getElementById("map-editor-panel");
@@ -9820,19 +9923,36 @@
     if (mapEdPanel) mapEdPanel.classList.toggle("hidden", !state.mapEditorOpen);
     if (brushNameEl) brushNameEl.textContent = TILE_META[state.editorBrush].label;
 
+    const objBtn = document.getElementById("btn-object-placer");
+    const objState = document.getElementById("object-placer-state");
+    const objPanel = document.getElementById("object-placer-panel");
+    const objBrushNameEl = document.getElementById("object-brush-name");
+    if (objBtn) objBtn.classList.toggle("active", state.objectPlacerOpen);
+    if (objState) objState.textContent = state.objectPlacerOpen ? "ON" : "OFF";
+    if (objPanel) objPanel.classList.toggle("hidden", !state.objectPlacerOpen);
+    const activeObjMeta = ADMIN_OBJECTS.find((o) => o.id === state.objectBrush) || ADMIN_OBJECTS[0];
+    if (objBrushNameEl && activeObjMeta) objBrushNameEl.textContent = activeObjMeta.label;
+
     const spBtn = document.getElementById("btn-move-spawn");
     const spState = document.getElementById("move-spawn-state");
+    const epPanel = document.getElementById("entity-placer-panel");
+    const epSelect = document.getElementById("entity-placer-select");
     const spPrompt = document.getElementById("spawn-prompt");
     const spActive = state.spawnEditMode !== null;
     if (spBtn) spBtn.classList.toggle("active", spActive);
-    if (spState) spState.textContent = spActive ? "ACTIVE" : "OFF";
+    if (spState) spState.textContent = spActive ? "ON" : "OFF";
+    if (epPanel) epPanel.classList.toggle("hidden", !spActive);
+    if (epSelect) {
+      const opt1 = epSelect.querySelector('option[value="p1"]');
+      const opt2 = epSelect.querySelector('option[value="p2"]');
+      if (opt1) opt1.textContent = `${state.units.p1.name} (P1)`;
+      if (opt2) opt2.textContent = `${state.units.p2.name} (P2)`;
+      epSelect.value = state.spawnEditUnitId || "p1";
+    }
     if (spPrompt) {
-      if (state.spawnEditMode === "select_unit") {
+      if (spActive && state.spawnEditUnitId) {
         spPrompt.classList.remove("hidden");
-        spPrompt.textContent = "Step 1/2: Click a unit on the field (P1 or P2) to move their spawn point.";
-      } else if (state.spawnEditMode === "select_tile" && state.spawnEditUnitId) {
-        spPrompt.classList.remove("hidden");
-        spPrompt.textContent = `Step 2/2: Click any open space for ${state.units[state.spawnEditUnitId].name}'s new spawn.`;
+        spPrompt.textContent = `Placing ${state.units[state.spawnEditUnitId].name} — click spaces to move & set spawn.`;
       } else {
         spPrompt.classList.add("hidden");
         spPrompt.textContent = "";
@@ -9977,12 +10097,13 @@
     }
 
     const hint = document.getElementById("stage-hint");
-    if (state.spawnEditMode === "select_unit") {
-      hint.innerHTML = `<strong>Move Spawn Point (1/2):</strong> Click a player on the field to relocate their spawn point.`;
-    } else if (state.spawnEditMode === "select_tile" && state.spawnEditUnitId) {
-      hint.innerHTML = `<strong>Move Spawn Point (2/2):</strong> Click any open space to set <strong>${state.units[state.spawnEditUnitId].name}</strong>'s new spawn.`;
+    if (state.spawnEditMode === "select_tile" && state.spawnEditUnitId) {
+      hint.innerHTML = `<strong>Entity Placer:</strong> Click spaces to place/move <strong>${state.units[state.spawnEditUnitId].name}</strong> (updates spawn). Switch entity or toggle OFF when done.`;
+    } else if (state.objectPlacerOpen) {
+      const objLbl = (ADMIN_OBJECTS.find((o) => o.id === state.objectBrush) || ADMIN_OBJECTS[0]).label;
+      hint.innerHTML = `<strong>Object Placer:</strong> Click open spaces to place <strong>${objLbl}</strong>, or click an existing object to remove it.`;
     } else if (state.mapEditorOpen) {
-      hint.innerHTML = `<strong>Map Editor:</strong> Click or drag on the battlefield to place <strong>${TILE_META[state.editorBrush].label}</strong>.`;
+      hint.innerHTML = `<strong>Tile Painter:</strong> Click or drag on the battlefield to paint <strong>${TILE_META[state.editorBrush].label}</strong>.`;
     } else if (state.winnerId) {
       hint.innerHTML = isGuest()
         ? `<strong>${state.units[state.winnerId].name} wins!</strong> Waiting for Host to start Rematch.`
@@ -10421,7 +10542,7 @@
       return;
     }
 
-    if (!state.mapEditorOpen && state.spawnEditMode === null) {
+    if (!state.mapEditorOpen && !state.objectPlacerOpen && state.spawnEditMode === null) {
       const hoveredEntity = hitTestUnitIcon(bx, by, sx, sy);
       if (hoveredEntity) {
         hideCursorTooltip();
@@ -10498,6 +10619,10 @@
       state.magnetChoice = null;
       state.touchPendingMove = null;
       pullUnitIntoMagnet(unitId, chosen, onComplete);
+      return;
+    }
+    if (state.objectPlacerOpen) {
+      handleObjectPlacerClick(hit);
       return;
     }
     if (state.spawnEditMode !== null) {
@@ -10618,7 +10743,19 @@
   if (btnSkipPushEl) btnSkipPushEl.addEventListener("click", skipSolarPalmPush);
 
   document.getElementById("btn-map-editor").addEventListener("click", toggleMapEditor);
+  const btnObjectPlacerEl = document.getElementById("btn-object-placer");
+  if (btnObjectPlacerEl) btnObjectPlacerEl.addEventListener("click", toggleObjectPlacer);
   document.getElementById("btn-move-spawn").addEventListener("click", toggleMoveSpawn);
+  const entityPlacerSelectEl = document.getElementById("entity-placer-select");
+  if (entityPlacerSelectEl) {
+    entityPlacerSelectEl.addEventListener("change", () => {
+      const val = entityPlacerSelectEl.value;
+      if (val === "p1" || val === "p2") {
+        state.spawnEditUnitId = val;
+        syncUI();
+      }
+    });
+  }
 
   document.getElementById("btn-deck").addEventListener("click", () => {
     if (state.modalMode === "deck") closeCardModal(); else openCardModal("deck");
