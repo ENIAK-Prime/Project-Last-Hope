@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Project Last Hope — 5×5 Battle Prototype</title>
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=56" />
 </head>
 <body>
   <div class="viewport-wrap">
@@ -25,9 +25,14 @@
           </div>
           <div class="net-bar" id="net-bar">
             <span class="net-pill local" id="net-status-pill">LOCAL</span>
-            <button id="btn-online-lobby" class="net-lobby-btn" type="button" title="Host or join an online 2-player match">
-              Online Match
-            </button>
+            <div class="net-bar-btns">
+              <button id="btn-chat" class="chat-toggle-btn hidden" type="button" title="Open online match chat">
+                Chat <span class="chat-unread-badge hidden" id="chat-unread-badge">0</span>
+              </button>
+              <button id="btn-online-lobby" class="net-lobby-btn" type="button" title="Host or join an online 2-player match">
+                Online Match
+              </button>
+            </div>
           </div>
           <button id="btn-first-turn" class="first-turn-btn hidden" type="button" title="Choose which player takes the first turn before the match starts">
             First Move: P1 (Host) ⇄
@@ -199,6 +204,43 @@
           </div>
         </div>
 
+        <!-- Online Match Chat Overlay (Option B Pop-Up over Battlefield) -->
+        <div id="chat-overlay" class="deck-overlay" aria-hidden="true">
+          <div class="deck-modal chat-modal" id="chat-modal">
+            <div class="deck-modal-head">
+              <div>
+                <h2 id="chat-modal-title">Match Chat</h2>
+                <p id="chat-modal-sub" class="deck-modal-sub">Live peer-to-peer chat with your opponent</p>
+              </div>
+              <button id="btn-close-chat" class="deck-close-btn" type="button" aria-label="Close chat">✕</button>
+            </div>
+            <div id="chat-messages" class="chat-messages" aria-live="polite"></div>
+            <form id="chat-form" class="chat-form" autocomplete="off">
+              <input id="chat-input" class="chat-input" type="text" maxlength="240" placeholder="Type a message…" />
+              <button id="chat-send-btn" class="mp-btn primary chat-send-btn" type="submit">Send</button>
+            </form>
+          </div>
+        </div>
+
+        <!-- Enter Battle Name Popup (shown upon entering an online room) -->
+        <div id="name-overlay" class="deck-overlay" aria-hidden="true">
+          <div class="deck-modal name-modal" id="name-modal">
+            <div class="deck-modal-head">
+              <div>
+                <h2 id="name-modal-title">Enter Your Battle Name</h2>
+                <p id="name-modal-sub" class="deck-modal-sub">Shown on the battlefield, battle feed, and match chat</p>
+              </div>
+            </div>
+            <form id="name-form" class="mp-body" autocomplete="off">
+              <div class="mp-row">
+                <input id="name-input" class="mp-input name-input-field" type="text" maxlength="18" placeholder="Player 1" />
+                <button id="name-confirm-btn" class="mp-btn primary" type="submit">Ready</button>
+              </div>
+              <div class="mp-card-desc">Max 18 characters · Leave blank to use default name.</div>
+            </form>
+          </div>
+        </div>
+
         <!-- Victory Overlay -->
         <div id="victory-overlay" class="victory-overlay" aria-hidden="true">
           <div class="victory-card">
@@ -284,6 +326,6 @@
   </div>
 
   <script async src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-  <script src="battlefield.js"></script>
+  <script src="battlefield.js?v=56"></script>
 </body>
 </html>

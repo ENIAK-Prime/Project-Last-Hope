@@ -572,6 +572,18 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
+  const BUILD_VERSION = "v56";
+  const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
+
+  function loadSavedPlayerName() {
+    try { return (localStorage.getItem(PLAYER_NAME_KEY) || "").trim().slice(0, 18); } catch (_) { return ""; }
+  }
+
+  function sanitizePlayerName(raw, fallback) {
+    const clean = String(raw || "").replace(/[<>]/g, "").replace(/\s+/g, " ").trim().slice(0, 18);
+    return clean || fallback;
+  }
+
   const net = {
     mode: "local",       // "local" | "host" | "guest"
     localSide: null,     // null | "p1" | "p2" (NEVER mutated during remote action execution!)
@@ -584,6 +596,13 @@
     matchStarted: false,
     firstTurnSide: "p1",
     modalOpen: false,
+    chatOpen: false,
+    chatMessages: [],
+    unreadChat: 0,
+    namePromptOpen: false,
+    namePromptAfter: null, // "show_mp" | null
+    playerNames: { p1: "Player 1", p2: "Player 2" },
+    savedMyName: loadSavedPlayerName(),
     lastSentSig: "",
     lastAppliedFxId: 0,
     lastRenderedClashId: 0,
@@ -628,6 +647,10 @@
   const statsOverlayEl = document.getElementById("stats-overlay");
   const statsModalEl = document.getElementById("stats-modal");
   const mpOverlayEl = document.getElementById("mp-overlay");
+  const chatOverlayEl = document.getElementById("chat-overlay");
+  const nameOverlayEl = document.getElementById("name-overlay");
+  const btnChatEl = document.getElementById("btn-chat");
+  const chatUnreadBadgeEl = document.getElementById("chat-unread-badge");
   const victoryOverlayEl = document.getElementById("victory-overlay");
   const deckInspectBarEl = document.getElementById("deck-inspect-bar");
   const inspectorDescEl = document.getElementById("inspector-desc");
@@ -639,7 +662,7 @@
   const isMobileViewport = () => window.innerWidth <= 900;
   let lastPointerType = "mouse";
   let touchNoteTimer = null;
-  const isAnyModalOpen = () => isCardModalOpen() || state.statsEditorUnitId !== null || net.modalOpen;
+  const isAnyModalOpen = () => isCardModalOpen() || state.statsEditorUnitId !== null || net.modalOpen || net.chatOpen || net.namePromptOpen;
 
   const CODE_GLYPHS = "01{}[]()<>/=;:+*#&$@%0123456789ABCDEFabcdef_|-~^";
   const MATRIX_FONT_SIZE = 13;
@@ -4581,6 +4604,7 @@
     if (mode === "hand" && (viewerUnit.hand.length === 0 || (isMyTurn() && isOnTileType(viewerUnit, "void")))) return;
     if (state.statsEditorUnitId) closeStatsModal();
     if (net.modalOpen) closeMpModal();
+    if (net.chatOpen) closeChatModal();
     exitAdminBoardModes();
     state.quickStepActive = false;
     state.quickStepHandIndex = null;
@@ -5321,6 +5345,7 @@
     if (!state.units[unitId]) return;
     if (isCardModalOpen()) closeCardModal();
     if (net.modalOpen) closeMpModal();
+    if (net.chatOpen) closeChatModal();
     exitAdminBoardModes();
     state.statsEditorUnitId = unitId;
     hideEntityTooltip();
@@ -5695,8 +5720,10 @@
     closeStatsModal();
     hideEntityTooltip();
     hideCursorTooltip();
-    state.units.p1 = makeEntity("p1", "Player 1", "P1", state.spawns.p1.row, state.spawns.p1.col, state.customStats.p1);
-    state.units.p2 = makeEntity("p2", "Player 2", "P2", state.spawns.p2.row, state.spawns.p2.col, state.customStats.p2);
+    const p1Name = isOnline() ? net.playerNames.p1 : "Player 1";
+    const p2Name = isOnline() ? net.playerNames.p2 : "Player 2";
+    state.units.p1 = makeEntity("p1", p1Name, "P1", state.spawns.p1.row, state.spawns.p1.col, state.customStats.p1);
+    state.units.p2 = makeEntity("p2", p2Name, "P2", state.spawns.p2.row, state.spawns.p2.col, state.customStats.p2);
     const firstUnit = state.units[startSide];
     if ((isOnTileType(firstUnit, "ocean") || isOnTileType(firstUnit, "ice")) && firstUnit.stats.mbl > 1) {
       firstUnit.mblPenalty = 1;
@@ -5706,7 +5733,7 @@
     beginTurnDownloadBudget(firstUnit);
     state.inspectedTile = { row: state.spawns[startSide].row, col: state.spawns[startSide].col };
     state.log = [
-      `${state.battlefieldName}: P1 at ${coordLabel(state.spawns.p1.row, state.spawns.p1.col)}, P2 at ${coordLabel(state.spawns.p2.row, state.spawns.p2.col)}. ${firstUnit.name} moves first (+${formatMp(startGain)} MP)!`
+      `${state.battlefieldName}: ${p1Name} at ${coordLabel(state.spawns.p1.row, state.spawns.p1.col)}, ${p2Name} at ${coordLabel(state.spawns.p2.row, state.spawns.p2.col)}. ${firstUnit.name} moves first (+${formatMp(startGain)} MP)!`
     ];
     if (isOnTileType(firstUnit, "lava")) {
       applyLavaDamage(firstUnit, "started turn on");
@@ -7073,13 +7100,13 @@
     }
 
     document.getElementById("turn-pill").textContent = isOnline()
-      ? (isViewerTurn() ? `YOUR TURN (${state.activeSide.toUpperCase()})` : `${state.activeSide.toUpperCase()} TURN`)
+      ? (isViewerTurn() ? `YOUR TURN (${state.activeSide.toUpperCase()})` : `${activeUnit.name.toUpperCase()} TURN`)
       : (isP1 ? "P1 TURN" : "P2 TURN");
     const roundEl = document.getElementById("round-num");
     if (roundEl) roundEl.textContent = `ROUNDS ${state.roundCount}`;
     document.getElementById("turn-num").textContent = `TURN ${String(state.turnNumber).padStart(2, "0")}`;
 
-    // Sync Online Multiplayer header bar & Host pre-match controls
+    // Sync Online Multiplayer header bar, Chat button & Host pre-match controls
     const netPillEl = document.getElementById("net-status-pill");
     const netBtnEl = document.getElementById("btn-online-lobby");
     const firstTurnBtnEl = document.getElementById("btn-first-turn");
@@ -7098,6 +7125,16 @@
         netPillEl.textContent = "CONNECTING…";
       }
     }
+    if (btnChatEl) {
+      const showChat = isOnlineConnected();
+      btnChatEl.classList.toggle("hidden", !showChat);
+      const hasUnread = showChat && net.unreadChat > 0 && !net.chatOpen;
+      btnChatEl.classList.toggle("has-unread", hasUnread);
+      if (chatUnreadBadgeEl) {
+        chatUnreadBadgeEl.classList.toggle("hidden", !hasUnread);
+        chatUnreadBadgeEl.textContent = net.unreadChat > 99 ? "99+" : String(net.unreadChat);
+      }
+    }
     if (netBtnEl) {
       netBtnEl.textContent = isOnline() && net.roomCode ? `Room: ${net.roomCode}` : "Online Match";
     }
@@ -7106,8 +7143,8 @@
       firstTurnBtnEl.classList.toggle("hidden", !showFirstToggle);
       if (showFirstToggle) {
         firstTurnBtnEl.textContent = net.firstTurnSide === "p1"
-          ? "First Move: P1 (You) ⇄"
-          : "First Move: P2 (Guest) ⇄";
+          ? `First Move: ${state.units.p1.name} ⇄`
+          : `First Move: ${state.units.p2.name} ⇄`;
       }
     }
 
@@ -7260,8 +7297,8 @@
     document.getElementById("card-p2").className = "unit-card" + (!isP1 ? " active-turn" : "");
     const p1NameEl = document.querySelector("#card-p1 .unit-name");
     const p2NameEl = document.querySelector("#card-p2 .unit-name");
-    if (p1NameEl) p1NameEl.textContent = isOnline() && net.localSide === "p1" ? "Player 1 (You)" : "Player 1";
-    if (p2NameEl) p2NameEl.textContent = isOnline() && net.localSide === "p2" ? "Player 2 (You)" : "Player 2";
+    if (p1NameEl) p1NameEl.textContent = isOnline() && net.localSide === "p1" ? `${p1.name} (You)` : p1.name;
+    if (p2NameEl) p2NameEl.textContent = isOnline() && net.localSide === "p2" ? `${p2.name} (You)` : p2.name;
 
     // Victory overlay
     const rematchBtn = document.getElementById("btn-rematch");
@@ -7799,7 +7836,8 @@
   });
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      if (net.modalOpen) closeMpModal();
+      if (net.chatOpen) closeChatModal();
+      else if (net.modalOpen) closeMpModal();
       else if (state.statsEditorUnitId) closeStatsModal();
       else if (isCardModalOpen()) closeCardModal();
       else if (isAdminBoardMode()) { exitAdminBoardModes(); refreshReachable(); syncUI(); }
@@ -7971,6 +8009,8 @@
     state.busy = false;
     net.matchStarted = !!snap.matchStarted;
     net.firstTurnSide = snap.firstTurnSide || "p1";
+    if (snap.units && snap.units.p1 && snap.units.p1.name) net.playerNames.p1 = snap.units.p1.name;
+    if (snap.units && snap.units.p2 && snap.units.p2.name) net.playerNames.p2 = snap.units.p2.name;
 
     state.crumbleTimers.clear();
     (snap.crumbleTimers || []).forEach((c) => {
@@ -8160,17 +8200,209 @@
     }
   }
 
+  function formatChatTime() {
+    const d = new Date();
+    const h = String(d.getHours()).padStart(2, "0");
+    const m = String(d.getMinutes()).padStart(2, "0");
+    return `${h}:${m}`;
+  }
+
+  function pushSystemChat(text) {
+    net.chatMessages.push({ sender: "sys", name: "System", text, time: formatChatTime() });
+    if (net.chatMessages.length > 80) net.chatMessages.shift();
+    if (net.chatOpen) renderChatMessages();
+  }
+
+  function renderChatMessages() {
+    const list = document.getElementById("chat-messages");
+    if (!list) return;
+    list.innerHTML = "";
+    const oppSide = net.localSide === "p1" ? "p2" : "p1";
+    const oppName = state.units[oppSide] ? state.units[oppSide].name : "Opponent";
+    const subEl = document.getElementById("chat-modal-sub");
+    if (subEl) subEl.textContent = `Chatting with ${oppName} · Room ${net.roomCode}`;
+
+    if (net.chatMessages.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "chat-empty";
+      empty.textContent = "No messages yet — say hi to your opponent!";
+      list.appendChild(empty);
+      return;
+    }
+
+    net.chatMessages.forEach((m) => {
+      const row = document.createElement("div");
+      if (m.sender === "sys") {
+        row.className = "chat-msg from-sys";
+        row.textContent = m.text;
+        list.appendChild(row);
+        return;
+      }
+      const isMe = m.sender === net.localSide;
+      row.className = `chat-msg from-${m.sender} ${isMe ? "from-me" : "from-them"}`;
+      const meta = document.createElement("div");
+      meta.className = "chat-msg-meta";
+      const senderSpan = document.createElement("span");
+      senderSpan.className = "chat-msg-sender";
+      senderSpan.textContent = m.name;
+      const timeSpan = document.createElement("span");
+      timeSpan.className = "chat-msg-time";
+      timeSpan.textContent = m.time || "";
+      meta.appendChild(senderSpan);
+      meta.appendChild(timeSpan);
+      const body = document.createElement("div");
+      body.textContent = m.text;
+      row.appendChild(meta);
+      row.appendChild(body);
+      list.appendChild(row);
+    });
+    list.scrollTop = list.scrollHeight;
+  }
+
+  function openChatModal() {
+    if (!isOnlineConnected()) return;
+    if (isCardModalOpen()) closeCardModal();
+    if (state.statsEditorUnitId) closeStatsModal();
+    if (net.modalOpen) closeMpModal();
+    hideEntityTooltip();
+    hideCursorTooltip();
+    net.chatOpen = true;
+    net.unreadChat = 0;
+    renderChatMessages();
+    if (chatOverlayEl) {
+      chatOverlayEl.classList.add("open");
+      chatOverlayEl.setAttribute("aria-hidden", "false");
+    }
+    syncUI();
+    const inp = document.getElementById("chat-input");
+    if (inp) setTimeout(() => inp.focus(), 40);
+  }
+
+  function closeChatModal() {
+    net.chatOpen = false;
+    if (chatOverlayEl) {
+      chatOverlayEl.classList.remove("open");
+      chatOverlayEl.setAttribute("aria-hidden", "true");
+    }
+    syncUI();
+  }
+
+  function sendChatMessage(rawText) {
+    if (!isOnlineConnected() || !net.conn || !net.conn.open) return;
+    const text = String(rawText || "").trim().slice(0, 240);
+    if (!text) return;
+    const side = net.localSide || "p1";
+    const senderName = (state.units[side] && state.units[side].name) || (side === "p1" ? "Player 1" : "Player 2");
+    const msg = { sender: side, name: senderName, text, time: formatChatTime() };
+    net.chatMessages.push(msg);
+    if (net.chatMessages.length > 80) net.chatMessages.shift();
+    renderChatMessages();
+    try {
+      net.conn.send({ type: "CHAT", msg });
+    } catch (_) {}
+  }
+
+  function receiveChatMessage(msg) {
+    if (!msg || typeof msg.text !== "string") return;
+    const text = msg.text.trim().slice(0, 240);
+    if (!text) return;
+    const sender = msg.sender === "p1" || msg.sender === "p2" ? msg.sender : (net.localSide === "p1" ? "p2" : "p1");
+    const fallbackName = sender === "p1" ? "Player 1" : "Player 2";
+    const name = sanitizePlayerName((state.units[sender] && state.units[sender].name) || msg.name, fallbackName);
+    net.chatMessages.push({ sender, name, text, time: msg.time || formatChatTime() });
+    if (net.chatMessages.length > 80) net.chatMessages.shift();
+    if (net.chatOpen) {
+      renderChatMessages();
+    } else {
+      net.unreadChat++;
+      syncUI();
+    }
+  }
+
+  function openNameModal(afterAction = null) {
+    if (!isOnline()) return;
+    if (isCardModalOpen()) closeCardModal();
+    if (state.statsEditorUnitId) closeStatsModal();
+    if (net.modalOpen) closeMpModal();
+    if (net.chatOpen) closeChatModal();
+    hideEntityTooltip();
+    hideCursorTooltip();
+    net.namePromptOpen = true;
+    net.namePromptAfter = afterAction;
+    const side = net.localSide || "p1";
+    const defLabel = side === "p1" ? "Player 1" : "Player 2";
+    const titleEl = document.getElementById("name-modal-title");
+    if (titleEl) titleEl.textContent = `Enter Your Battle Name (${side.toUpperCase()})`;
+    const inp = document.getElementById("name-input");
+    if (inp) {
+      inp.placeholder = defLabel;
+      const current = net.playerNames[side];
+      inp.value = (current && current !== defLabel) ? current : (net.savedMyName || "");
+    }
+    if (nameOverlayEl) {
+      nameOverlayEl.classList.add("open");
+      nameOverlayEl.setAttribute("aria-hidden", "false");
+    }
+    if (inp) setTimeout(() => { inp.focus(); inp.select(); }, 40);
+  }
+
+  function closeNameModal() {
+    const after = net.namePromptAfter;
+    net.namePromptOpen = false;
+    net.namePromptAfter = null;
+    if (nameOverlayEl) {
+      nameOverlayEl.classList.remove("open");
+      nameOverlayEl.setAttribute("aria-hidden", "true");
+    }
+    if (after === "show_mp" && isHost()) {
+      openMpModal();
+    }
+  }
+
+  function applyLocalPlayerName(rawName, silent = false) {
+    if (!isOnline()) return;
+    const side = net.localSide || "p1";
+    const defLabel = side === "p1" ? "Player 1" : "Player 2";
+    const clean = sanitizePlayerName(rawName, defLabel);
+    if (clean !== defLabel) {
+      net.savedMyName = clean;
+      try { localStorage.setItem(PLAYER_NAME_KEY, clean); } catch (_) {}
+    }
+    net.playerNames[side] = clean;
+    state.units[side].name = clean;
+
+    if (isHost()) {
+      if (!silent) pushLog(`[Online] Host name set to ${clean}.`);
+      syncUI();
+      broadcastNetState(true);
+    } else if (isGuest() && net.conn && net.conn.open) {
+      try { net.conn.send({ type: "SET_NAME", name: clean }); } catch (_) {}
+      syncUI();
+    }
+  }
+
   function leaveOnlineMatch() {
     destroyPeer();
     net.mode = "local";
     net.localSide = null;
+    net.actingAsSide = null;
     net.status = "offline";
     net.roomCode = "";
     net.errorMsg = "";
     net.matchStarted = false;
     net.firstTurnSide = "p1";
+    net.chatOpen = false;
+    net.chatMessages = [];
+    net.unreadChat = 0;
+    net.namePromptOpen = false;
+    net.namePromptAfter = null;
+    net.playerNames = { p1: "Player 1", p2: "Player 2" };
+    state.units.p1.name = "Player 1";
+    state.units.p2.name = "Player 2";
     net.lastSentSig = "";
     net.guestGlide = { p1: null, p2: null };
+    if (chatOverlayEl) { chatOverlayEl.classList.remove("open"); chatOverlayEl.setAttribute("aria-hidden", "true"); }
+    if (nameOverlayEl) { nameOverlayEl.classList.remove("open"); nameOverlayEl.setAttribute("aria-hidden", "true"); }
     pushLog("[Online] Returned to Local Hot-Seat mode.");
     refreshReachable();
     syncUI();
@@ -8200,6 +8432,9 @@
     net.status = "connecting";
     net.errorMsg = "";
     net.matchStarted = false;
+    net.chatMessages = [];
+    net.unreadChat = 0;
+    net.playerNames = { p1: sanitizePlayerName(net.savedMyName, "Player 1"), p2: "Player 2" };
     net.lastSentSig = "";
 
     const peer = new Peer(PEER_PREFIX + code.toLowerCase(), { debug: 1 });
@@ -8208,7 +8443,8 @@
     peer.on("open", () => {
       net.status = "waiting";
       resetBattlefield();
-      pushLog(`[Online] Hosting Room ${code} as Player 1. Share the Room Code or Invite Link with Player 2!`);
+      pushLog(`[Online] Hosting Room ${code} as ${net.playerNames.p1}. Share the Room Code or Invite Link with Player 2!`);
+      openNameModal("show_mp");
       syncUI();
     });
 
@@ -8223,12 +8459,24 @@
         net.errorMsg = "";
         net.lastSentSig = "";
         pushLog(`[Online] Player 2 joined Room ${code}! Match ready.`);
+        pushSystemChat("Player 2 connected! Say hi!");
         refreshReachable();
         syncUI();
         broadcastNetState(true);
       });
       conn.on("data", (data) => {
-        if (data && data.type === "ACTION") handleGuestAction(data);
+        if (!data) return;
+        if (data.type === "ACTION") handleGuestAction(data);
+        else if (data.type === "CHAT" && data.msg) receiveChatMessage(data.msg);
+        else if (data.type === "SET_NAME") {
+          const clean = sanitizePlayerName(data.name, "Player 2");
+          net.playerNames.p2 = clean;
+          state.units.p2.name = clean;
+          pushLog(`[Online] Player 2 entered the arena as ${clean}!`);
+          pushSystemChat(`${clean} is ready as Player 2.`);
+          syncUI();
+          broadcastNetState(true);
+        }
       });
       conn.on("close", () => {
         if (isHost()) {
@@ -8272,6 +8520,9 @@
     net.roomCode = code;
     net.status = "connecting";
     net.errorMsg = "";
+    net.chatMessages = [];
+    net.unreadChat = 0;
+    net.playerNames = { p1: "Player 1", p2: sanitizePlayerName(net.savedMyName, "Player 2") };
     net.lastSentSig = "";
     exitAdminBoardModes();
     closeStatsModal();
@@ -8285,12 +8536,16 @@
       conn.on("open", () => {
         net.status = "connected";
         net.errorMsg = "";
-        closeMpModal();
+        pushSystemChat(`Connected to Room ${code}!`);
+        openNameModal(null);
         syncUI();
       });
       conn.on("data", (data) => {
-        if (data && data.type === "SYNC" && data.snapshot) {
+        if (!data) return;
+        if (data.type === "SYNC" && data.snapshot) {
           applySyncSnapshot(data.snapshot);
+        } else if (data.type === "CHAT" && data.msg) {
+          receiveChatMessage(data.msg);
         }
       });
       conn.on("close", () => {
@@ -8322,9 +8577,12 @@
   function openMpModal(prefillCode = "") {
     if (isCardModalOpen()) closeCardModal();
     if (state.statsEditorUnitId) closeStatsModal();
+    if (net.chatOpen) closeChatModal();
     hideEntityTooltip();
     hideCursorTooltip();
     net.modalOpen = true;
+    const titleEl = document.getElementById("mp-modal-title");
+    if (titleEl) titleEl.innerHTML = `Online Match (Peer-to-Peer)<span class="mp-version-tag">${BUILD_VERSION}</span>`;
     renderMpModal(prefillCode);
     if (mpOverlayEl) {
       mpOverlayEl.classList.add("open");
@@ -8457,19 +8715,40 @@
         p1Btn.type = "button";
         p1Btn.className = "mp-btn" + (net.firstTurnSide === "p1" ? " primary" : "");
         p1Btn.style.flex = "1";
-        p1Btn.textContent = "Player 1 (Host)";
+        p1Btn.textContent = `${state.units.p1.name} (Host)`;
         p1Btn.addEventListener("click", () => setOnlineFirstTurn("p1"));
         const p2Btn = document.createElement("button");
         p2Btn.type = "button";
         p2Btn.className = "mp-btn" + (net.firstTurnSide === "p2" ? " primary" : "");
         p2Btn.style.flex = "1";
-        p2Btn.textContent = "Player 2 (Guest)";
+        p2Btn.textContent = `${state.units.p2.name} (Guest)`;
         p2Btn.addEventListener("click", () => setOnlineFirstTurn("p2"));
         row.appendChild(p1Btn);
         row.appendChild(p2Btn);
         turnCard.appendChild(row);
         body.appendChild(turnCard);
       }
+
+      const nameCard = document.createElement("div");
+      nameCard.className = "mp-card";
+      nameCard.innerHTML = `<div class="mp-card-title">Your Battle Name (Player 1)</div>`;
+      const nRow = document.createElement("div");
+      nRow.className = "mp-row";
+      const nInp = document.createElement("input");
+      nInp.type = "text";
+      nInp.className = "mp-input name-input-field";
+      nInp.maxLength = 18;
+      nInp.placeholder = "Player 1";
+      nInp.value = state.units.p1.name;
+      const nBtn = document.createElement("button");
+      nBtn.type = "button";
+      nBtn.className = "mp-btn info";
+      nBtn.textContent = "Update";
+      nBtn.addEventListener("click", () => applyLocalPlayerName(nInp.value));
+      nRow.appendChild(nInp);
+      nRow.appendChild(nBtn);
+      nameCard.appendChild(nRow);
+      body.appendChild(nameCard);
 
       const actionsRow = document.createElement("div");
       actionsRow.className = "mp-row";
@@ -8504,9 +8783,28 @@
     const tipCard = document.createElement("div");
     tipCard.className = "mp-card";
     tipCard.innerHTML = `
-      <div class="mp-card-title">Player 2 Tips</div>
-      <div class="mp-card-desc">Your Display Controls (2D, 45° Side, SE Corner, Coords, Anim) are personal to your screen and won't change Player 1's view.</div>
+      <div class="mp-card-title">Your Battle Name (Player 2)</div>
     `;
+    const gnRow = document.createElement("div");
+    gnRow.className = "mp-row";
+    const gnInp = document.createElement("input");
+    gnInp.type = "text";
+    gnInp.className = "mp-input name-input-field";
+    gnInp.maxLength = 18;
+    gnInp.placeholder = "Player 2";
+    gnInp.value = state.units.p2.name;
+    const gnBtn = document.createElement("button");
+    gnBtn.type = "button";
+    gnBtn.className = "mp-btn info";
+    gnBtn.textContent = "Update";
+    gnBtn.addEventListener("click", () => applyLocalPlayerName(gnInp.value));
+    gnRow.appendChild(gnInp);
+    gnRow.appendChild(gnBtn);
+    tipCard.appendChild(gnRow);
+    const tipSub = document.createElement("div");
+    tipSub.className = "mp-card-desc";
+    tipSub.textContent = "Your Display Controls (2D, 45° Side, SE Corner, Coords, Anim) stay personal to your screen.";
+    tipCard.appendChild(tipSub);
     body.appendChild(tipCard);
 
     const gRow = document.createElement("div");
@@ -8559,6 +8857,40 @@
       if (isHost() && !net.matchStarted) {
         setOnlineFirstTurn(net.firstTurnSide === "p1" ? "p2" : "p1");
       }
+    });
+  }
+
+  // Chat modal & Battle Name prompt listeners
+  if (btnChatEl) {
+    btnChatEl.addEventListener("click", () => {
+      if (net.chatOpen) closeChatModal(); else openChatModal();
+    });
+  }
+  const btnCloseChatEl = document.getElementById("btn-close-chat");
+  if (btnCloseChatEl) btnCloseChatEl.addEventListener("click", closeChatModal);
+  if (chatOverlayEl) {
+    chatOverlayEl.addEventListener("click", (e) => {
+      if (e.target === chatOverlayEl) closeChatModal();
+    });
+  }
+  const chatFormEl = document.getElementById("chat-form");
+  if (chatFormEl) {
+    chatFormEl.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const inp = document.getElementById("chat-input");
+      if (!inp) return;
+      sendChatMessage(inp.value);
+      inp.value = "";
+      inp.focus();
+    });
+  }
+  const nameFormEl = document.getElementById("name-form");
+  if (nameFormEl) {
+    nameFormEl.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const inp = document.getElementById("name-input");
+      applyLocalPlayerName(inp ? inp.value : "");
+      closeNameModal();
     });
   }
 
