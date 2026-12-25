@@ -55,7 +55,7 @@
       baseDmg: 25,
       perStat: 25,
       minDmg: 75,
-      flavor: "A pair of blessed daggers to assail your enemies with. Mercy to the Cruel is Cruelty to the Innocent."
+      flavor: "A pair of blessed daggers: one to strike with, and one to throw. Mercy to the Cruel is Cruelty to the Innocent."
     },
     solar_edge: {
       id: "solar_edge",
@@ -341,17 +341,33 @@
     return typeof entry === "string" ? null : (entry && entry.copyKind) || null;
   }
 
-  function copyTagPillHtml(copyKind) {
-    if (copyKind === "illusory") return `<span class="card-tag-pill tag-illusory">ILLUSORY</span>`;
-    if (copyKind === "practice") return `<span class="card-tag-pill tag-practice">PRACTICE · REACT ONLY</span>`;
+  function copyKindLabel(copyKind) {
+    if (copyKind === "practice") return "Practice";
+    if (copyKind === "illusory") return "Illusory";
+    if (copyKind === "melee_only") return "Melee-Only";
+    if (copyKind === "shot_only") return "Shot-Only";
     return "";
   }
 
-  function cardTagsHtml(card) {
+  function copyTagPillHtml(copyKind) {
+    if (copyKind === "illusory") return `<span class="card-tag-pill tag-illusory">ILLUSORY</span>`;
+    if (copyKind === "practice") return `<span class="card-tag-pill tag-practice">PRACTICE · REACT ONLY</span>`;
+    if (copyKind === "melee_only") return `<span class="card-tag-pill tag-melee-only">MELEE ONLY · VANISHES</span>`;
+    if (copyKind === "shot_only") return `<span class="card-tag-pill tag-shot-only">SHOT ONLY · VANISHES</span>`;
+    return "";
+  }
+
+  function cardTagsHtml(card, copyKind = null) {
+    if (copyKind === "shot_only") {
+      return `
+        <div class="card-tags-row">
+          <span class="card-tag-pill tag-shot">SHOT</span>
+        </div>`;
+    }
     if (card.kind === "melee") {
       const pills = [`<span class="card-tag-pill">MELEE</span>`];
       if (card.lungeHalf > 0) pills.push(`<span class="card-tag-pill tag-lunge">LUNGING</span>`);
-      if (card.throwable) pills.push(`<span class="card-tag-pill tag-throw">THROWABLE</span>`);
+      if (card.throwable && copyKind !== "melee_only") pills.push(`<span class="card-tag-pill tag-throw">THROWABLE</span>`);
       if (card.deflect) pills.push(`<span class="card-tag-pill tag-deflect">DEFLECT</span>`);
       if (card.canPull) pills.push(`<span class="card-tag-pill tag-pull">PULL</span>`);
       if (card.canPush) pills.push(`<span class="card-tag-pill tag-push">PUSH</span>`);
@@ -674,7 +690,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v61";
+  const BUILD_VERSION = "v63";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
@@ -3486,8 +3502,18 @@
     const card = BATTLE_CARDS[cardId];
     if (!card) return;
 
-    const strike = card.kind === "melee" ? getMeleeStrikeInfo(activeUnit, targetUnit, card) : { canHit: false, isLunge: false, path: null, costHalf: 0 };
-    const asShot = card.kind === "shot" || (card.kind === "melee" && card.throwable && !strike.canHit);
+    const usedCopyKind = (src && src.kind === "hand" && activeUnit.hand[src.handIndex] !== undefined)
+      ? handCopyKind(activeUnit.hand[src.handIndex])
+      : null;
+
+    const strike = (card.kind === "melee" && usedCopyKind !== "shot_only")
+      ? getMeleeStrikeInfo(activeUnit, targetUnit, card)
+      : { canHit: false, isLunge: false, path: null, costHalf: 0 };
+    const asShot = usedCopyKind === "shot_only"
+      ? true
+      : usedCopyKind === "melee_only"
+        ? false
+        : (card.kind === "shot" || (card.kind === "melee" && card.throwable && !strike.canHit));
     if (!asShot && !strike.canHit) return;
 
     if (isGuest()) {
@@ -3501,13 +3527,24 @@
     state.hasAttackedThisTurn = true;
     closeCardModal();
 
+    // Solar Fangs twin-dagger effect: using a real Throwable melee card grants a temporary complementary copy!
+    let gainedFangsCopy = null;
+    if (card.throwable && !usedCopyKind && activeUnit.hand.length < HAND_MAX_SIZE) {
+      gainedFangsCopy = asShot ? "melee_only" : "shot_only";
+      activeUnit.hand.push({ id: cardId, copyKind: gainedFangsCopy });
+    }
+    const fangsNote = gainedFangsCopy
+      ? ` Gained a ${copyKindLabel(gainedFangsCopy)} copy of ${card.name} in Hand (vanishes on use)!`
+      : "";
+    const vanishNote = usedCopyKind ? ` (${copyKindLabel(usedCopyKind)} copy vanished)` : "";
+
     const via = formatAttackSourcePrefix(src);
     if (asShot) {
       const shotColor = card.id === "solar_arrow" ? "#fde047" : card.id === "solar_magnum" ? "#fb923c" : "#67e8f9";
       fireShotBeam(activeUnit, targetUnit, shotColor);
       const verb = card.throwable ? "threw" : "fired";
       const distHalf = calcGridDistHalf(activeUnit.row, activeUnit.col, targetUnit.row, targetUnit.col);
-      pushLog(`${activeUnit.name} ${via}${verb} ${card.name} (SHOT, ${formatMp(distHalf)}px) at ${targetUnit.name}!`);
+      pushLog(`${activeUnit.name} ${via}${verb} ${card.name} (SHOT, ${formatMp(distHalf)}px) at ${targetUnit.name}${vanishNote}!${fangsNote}`);
       openReactionPrompt(state.activeSide, targetId, cardId, { isShot: true });
       return;
     }
@@ -3518,7 +3555,7 @@
       const toLabel = coordLabel(activeUnit.row, activeUnit.col);
       const revPath = [...strike.path].reverse();
       animateUnitAlongPath(targetUnit.id, revPath, 0.22, () => {
-        pushLog(`${activeUnit.name} ${via}reeled ${targetUnit.name} ${fromLabel} → ${toLabel} with ${card.name} PULL!`);
+        pushLog(`${activeUnit.name} ${via}reeled ${targetUnit.name} ${fromLabel} → ${toLabel} with ${card.name} PULL!${fangsNote}`);
         state.inspectedTile = { row: activeUnit.row, col: activeUnit.col };
         openReactionPrompt(state.activeSide, targetId, cardId, { isShot: false, pulledFrom });
       });
@@ -3530,12 +3567,14 @@
       const toLabel = coordLabel(targetUnit.row, targetUnit.col);
       const pxDist = formatMp(strike.costHalf);
       animateUnitAlongPath(activeUnit.id, strike.path, 0.22, () => {
-        pushLog(`${activeUnit.name} ${via}lunged ${fromLabel} → ${toLabel} (${pxDist}px, 0 MP) with ${card.name}!`);
+        pushLog(`${activeUnit.name} ${via}lunged ${fromLabel} → ${toLabel} (${pxDist}px, 0 MP) with ${card.name}${vanishNote}!${fangsNote}`);
         state.inspectedTile = { row: targetUnit.row, col: targetUnit.col };
         openReactionPrompt(state.activeSide, targetId, cardId, { isShot: false });
       });
     } else {
-      if (via) pushLog(`${activeUnit.name} ${via}attack with ${card.name}!`);
+      if (via || usedCopyKind || gainedFangsCopy) {
+        pushLog(`${activeUnit.name} ${via}attacked with ${card.name}${vanishNote}!${fangsNote}`);
+      }
       openReactionPrompt(state.activeSide, targetId, cardId, { isShot: false });
     }
   }
@@ -4073,7 +4112,7 @@
           const copyKind = handCopyKind(entry);
           return { defCardId, copyKind, handIdx, defCard: BATTLE_CARDS[defCardId] };
         })
-        .filter((e) => e.defCard && Boolean(e.defCard.reactionKind));
+        .filter((e) => e.defCard && Boolean(e.defCard.reactionKind) && e.copyKind !== "shot_only");
 
       if (reactHandEntries.length === 0) {
         const emptyMsg = document.createElement("div");
@@ -4176,7 +4215,7 @@
         btn.className = "battle-card" + cardExtraCls;
         btn.disabled = !usableVsAtk;
         btn.innerHTML = `
-          ${cardTagsHtml(defCard)}
+          ${cardTagsHtml(defCard, copyKind)}
           ${copyKind ? `<div class="card-tags-row">${copyTagPillHtml(copyKind)}</div>` : ""}
           <span class="card-name">${defCard.name}</span>
           <span class="prb-badge ${prbClass}">${formatPrb(calc.prb)}</span>
@@ -4593,6 +4632,8 @@
     if (!defCard) return;
 
     const usedCopyKind = (!specialInfo && defHandIndex !== null) ? handCopyKind(defender.hand[defHandIndex]) : null;
+    if (usedCopyKind === "shot_only") return;
+    if (!isReactionCardUsableAgainstAttack(defCard, pa)) return;
     const onTrainingMat = isOnTileType(defender, "training_mat");
 
     // Used reaction card (and sacrificed Quick Draw / Emergency Recall) go to Discard Pile (temporary copies vanish!)
@@ -4617,11 +4658,15 @@
     } else {
       discardFromHand(defender, defHandIndex);
       if (usedCopyKind) {
-        pushLog(`${defender.name}'s ${usedCopyKind === "practice" ? "Practice" : "Illusory"} Copy of ${defCard.name} vanished on use.`);
+        pushLog(`${defender.name}'s ${copyKindLabel(usedCopyKind)} Copy of ${defCard.name} vanished on use.`);
       }
     }
 
-    if (!isReactionCardUsableAgainstAttack(defCard, pa)) return;
+    // Countering with a real Throwable melee card (Solar Fangs) grants a Shot-Only copy in Hand!
+    if (defCard.throwable && !usedCopyKind && defender.hand.length < HAND_MAX_SIZE) {
+      defender.hand.push({ id: defCardId, copyKind: "shot_only" });
+      pushLog(`${defender.name} gained a Shot-Only copy of ${defCard.name} in Hand (vanishes on use)!`);
+    }
 
     const calc = computeReactionPrb(attacker, atkCard, defender, defCard, !!pa.isShot);
 
@@ -5388,25 +5433,34 @@
         btn.type = "button";
 
         if (card.kind === "melee") {
-          const strike = getMeleeStrikeInfo(user, target, card);
-          const asThrow = !strike.canHit && Boolean(card.throwable);
+          const isMeleeOnly = copyKind === "melee_only";
+          const isShotOnly = copyKind === "shot_only";
+          const strike = isShotOnly
+            ? { canHit: false, isLunge: false, path: null, costHalf: 0 }
+            : getMeleeStrikeInfo(user, target, card);
+          const asThrow = isShotOnly || (!isMeleeOnly && !strike.canHit && Boolean(card.throwable));
           const dmg = calcCardDamage(card, user, asThrow);
+          const distHalf = calcGridDistHalf(user.row, user.col, target.row, target.col);
           btn.className = "battle-card" + (asThrow ? " card-shot" : "") + copyCls;
           btn.disabled = isPractice || (!strike.canHit && !asThrow);
           const ctaLabel = isPractice
             ? "Reaction Only (Vanishes on Use)"
-            : asThrow
-              ? `▶ THROW SHOT (${spendWord})`
-              : !strike.canHit
-                ? `Out of Range (>${formatMp(card.lungeHalf)}px)`
-                : strike.isLunge
-                  ? (card.canPull ? `▶ LUNGE / PULL ${formatMp(strike.costHalf)}px` : `▶ LUNGE ${formatMp(strike.costHalf)}px (0 MP)`)
-                  : `▶ ATTACK (${spendWord})`;
+            : isShotOnly
+              ? `▶ THROW SHOT (${formatMp(distHalf)}px · VANISHES)`
+              : asThrow
+                ? `▶ THROW SHOT (${spendWord})`
+                : !strike.canHit
+                  ? `Out of Range (>${formatMp(card.lungeHalf)}px)`
+                  : strike.isLunge
+                    ? (card.canPull
+                        ? `▶ LUNGE / PULL ${formatMp(strike.costHalf)}px`
+                        : `▶ LUNGE ${formatMp(strike.costHalf)}px (${isMeleeOnly ? "VANISHES" : "0 MP"})`)
+                    : `▶ ATTACK (${spendWord})`;
           const dmgLine = asThrow
             ? `${dmg} ${card.statLabel}-based SHOT DMG`
             : `${dmg} ${card.statLabel}-based DMG`;
           btn.innerHTML = `
-            ${cardTagsHtml(card)}
+            ${cardTagsHtml(card, copyKind)}
             ${copyBadgeRow}
             <span class="card-name">${card.name}</span>
             <span class="card-dmg-stat${asThrow ? " shot" : ""}">${dmgLine}</span>
@@ -7809,11 +7863,16 @@
     const viewerOnVoid = isOnTileType(viewerUnit, "void");
     const targetUnit = state.units[opponentIdOf(state.activeSide)];
     const canStrikeFromHand = canAct && !onVoid && activeUnit.hand.some((entry) => {
-      if (handCopyKind(entry) === "practice") return false;
+      const ck = handCopyKind(entry);
+      if (ck === "practice") return false;
       const c = BATTLE_CARDS[handCardId(entry)];
       if (!c) return false;
-      if (c.kind === "shot") return true;
-      return c.kind === "melee" && (Boolean(c.throwable) || getMeleeStrikeInfo(activeUnit, targetUnit, c).canHit);
+      if (c.kind === "shot" || ck === "shot_only") return true;
+      if (c.kind === "melee") {
+        const canThrow = Boolean(c.throwable) && ck !== "melee_only";
+        return canThrow || getMeleeStrikeInfo(activeUnit, targetUnit, c).canHit;
+      }
+      return false;
     });
     canvas.classList.toggle("painting-touch", !!state.mapEditorOpen);
     const lungeDist = !shared ? findLungePath(activeUnit, targetUnit, 4) : null;
