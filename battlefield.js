@@ -221,7 +221,9 @@
       name: "Tile Stone",
       kind: "object",
       massive: true,
-      reactionKind: null,
+      reactionKind: "BLOCK",
+      defStatKey: "tgh",
+      defStatLabel: "STR",
       statKey: "tgh",
       statLabel: "STR",
       baseHp: 50,
@@ -318,6 +320,10 @@
 
   function isReactionCardUsableAgainstAttack(defCard, pa) {
     if (!defCard || !pa) return false;
+    if (defCard.id === "tile_stone") {
+      const d = state.units[pa.defenderId];
+      return Boolean(d && getTileStoneReactionPlan(pa, d).usable);
+    }
     if (defCard.reactionKind === "DODGE" || defCard.reactionKind === "BLOCK") return true;
     if (defCard.reactionKind === "COUNTER") {
       if (!pa.isShot) return true;
@@ -493,6 +499,7 @@
         <div class="card-tags-row">
           <span class="card-tag-pill tag-object">STRUCTURE</span>
           ${card.massive ? `<span class="card-tag-pill tag-massive">MASSIVE</span>` : ""}
+          ${card.reactionKind === "BLOCK" ? `<span class="card-tag-pill tag-block">BLOCK</span>` : ""}
         </div>`;
     }
     return `
@@ -844,7 +851,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v71";
+  const BUILD_VERSION = "v72";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
@@ -1108,11 +1115,17 @@
   }
 
   // Line-of-Sight: blocked if any MASSIVE object (Tile Stone) stands along the line between source & target
-  function hasLineOfSight(fromRow, fromCol, toRow, toCol, ignoreObjId = null) {
+  function hasLineOfSight(fromRow, fromCol, toRow, toCol, ignoreObjId = null, extraBlock = null) {
     if (fromRow === toRow && fromCol === toCol) return true;
     const x0 = fromCol + 0.5, y0 = fromRow + 0.5;
     const x1 = toCol + 0.5, y1 = toRow + 0.5;
     const halfW = 0.38;
+    if (extraBlock && !(extraBlock.row === fromRow && extraBlock.col === fromCol) && !(extraBlock.row === toRow && extraBlock.col === toCol)) {
+      const ecx = extraBlock.col + 0.5, ecy = extraBlock.row + 0.5;
+      if (segmentIntersectsAABB(x0, y0, x1, y1, ecx - halfW, ecy - halfW, ecx + halfW, ecy + halfW)) {
+        return false;
+      }
+    }
     for (let i = 0; i < state.objects.length; i++) {
       const o = state.objects[i];
       if (!o.massive || o.id === ignoreObjId) continue;
@@ -1123,6 +1136,80 @@
       }
     }
     return true;
+  }
+
+  // Tile Stone BLOCK Reaction eligibility & auto-placement solver (against SHOTS & non-adjacent LUNGES)
+  function getTileStoneReactionPlan(pa, defender) {
+    if (!pa || !defender) return { usable: false, reason: "The enemy is too close!" };
+    const attacker = state.units[pa.attackerId];
+    if (!attacker) return { usable: false, reason: "The enemy is too close!" };
+    const isOpenForStone = (r, c) =>
+      r >= 0 && r < GRID_SIZE && c >= 0 && c < GRID_SIZE &&
+      tileAt(r, c) !== "void" && !isMassiveAt(r, c) && unitsAt(r, c).length === 0;
+
+    if (pa.isShot) {
+      if (Math.max(Math.abs(attacker.row - defender.row), Math.abs(attacker.col - defender.col)) <= 1) {
+        return { usable: false, reason: "The enemy is too close!" };
+      }
+      // Prefer open tile adjacent to defender that directly breaks LOS from attacker
+      const prefR = defender.row + Math.sign(attacker.row - defender.row);
+      const prefC = defender.col + Math.sign(attacker.col - defender.col);
+      if (isOpenForStone(prefR, prefC) && !hasLineOfSight(attacker.row, attacker.col, defender.row, defender.col, null, { row: prefR, col: prefC })) {
+        return { usable: true, mode: "shot", placeRow: prefR, placeCol: prefC, bounceRow: null, bounceCol: null };
+      }
+      // Check all 8 adjacent open tiles around defender that block LOS, then any open tile strictly between them
+      const adjCands = [];
+      for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
+          if (dr === 0 && dc === 0) continue;
+          const r = defender.row + dr, c = defender.col + dc;
+          if (!isOpenForStone(r, c)) continue;
+          if (!hasLineOfSight(attacker.row, attacker.col, defender.row, defender.col, null, { row: r, col: c })) {
+            adjCands.push({ row: r, col: c, d: Math.hypot(r - attacker.row, c - attacker.col) });
+          }
+        }
+      }
+      if (adjCands.length > 0) {
+        adjCands.sort((a, b) => a.d - b.d);
+        return { usable: true, mode: "shot", placeRow: adjCands[0].row, placeCol: adjCands[0].col, bounceRow: null, bounceCol: null };
+      }
+      const lineCands = [];
+      for (let r = 0; r < GRID_SIZE; r++) {
+        for (let c = 0; c < GRID_SIZE; c++) {
+          if (!isOpenForStone(r, c)) continue;
+          if (!hasLineOfSight(attacker.row, attacker.col, defender.row, defender.col, null, { row: r, col: c })) {
+            lineCands.push({ row: r, col: c, d: Math.hypot(r - defender.row, c - defender.col) });
+          }
+        }
+      }
+      if (lineCands.length > 0) {
+        lineCands.sort((a, b) => a.d - b.d);
+        return { usable: true, mode: "shot", placeRow: lineCands[0].row, placeCol: lineCands[0].col, bounceRow: null, bounceCol: null };
+      }
+      return { usable: false, reason: "No open space to block LOS!" };
+    }
+
+    if (pa.isLunge && pa.lungedFrom) {
+      const origDr = Math.abs(pa.lungedFrom.row - defender.row);
+      const origDc = Math.abs(pa.lungedFrom.col - defender.col);
+      // Directly nearby (cardinal or diagonal adjacent) lunges cannot be intercepted by Tile Stone!
+      if (Math.max(origDr, origDc) <= 1) {
+        return { usable: false, reason: "The enemy is too close!" };
+      }
+      const stepR = Math.sign(pa.lungedFrom.row - defender.row);
+      const stepC = Math.sign(pa.lungedFrom.col - defender.col);
+      const placeR = defender.row + stepR;
+      const placeC = defender.col + stepC;
+      const bounceR = placeR + stepR;
+      const bounceC = placeC + stepC;
+      const canBounce = bounceR >= 0 && bounceR < GRID_SIZE && bounceC >= 0 && bounceC < GRID_SIZE && !isMassiveAt(bounceR, bounceC);
+      if (isOpenForStone(placeR, placeC) && canBounce) {
+        return { usable: true, mode: "lunge", placeRow: placeR, placeCol: placeC, bounceRow: bounceR, bounceCol: bounceC };
+      }
+      return { usable: false, reason: "No open space to block Lunge!" };
+    }
+
+    return { usable: false, reason: "The enemy is too close!" };
   }
 
   function getTileStonePlacementTiles(user) {
@@ -4581,13 +4668,15 @@
     }
 
     if (strike.isLunge && strike.path) {
+      const lungedFrom = { row: activeUnit.row, col: activeUnit.col };
+      const lungePath = strike.path.map((pt) => ({ row: pt.row, col: pt.col }));
       const fromLabel = coordLabel(activeUnit.row, activeUnit.col);
       const toLabel = coordLabel(targetUnit.row, targetUnit.col);
       const pxDist = formatMp(strike.costHalf);
       animateUnitAlongPath(activeUnit.id, strike.path, 0.22, () => {
         pushLog(`${activeUnit.name} ${via}lunged ${fromLabel} → ${toLabel} (${pxDist}px, 0 MP) with ${card.name}${vanishNote}!${fangsNote}`);
         state.inspectedTile = { row: targetUnit.row, col: targetUnit.col };
-        openReactionPrompt(state.activeSide, targetId, cardId, { isShot: false });
+        openReactionPrompt(state.activeSide, targetId, cardId, { isShot: false, isLunge: true, lungedFrom, lungePath });
       });
     } else {
       if (via || usedCopyKind || gainedFangsCopy) {
@@ -5105,6 +5194,9 @@
       defenderId,
       atkCardId,
       isShot: !!opts.isShot,
+      isLunge: !!opts.isLunge,
+      lungedFrom: opts.lungedFrom ? { row: opts.lungedFrom.row, col: opts.lungedFrom.col } : null,
+      lungePath: Array.isArray(opts.lungePath) ? opts.lungePath.map((p) => ({ row: p.row, col: p.col })) : null,
       pulledFrom: opts.pulledFrom ? { row: opts.pulledFrom.row, col: opts.pulledFrom.col } : null,
       phase: "choose"
     };
@@ -5265,13 +5357,33 @@
           detailLine = `${prbRuleText(calc.prb)}<br/>MBL · Evade &amp; move 1 cardinal${fogNote}${rngNote}`;
           ctaText = cmdUsed ? cmdCtaUsed : `▶ DODGE (${spendLbl})`;
         } else if (defCard.reactionKind === "BLOCK") {
-          cardExtraCls += " card-block";
-          const blk = calcReactionBlockPower(defCard, defender);
-          const chip = Math.max(0, atkDmg - blk);
-          const reinfNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
-          const rngNote = calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
-          detailLine = `${prbRuleText(calc.prb)}<br/>STR · Blocks <strong>${blk}</strong> DMG (${chip > 0 ? chip + " chip" : "0 chip"})${reinfNote}${rngNote}`;
-          ctaText = cmdUsed ? cmdCtaUsed : `▶ BLOCK (${spendLbl})`;
+          if (defCard.id === "tile_stone") {
+            cardExtraCls += " card-object";
+            const plan = getTileStoneReactionPlan(pa, defender);
+            const reinfNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
+            const rngNote = calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
+            if (!plan.usable) {
+              detailLine = `<strong>${plan.reason}</strong><br/>Tile Stone can only block SHOTs or 2px LUNGES with space between you and the attacker.`;
+              ctaText = plan.reason;
+            } else {
+              const targetOnMetal = tileAt(plan.placeRow, plan.placeCol) === "metal";
+              const stHp = calcTileStoneHp(defender, targetOnMetal);
+              const stDmg = atkCard.id === "solar_palm" ? 0 : atkDmg;
+              const remHp = Math.max(0, stHp - stDmg);
+              const placeLbl = coordLabel(plan.placeRow, plan.placeCol);
+              const bounceNote = plan.mode === "lunge" ? ` · Forces ${attacker.name} → <strong>${coordLabel(plan.bounceRow, plan.bounceCol)}</strong>` : "";
+              detailLine = `${prbRuleText(calc.prb)}<br/>STR · Drops <strong>${stHp} HP</strong> Stone at <strong>${placeLbl}</strong> (${remHp > 0 ? remHp + " HP left" : "shatters"}, 0 overflow)${bounceNote}${reinfNote}${rngNote}`;
+              ctaText = cmdUsed ? cmdCtaUsed : `▶ BLOCK W/ STONE (${spendLbl})`;
+            }
+          } else {
+            cardExtraCls += " card-block";
+            const blk = calcReactionBlockPower(defCard, defender);
+            const chip = Math.max(0, atkDmg - blk);
+            const reinfNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
+            const rngNote = calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
+            detailLine = `${prbRuleText(calc.prb)}<br/>STR · Blocks <strong>${blk}</strong> DMG (${chip > 0 ? chip + " chip" : "0 chip"})${reinfNote}${rngNote}`;
+            ctaText = cmdUsed ? cmdCtaUsed : `▶ BLOCK (${spendLbl})`;
+          }
         }
 
         const badgeRow = isCmd
@@ -5531,13 +5643,27 @@
           detailLine = `${prbRuleText(calc.prb)}<br/>MBL · Evade &amp; move 1 cardinal${fogNote}${rngNote}`;
           ctaText = "▶ DODGE (QUICK DRAW)";
         } else if (defCard.reactionKind === "BLOCK") {
-          cardExtraCls = " card-block";
-          const blk = calcReactionBlockPower(defCard, defender);
-          const chip = Math.max(0, atkDmg - blk);
-          const reinfNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
-          const rngNote = calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
-          detailLine = `${prbRuleText(calc.prb)}<br/>STR · Blocks <strong>${blk}</strong> DMG (${chip > 0 ? chip + " chip" : "0 chip"})${reinfNote}${rngNote}`;
-          ctaText = "▶ BLOCK (QUICK DRAW)";
+          if (defCard.id === "tile_stone") {
+            cardExtraCls = " card-object";
+            const plan = getTileStoneReactionPlan(pa, defender);
+            const targetOnMetal = tileAt(plan.placeRow, plan.placeCol) === "metal";
+            const stHp = calcTileStoneHp(defender, targetOnMetal);
+            const stDmg = atkCard.id === "solar_palm" ? 0 : atkDmg;
+            const remHp = Math.max(0, stHp - stDmg);
+            const reinfNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
+            const rngNote = calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
+            const bounceNote = plan.mode === "lunge" ? ` · Forces ${attacker.name} → <strong>${coordLabel(plan.bounceRow, plan.bounceCol)}</strong>` : "";
+            detailLine = `${prbRuleText(calc.prb)}<br/>STR · Drops <strong>${stHp} HP</strong> Stone at <strong>${coordLabel(plan.placeRow, plan.placeCol)}</strong> (${remHp > 0 ? remHp + " HP left" : "shatters"}, 0 overflow)${bounceNote}${reinfNote}${rngNote}`;
+            ctaText = "▶ BLOCK W/ STONE (QUICK DRAW)";
+          } else {
+            cardExtraCls = " card-block";
+            const blk = calcReactionBlockPower(defCard, defender);
+            const chip = Math.max(0, atkDmg - blk);
+            const reinfNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
+            const rngNote = calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
+            detailLine = `${prbRuleText(calc.prb)}<br/>STR · Blocks <strong>${blk}</strong> DMG (${chip > 0 ? chip + " chip" : "0 chip"})${reinfNote}${rngNote}`;
+            ctaText = "▶ BLOCK (QUICK DRAW)";
+          }
         }
 
         const btn = document.createElement("button");
@@ -5699,13 +5825,27 @@
           detailLine = `${prbRuleText(calc.prb)}<br/>MBL · Evade &amp; move 1 cardinal${fogNote}${rngNote}`;
           ctaText = "▶ DODGE (RECALL)";
         } else if (defCard.reactionKind === "BLOCK") {
-          cardExtraCls = " card-block";
-          const blk = calcReactionBlockPower(defCard, defender);
-          const chip = Math.max(0, atkDmg - blk);
-          const reinfNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
-          const rngNote = calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
-          detailLine = `${prbRuleText(calc.prb)}<br/>STR · Blocks <strong>${blk}</strong> DMG (${chip > 0 ? chip + " chip" : "0 chip"})${reinfNote}${rngNote}`;
-          ctaText = "▶ BLOCK (RECALL)";
+          if (defCard.id === "tile_stone") {
+            cardExtraCls = " card-object";
+            const plan = getTileStoneReactionPlan(pa, defender);
+            const targetOnMetal = tileAt(plan.placeRow, plan.placeCol) === "metal";
+            const stHp = calcTileStoneHp(defender, targetOnMetal);
+            const stDmg = atkCard.id === "solar_palm" ? 0 : atkDmg;
+            const remHp = Math.max(0, stHp - stDmg);
+            const reinfNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
+            const rngNote = calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
+            const bounceNote = plan.mode === "lunge" ? ` · Forces ${attacker.name} → <strong>${coordLabel(plan.bounceRow, plan.bounceCol)}</strong>` : "";
+            detailLine = `${prbRuleText(calc.prb)}<br/>STR · Drops <strong>${stHp} HP</strong> Stone at <strong>${coordLabel(plan.placeRow, plan.placeCol)}</strong> (${remHp > 0 ? remHp + " HP left" : "shatters"}, 0 overflow)${bounceNote}${reinfNote}${rngNote}`;
+            ctaText = "▶ BLOCK W/ STONE (RECALL)";
+          } else {
+            cardExtraCls = " card-block";
+            const blk = calcReactionBlockPower(defCard, defender);
+            const chip = Math.max(0, atkDmg - blk);
+            const reinfNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
+            const rngNote = calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
+            detailLine = `${prbRuleText(calc.prb)}<br/>STR · Blocks <strong>${blk}</strong> DMG (${chip > 0 ? chip + " chip" : "0 chip"})${reinfNote}${rngNote}`;
+            ctaText = "▶ BLOCK (RECALL)";
+          }
         }
 
         const btn = document.createElement("button");
@@ -5872,6 +6012,7 @@
       gainedPractice = true;
     }
 
+    const stonePlan = defCardId === "tile_stone" ? getTileStoneReactionPlan(pa, defender) : null;
     pa.phase = "clash";
     pa.defCardId = defCardId;
     pa.clash = {
@@ -5881,6 +6022,7 @@
       rolls,
       succeeded,
       gainedPractice,
+      stonePlan,
       rollSummary: rolls.map((r) => r.val).join("→")
     };
 
@@ -5928,6 +6070,50 @@
     closeReactionOverlay();
 
     if (succeeded && defCard.reactionKind === "BLOCK") {
+      if (defCard.id === "tile_stone") {
+        const plan = pa.clash.stonePlan || getTileStoneReactionPlan(pa, defender);
+        if (plan && plan.usable) {
+          const targetOnMetal = tileAt(plan.placeRow, plan.placeCol) === "metal";
+          const reinforcedBonus = isOnTileType(defender, "metal") || targetOnMetal;
+          const stoneMaxHp = calcTileStoneHp(defender, targetOnMetal);
+          const stoneDmg = atkCard.id === "solar_palm" ? 0 : atkDmg;
+          const remHp = Math.max(0, stoneMaxHp - stoneDmg);
+          const placeLbl = coordLabel(plan.placeRow, plan.placeCol);
+
+          if (remHp > 0) {
+            state.objects.push({
+              id: `obj_${++state.objSeq}`,
+              kind: "tile_stone",
+              name: "Tile Stone",
+              ownerId: defender.id,
+              row: plan.placeRow,
+              col: plan.placeCol,
+              hp: remHp,
+              maxHp: stoneMaxHp,
+              massive: true,
+              reinforcedBonus
+            });
+            state.hitFx = { row: plan.placeRow, col: plan.placeCol, text: `BLOCKED! ${remHp}HP`, fxType: "block", framesLeft: 48, maxFrames: 48 };
+            pushLog(`Tile Stone (${formatPrb(calc.prb)}, d8: ${rollSummary}) BLOCKED ${atkCard.name} at ${placeLbl} (${remHp}/${stoneMaxHp} HP left${reinforcedBonus ? " · +100 Reinforced!" : ""}) — 0 DMG to ${defender.name}!`);
+          } else {
+            state.hitFx = { row: plan.placeRow, col: plan.placeCol, text: "SHATTERED! 0", fxType: "block", framesLeft: 48, maxFrames: 48 };
+            pushLog(`Tile Stone (${formatPrb(calc.prb)}, d8: ${rollSummary}) BLOCKED ${atkCard.name} at ${placeLbl} and shattered (0 overflow DMG to ${defender.name})!`);
+          }
+
+          if (plan.mode === "lunge" && plan.bounceRow !== null && plan.bounceCol !== null) {
+            const bounceLbl = coordLabel(plan.bounceRow, plan.bounceCol);
+            animateUnitAlongPath(attacker.id, [{ row: attacker.row, col: attacker.col }, { row: plan.bounceRow, col: plan.bounceCol }], 0.2, () => {
+              pushLog(`${attacker.name} was forced back to ${bounceLbl} opposite the Tile Stone!`);
+              refreshReachable();
+              syncUI();
+            });
+            return;
+          }
+          refreshReachable();
+          syncUI();
+          return;
+        }
+      }
       const blk = calcReactionBlockPower(defCard, defender);
       const chip = Math.max(0, atkDmg - blk);
       pushLog(`Brace for Impact (${formatPrb(calc.prb)}, d8: ${rollSummary}) BLOCKED ${blk} DMG!`);
@@ -6128,12 +6314,28 @@
       }
 
       if (succeeded && defCard.reactionKind === "BLOCK") {
-        const blk = calcReactionBlockPower(defCard, defender);
-        const chip = Math.max(0, atkDmg - blk);
         outEl.className = "clash-outcome success";
-        outEl.textContent = chip > 0
-          ? `BLOCK SUCCESS! ${defCard.name} blocks ${blk} DMG — ${defender.name} takes ${chip} chip DMG!`
-          : `BLOCK SUCCESS! ${defCard.name} (${blk} Power) completely negates ${atkCard.name} (${atkDmg} DMG)!`;
+        if (defCard.id === "tile_stone") {
+          const plan = pa.clash.stonePlan || getTileStoneReactionPlan(pa, defender);
+          if (plan && plan.usable) {
+            const stHp = calcTileStoneHp(defender, tileAt(plan.placeRow, plan.placeCol) === "metal");
+            const stDmg = atkCard.id === "solar_palm" ? 0 : atkDmg;
+            const remHp = Math.max(0, stHp - stDmg);
+            const placeLbl = coordLabel(plan.placeRow, plan.placeCol);
+            const bounceTxt = plan.mode === "lunge" ? ` & forces ${attacker.name} back to ${coordLabel(plan.bounceRow, plan.bounceCol)}` : "";
+            outEl.textContent = remHp > 0
+              ? `BLOCK SUCCESS! Tile Stone placed at ${placeLbl} absorbs ${atkCard.name} (${remHp}/${stHp} HP left, 0 DMG to ${defender.name})${bounceTxt}!`
+              : `BLOCK SUCCESS! Tile Stone placed at ${placeLbl} absorbs ${atkCard.name} and shatters (0 overflow DMG to ${defender.name})${bounceTxt}!`;
+          } else {
+            outEl.textContent = `BLOCK SUCCESS! Tile Stone completely blocks ${atkCard.name} (0 DMG to ${defender.name})!`;
+          }
+        } else {
+          const blk = calcReactionBlockPower(defCard, defender);
+          const chip = Math.max(0, atkDmg - blk);
+          outEl.textContent = chip > 0
+            ? `BLOCK SUCCESS! ${defCard.name} blocks ${blk} DMG — ${defender.name} takes ${chip} chip DMG!`
+            : `BLOCK SUCCESS! ${defCard.name} (${blk} Power) completely negates ${atkCard.name} (${atkDmg} DMG)!`;
+        }
       } else if (succeeded && defCard.reactionKind === "COUNTER") {
         const defDmg = calcCardDamage(defCard, defender, false);
         outEl.className = "clash-outcome success";
@@ -10626,6 +10828,9 @@
             defenderId: state.pendingAttack.defenderId,
             atkCardId: state.pendingAttack.atkCardId,
             isShot: !!state.pendingAttack.isShot,
+            isLunge: !!state.pendingAttack.isLunge,
+            lungedFrom: state.pendingAttack.lungedFrom ? { ...state.pendingAttack.lungedFrom } : null,
+            lungePath: Array.isArray(state.pendingAttack.lungePath) ? state.pendingAttack.lungePath.map((p) => ({ row: p.row, col: p.col })) : null,
             pulledFrom: state.pendingAttack.pulledFrom ? { ...state.pendingAttack.pulledFrom } : null,
             phase: state.pendingAttack.phase === "clash" ? "clash" : "choose",
             defCardId: state.pendingAttack.defCardId || null,
