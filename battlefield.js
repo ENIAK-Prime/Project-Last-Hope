@@ -684,7 +684,7 @@
     cracked:  { label: "Cracked Tile",    short: "Cracked" },
     void:     { label: "Void Space",      short: "Void" },
     metal:    { label: "Reinforced Tile", short: "Reinforced" },
-    cloud:    { label: "Cloud Tile",      short: "Cloud" },
+    cloud:    { label: "Cloud Space",     short: "Cloud" },
     ocean:    { label: "Ocean Space",     short: "Ocean" },
     ice:      { label: "Ice Tile",        short: "Ice" },
     thin_ice: { label: "Thin Ice Tile",   short: "Thin Ice" },
@@ -709,14 +709,14 @@
   const TILE_DESCRIPTIONS = {
     concrete: "When destroyed, becomes a Cracked Tile.",
     cracked:  "If a player starts their turn on this tile, it begins crumbling and becomes a Void Space after 2 rounds.",
-    void:     "Walkable, but ending your turn here deals Abyss damage (90 at 1 STR, +45 per additional STR). Only moving and downloading are allowed while standing on a Void Space.",
+    void:     "Walkable, but ending your turn here deals Abyss damage (90 at 1 STR, +45 per additional STR). Only moving and downloading are allowed while standing on a Void Space. Tile Stones cannot be created here — pushing one into a Void Space fills and transforms it into the tile type the stone mimics!",
     metal:    "While standing on a Reinforced Tile: BLOCK reactions gain +2 PRB; pre-emptive defense gains +50 Defense Power (replaces existing barrier); placing a Tile Stone from or onto here grants +100 HP.",
-    cloud:    "To be announced.",
+    cloud:    "Structures (like Tile Stone) cannot be created here. If pushed or pulled onto a Cloud Space, they fall through and vanish!",
     ocean:    "MBL -1 on turn start.",
     ice:      "MBL -1 on turn start. End turn here and slide over 1 space!",
     thin_ice: "End turn here and slide over 1 space! If a player starts their turn on this tile, it begins crumbling and becomes an Ocean Space after 2 rounds.",
     bounce:   "To be announced.",
-    mist:     "While standing in a Fog Space: DODGE reactions gain +2 PRB. Using a Movement card as a normal action creates an Illusory Copy in Hand (lasts until used; vanishes instead of going to Discard).",
+    mist:     "While standing in a Fog Space: DODGE reactions gain +2 PRB. Using a Movement card as a normal action creates an Illusory Copy in Hand (lasts until used; vanishes instead of going to Discard). Structures standing here become INTANGIBLE (semi-transparent; lose MASSIVE, don't obstruct movement, attacks, or LOS, but can still be PUSHED/PULLED with Solar Palm).",
     earth:    "To be announced.",
     ash:      "To be announced.",
     sand:     "To be announced.",
@@ -879,7 +879,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v74";
+  const BUILD_VERSION = "v75";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
@@ -1104,9 +1104,27 @@
     return null;
   }
 
+  function isStructureObject(obj) {
+    return Boolean(obj && obj.kind === "tile_stone");
+  }
+
+  function isObjectIntangible(obj) {
+    return Boolean(obj && isStructureObject(obj) && tileAt(obj.row, obj.col) === "mist");
+  }
+
+  function isObjectMassive(obj) {
+    return Boolean(obj && obj.massive && !isObjectIntangible(obj));
+  }
+
+  function canCreateTileStoneOn(row, col) {
+    if (row < 0 || row >= GRID_SIZE || col < 0 || col >= GRID_SIZE) return false;
+    const t = tileAt(row, col);
+    return t !== "void" && t !== "cloud";
+  }
+
   function isMassiveAt(row, col, ignoreId = null) {
     const o = objectAt(row, col, ignoreId);
-    return Boolean(o && o.massive);
+    return isObjectMassive(o);
   }
 
   function isEntityHeavy(unit) {
@@ -1156,7 +1174,7 @@
     }
     for (let i = 0; i < state.objects.length; i++) {
       const o = state.objects[i];
-      if (!o.massive || o.id === ignoreObjId) continue;
+      if (!isObjectMassive(o) || o.id === ignoreObjId) continue;
       if ((o.row === fromRow && o.col === fromCol) || (o.row === toRow && o.col === toCol)) continue;
       const cx = o.col + 0.5, cy = o.row + 0.5;
       if (segmentIntersectsAABB(x0, y0, x1, y1, cx - halfW, cy - halfW, cx + halfW, cy + halfW)) {
@@ -1173,7 +1191,7 @@
     if (!attacker) return { usable: false, reason: "The enemy is too close!" };
     const isOpenForStone = (r, c) =>
       r >= 0 && r < GRID_SIZE && c >= 0 && c < GRID_SIZE &&
-      tileAt(r, c) !== "void" && !isMassiveAt(r, c) && unitsAt(r, c).length === 0;
+      canCreateTileStoneOn(r, c) && tileAt(r, c) !== "mist" && !objectAt(r, c) && unitsAt(r, c).length === 0;
 
     if (pa.isShot) {
       if (Math.max(Math.abs(attacker.row - defender.row), Math.abs(attacker.col - defender.col)) <= 1) {
@@ -1234,6 +1252,12 @@
       if (isOpenForStone(placeR, placeC) && canBounce) {
         return { usable: true, mode: "lunge", placeRow: placeR, placeCol: placeC, bounceRow: bounceR, bounceCol: bounceC };
       }
+      if (placeR >= 0 && placeR < GRID_SIZE && placeC >= 0 && placeC < GRID_SIZE) {
+        const pt = tileAt(placeR, placeC);
+        if (pt === "void") return { usable: false, reason: "Cannot create on Void Space!" };
+        if (pt === "cloud") return { usable: false, reason: "Cannot create on Cloud Space!" };
+        if (pt === "mist") return { usable: false, reason: "Cannot block on Fog Space (Intangible)!" };
+      }
       return { usable: false, reason: "No open space to block Lunge!" };
     }
 
@@ -1246,10 +1270,9 @@
       for (let dc = -1; dc <= 1; dc++) {
         if (dr === 0 && dc === 0) continue;
         const nr = user.row + dr, nc = user.col + dc;
-        if (nr < 0 || nr >= GRID_SIZE || nc < 0 || nc >= GRID_SIZE) continue;
-        if (tileAt(nr, nc) === "void") continue;
+        if (!canCreateTileStoneOn(nr, nc)) continue;
         if (unitsAt(nr, nc).length > 0) continue;
-        if (isMassiveAt(nr, nc)) continue;
+        if (objectAt(nr, nc)) continue;
         out.push({ row: nr, col: nc });
       }
     }
@@ -1483,18 +1506,19 @@
     return { canHit: false, isLunge: false, costHalf: Infinity, path: null };
   }
 
-  // Melee / Palm reach to a MASSIVE object (must stand adjacent, or lunge <= lungeHalf to an adjacent tile)
+  // Melee / Palm reach to a Tile Stone (adjacent, or same-space if INTANGIBLE; or lunge <= lungeHalf)
   function getMeleeStrikeInfoForObject(attacker, obj, card) {
+    const intangible = isObjectIntangible(obj);
     const dr = Math.abs(attacker.row - obj.row);
     const dc = Math.abs(attacker.col - obj.col);
-    if (Math.max(dr, dc) === 1) {
+    if ((intangible && dr === 0 && dc === 0) || Math.max(dr, dc) === 1) {
       return { canHit: true, isLunge: false, costHalf: 0, path: null, standRow: attacker.row, standCol: attacker.col };
     }
     if (card.lungeHalf > 0) {
       let best = null;
       for (let r = obj.row - 1; r <= obj.row + 1; r++) {
         for (let c = obj.col - 1; c <= obj.col + 1; c++) {
-          if (r === obj.row && c === obj.col) continue;
+          if (!intangible && r === obj.row && c === obj.col) continue;
           if (r < 0 || r >= GRID_SIZE || c < 0 || c >= GRID_SIZE) continue;
           if (isMassiveAt(r, c)) continue;
           const p = findLungePath(attacker, { row: r, col: c }, card.lungeHalf);
@@ -1508,12 +1532,16 @@
     return { canHit: false, isLunge: false, costHalf: Infinity, path: null };
   }
 
-  // Solar Palm PULL (Reel) eligibility on a Tile Stone (within 2px, not already adjacent, clear LOS)
+  // Solar Palm PULL (Reel) eligibility on a Tile Stone (within 2px, clear LOS; adjacent allowed if user is on Fog/Cloud)
   function getPalmPullInfoForObject(user, obj) {
     const distHalf = calcGridDistHalf(user.row, user.col, obj.row, obj.col);
-    if (distHalf > 4) return null;
-    if (Math.max(Math.abs(user.row - obj.row), Math.abs(user.col - obj.col)) <= 1) return null;
+    if (distHalf === 0 || distHalf > 4) return null;
     if (!hasLineOfSight(user.row, user.col, obj.row, obj.col, obj.id)) return null;
+    if (Math.max(Math.abs(user.row - obj.row), Math.abs(user.col - obj.col)) <= 1) {
+      const userTile = tileAt(user.row, user.col);
+      if (userTile !== "mist" && userTile !== "cloud") return null;
+      return { distHalf, landRow: user.row, landCol: user.col, dr: user.row - obj.row, dc: user.col - obj.col };
+    }
     const stepR = Math.sign(obj.row - user.row);
     const stepC = Math.sign(obj.col - user.col);
     const landR = user.row + stepR;
@@ -1529,16 +1557,19 @@
     const isShotOnly = copyKind === "shot_only";
     const out = [];
     state.objects.forEach((obj) => {
+      const intangible = isObjectIntangible(obj);
+      // INTANGIBLE Structures cannot be hit/blocked by normal attacks — only Solar Palm can PUSH/PULL them!
+      if (intangible && card.id !== "solar_palm") return;
       if (card.kind === "shot" || isShotOnly) {
         if (hasLineOfSight(user.row, user.col, obj.row, obj.col, obj.id)) {
-          out.push({ obj, asShot: true, strike: null, pullInfo: null });
+          out.push({ obj, asShot: true, strike: null, pullInfo: null, intangible });
         }
       } else if (card.kind === "melee") {
         const strike = getMeleeStrikeInfoForObject(user, obj, card);
         const pullInfo = card.canPull ? getPalmPullInfoForObject(user, obj) : null;
-        const asThrow = !isMeleeOnly && !strike.canHit && Boolean(card.throwable) && hasLineOfSight(user.row, user.col, obj.row, obj.col, obj.id);
+        const asThrow = !intangible && !isMeleeOnly && !strike.canHit && Boolean(card.throwable) && hasLineOfSight(user.row, user.col, obj.row, obj.col, obj.id);
         if (strike.canHit || pullInfo || asThrow) {
-          out.push({ obj, asShot: asThrow, strike, pullInfo });
+          out.push({ obj, asShot: asThrow, strike, pullInfo, intangible });
         }
       }
     });
@@ -3418,7 +3449,9 @@
   // Custom 36x36 Pixel-Art Tile Stone Face: Concrete Tile slab with 4 tetrahedral Half-Space corner caps
   // Sized 36x36 inside each 48x48 tile so the underlying tile edges stay visible & pixel density matches 1:1!
   const TILE_STONE_SZ = 36;
-  function bakeTileStoneFace(shadeShift = 0, damaged = false) {
+  const tileStoneFaceCache = {};
+
+  function bakeTileStoneFace(mimicTile = "concrete", shadeShift = 0, damaged = false) {
     const S = TILE_STONE_SZ;
     const c = makeCanvas(S, S), ctx = c.getContext("2d"), img = ctx.createImageData(S, S), d = img.data;
     const mid = (S - 1) / 2; // 17.5
@@ -3436,6 +3469,15 @@
     const crackDk = hexToRgb("#181b21");
     const crackMid = hexToRgb("#343840");
 
+    // Sample the static (frame 0, non-animated) sprite of the mimicked tile type
+    const safeType = (mimicTile && mimicTile !== "void" && mimicTile !== "cloud" && TILE_META[mimicTile]) ? mimicTile : "concrete";
+    const srcCanvas = getTileSprite(safeType, ZERO_IDX);
+    const srcW = srcCanvas.width || CELL;
+    const srcH = srcCanvas.height || CELL;
+    const srcData = srcCanvas.getContext("2d").getImageData(0, 0, srcW, srcH).data;
+    const faceMul = Math.max(0.54, 1 + shadeShift * 1.38);
+    const baseSlate = [18, 23, 33];
+
     for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
       // Crisp 1px outer cube border
       if (x === 0 || y === 0 || x === S - 1 || y === S - 1) {
@@ -3446,17 +3488,14 @@
       const adx = Math.abs(dx), ady = Math.abs(dy);
       const od = adx + ady;
 
-      // 4 Tetrahedral Half-Space corner caps (triangles outside octagonal concrete core)
+      // 4 Tetrahedral Half-Space corner caps (triangles outside octagonal core)
       if (od > octLim) {
-        const cornerDist = (S - 2 - adx) + (S - 2 - ady); // 0 at very corner, grows inward toward diagonal miter
         const onMiter = od <= octLim + 1.25;
         const onOuterRim = x === 1 || y === 1 || x === S - 2 || y === S - 2;
         const isTLCorner = dx < 0 && dy < 0;
         const isBRCorner = dx > 0 && dy > 0;
-        // Faceted tetrahedral bevel crease running from the outer cube corner straight inward
         const onTetraRidge = Math.abs(adx - ady) <= 0.75;
         const upperFacet = adx < ady ? (dy < 0) : (dx < 0);
-        // Tiny metallic rivet near the heart of each tetrahedral corner
         const nearRivet = Math.hypot(adx - 14.0, ady - 14.0) <= 1.25;
 
         let col;
@@ -3471,7 +3510,6 @@
         } else {
           col = upperFacet ? (isTLCorner ? hsLt : hsMid) : (isBRCorner ? hsLo : hsDk);
         }
-        // Subtle machined corner micro-grain
         if (!onMiter && !nearRivet && hash2D(x, y, 71) > 0.88) {
           col = col.map((v) => Math.max(0, Math.min(255, v + 8)));
         }
@@ -3479,25 +3517,30 @@
         continue;
       }
 
-      // Inner octagonal Concrete Tile surface (matching Expansion Plaza Concrete palette & pixel density 1:1)
-      const qx = x < S / 2 ? 0 : 1, qy = y < S / 2 ? 0 : 1;
-      const qShift = (qx === 0 && qy === 0) ? 0.04 : (qx === 1 && qy === 1) ? -0.04 : (qx === 1 ? 0.015 : -0.015);
-      const brush = (y & 1) ? 0.018 : -0.015;
-      const seed = 41 + qx * 7 + qy * 13;
-      const mottle = (smoothNoise2D(x, y, 7.5, seed) - 0.5) * 0.16;
-      const fine = (hash2D(x, y, seed + 29) - 0.5) * 0.095;
-      const pore = hash2D(x, y, seed + 67) < 0.028 ? -0.13 : (hash2D(x, y, seed + 83) > 0.974 ? 0.09 : 0);
-      const dirLight = ((mid - x) + (mid - y)) * 0.0038;
-      let v = 0.60 + shadeShift + mottle + fine + pore + dirLight + qShift + brush;
+      // Inner octagonal surface mimicking the static tile texture 1:1
+      const sx = Math.max(2, Math.min(srcW - 3, Math.round(2 + ((x - 1) / (S - 3)) * (srcW - 5))));
+      const sy = Math.max(2, Math.min(srcH - 3, Math.round(2 + ((y - 1) / (S - 3)) * (srcH - 5))));
+      const si = (sy * srcW + sx) * 4;
+      const sa = srcData[si + 3] / 255;
+      let r = srcData[si] * sa + baseSlate[0] * (1 - sa);
+      let g = srcData[si + 1] * sa + baseSlate[1] * (1 - sa);
+      let b = srcData[si + 2] * sa + baseSlate[2] * (1 - sa);
+
+      const dirLift = ((mid - x) + (mid - y)) * 0.42;
+      r = r * faceMul + dirLift;
+      g = g * faceMul + dirLift;
+      b = b * faceMul + dirLift;
 
       const onOctRimTL = (x === 1 || y === 1 || (od >= octLim - 1.15 && dx + dy < 0));
       const onOctRimBR = (x === S - 2 || y === S - 2 || (od >= octLim - 1.15 && dx + dy >= 0));
-      let rgb;
-      if (onOctRimTL) rgb = concreteShadeRgb(0.91 + shadeShift);
-      else if (onOctRimBR) rgb = concreteShadeRgb(0.24 + shadeShift);
-      else if (x === 17 || y === 17) rgb = concreteShadeRgb(0.18 + shadeShift);
-      else if (x === 18 || y === 18) rgb = concreteShadeRgb(0.84 + shadeShift);
-      else rgb = concreteShadeRgb(v);
+      if (onOctRimTL) { r += 24; g += 24; b += 24; }
+      else if (onOctRimBR) { r -= 30; g -= 30; b -= 30; }
+
+      let rgb = [
+        Math.max(0, Math.min(255, Math.round(r))),
+        Math.max(0, Math.min(255, Math.round(g))),
+        Math.max(0, Math.min(255, Math.round(b)))
+      ];
 
       // Structural damage cracks when Tile Stone is below 50% HP
       if (damaged) {
@@ -3515,17 +3558,27 @@
     return c;
   }
 
+  function getTileStoneFaces(mimicTile = "concrete") {
+    const key = (mimicTile && mimicTile !== "void" && mimicTile !== "cloud" && TILE_META[mimicTile]) ? mimicTile : "concrete";
+    if (!tileStoneFaceCache[key]) {
+      tileStoneFaceCache[key] = {
+        top: bakeTileStoneFace(key, 0.03, false),
+        front: bakeTileStoneFace(key, -0.14, false),
+        side: bakeTileStoneFace(key, -0.26, false),
+        topDmg: bakeTileStoneFace(key, 0.03, true),
+        frontDmg: bakeTileStoneFace(key, -0.14, true),
+        sideDmg: bakeTileStoneFace(key, -0.26, true)
+      };
+    }
+    return tileStoneFaceCache[key];
+  }
+
+  const ZERO_IDX = { lava: 0, coal: 0, circuit: 0, magnet: 0, ocean: 0, mist: 0, fan: 0, dark: 0, cloud: 0, sand: 0, earth: 0 };
+
   const sprites = {
     boardFrame: bakeBoardFrame(),
     concrete: bakeConcreteTile(),
-    tileStone: {
-      top: bakeTileStoneFace(0.03, false),
-      front: bakeTileStoneFace(-0.14, false),
-      side: bakeTileStoneFace(-0.26, false),
-      topDmg: bakeTileStoneFace(0.03, true),
-      frontDmg: bakeTileStoneFace(-0.14, true),
-      sideDmg: bakeTileStoneFace(-0.26, true)
-    },
+    tileStone: null,
     cracked: bakeCrackedTile(false),
     crackedCrumbling: bakeCrackedTile(true),
     voidTile: bakeVoidTile(),
@@ -3585,6 +3638,8 @@
     if (type === "glass") return sprites.glass;
     return sprites.concrete;
   }
+
+  sprites.tileStone = getTileStoneFaces("concrete");
 
   // ---------------------------------------------------------------------------
   // Turn, Movement, Magnet Pull & Battle Card Combat
@@ -4255,13 +4310,37 @@
     const stonePath = [{ row: curR, col: curC }];
     let heavyBlocker = null;
     let impact = null;
+    let fallOutcome = null; // { kind: "void" | "cloud", row, col }
 
     for (let s = 1; s <= steps; s++) {
       const nr = curR + dr;
       const nc = curC + dc;
       if (nr < 0 || nr >= GRID_SIZE || nc < 0 || nc >= GRID_SIZE) break;
+
+      const nextTile = tileAt(nr, nc);
+
+      // Void Space: Tile Stone vanishes & transforms the hole into the tile type it mimics!
+      // Cloud Space: Structure falls straight through and vanishes (does not transform the space).
+      if (nextTile === "void" || nextTile === "cloud") {
+        curR = nr;
+        curC = nc;
+        stonePath.push({ row: curR, col: curC });
+        fallOutcome = { kind: nextTile, row: nr, col: nc };
+        break;
+      }
+
       const hitUnits = unitsAt(nr, nc);
       const hitObj = objectAt(nr, nc, stone.id);
+
+      // Fog Space: Structure becomes INTANGIBLE while in the space (coexists with players, no crush / HEAVY stop)
+      if (nextTile === "mist") {
+        if (hitObj && s === steps) break;
+        curR = nr;
+        curC = nc;
+        stonePath.push({ row: curR, col: curC });
+        continue;
+      }
+
       const heavyUnit = hitUnits.find((u) => isEntityHeavy(u));
       if (heavyUnit || isObjectHeavy(hitObj)) {
         heavyBlocker = heavyUnit || hitObj;
@@ -4285,6 +4364,34 @@
     const fromLabel = coordLabel(startRow, startCol);
     const finishSlide = () => {
       const toLabel = coordLabel(stone.row, stone.col);
+
+      if (fallOutcome && fallOutcome.kind === "void") {
+        const mimic = stone.mimicTile || "concrete";
+        const mimicLabel = (TILE_META[mimic] && TILE_META[mimic].label) || "Concrete Tile";
+        const mimicShort = (TILE_META[mimic] && TILE_META[mimic].short) || "Tile";
+        const holeLbl = coordLabel(fallOutcome.row, fallOutcome.col);
+        state.objects = state.objects.filter((o) => o.id !== stone.id);
+        state.grid[fallOutcome.row][fallOutcome.col] = mimic;
+        state.crumbleTimers.delete(tileKey(fallOutcome.row, fallOutcome.col));
+        state.hitFx = { row: fallOutcome.row, col: fallOutcome.col, text: `FILLED → ${mimicShort.toUpperCase()}`, fxType: "block", framesLeft: 50, maxFrames: 50 };
+        pushLog(`${pusher.name} ${verb} Tile Stone (${fromLabel} → ${holeLbl}) into a Void Space — it vanished and transformed the hole into a ${mimicLabel}!`);
+        state.inspectedTile = { row: fallOutcome.row, col: fallOutcome.col };
+        refreshReachable();
+        syncUI();
+        return;
+      }
+
+      if (fallOutcome && fallOutcome.kind === "cloud") {
+        const cloudLbl = coordLabel(fallOutcome.row, fallOutcome.col);
+        state.objects = state.objects.filter((o) => o.id !== stone.id);
+        state.hitFx = { row: fallOutcome.row, col: fallOutcome.col, text: "FELL THROUGH!", fxType: "dodge", framesLeft: 48, maxFrames: 48 };
+        pushLog(`${pusher.name} ${verb} Tile Stone (${fromLabel} → ${cloudLbl}) onto a Cloud Space — it fell through and vanished!`);
+        state.inspectedTile = { row: fallOutcome.row, col: fallOutcome.col };
+        refreshReachable();
+        syncUI();
+        return;
+      }
+
       if (heavyBlocker) {
         state.hitFx = { row: heavyBlocker.row, col: heavyBlocker.col, text: "HEAVY! BLOCKED", fxType: "block", framesLeft: 48, maxFrames: 48 };
         pushLog(`${pusher.name} ${verb} Tile Stone (${fromLabel} → ${toLabel}), stopped right before ${heavyBlocker.name} (HEAVY)!`);
@@ -4302,11 +4409,27 @@
           if (impact.obj.hp <= 0) {
             state.objects = state.objects.filter((o) => o.id !== impact.obj.id);
             pushLog(`Tile Stone at ${coordLabel(impact.row, impact.col)} took ${crushDmg} collision DMG and SHATTERED!`);
-          } else if (impact.displaceTo && !isMassiveAt(impact.displaceTo.row, impact.displaceTo.col, impact.obj.id) && unitsAt(impact.displaceTo.row, impact.displaceTo.col).length === 0) {
+          } else if (impact.displaceTo) {
+            const dispTile = tileAt(impact.displaceTo.row, impact.displaceTo.col);
             const oldLbl = coordLabel(impact.obj.row, impact.obj.col);
-            impact.obj.row = impact.displaceTo.row;
-            impact.obj.col = impact.displaceTo.col;
-            pushLog(`Tile Stone at ${oldLbl} was shoved → ${coordLabel(impact.obj.row, impact.obj.col)} and took ${crushDmg} DMG (${impact.obj.hp}/${impact.obj.maxHp} HP)!`);
+            const dispLbl = coordLabel(impact.displaceTo.row, impact.displaceTo.col);
+            if (dispTile === "void") {
+              const dMimic = impact.obj.mimicTile || "concrete";
+              const dLabel = (TILE_META[dMimic] && TILE_META[dMimic].label) || "Concrete Tile";
+              state.objects = state.objects.filter((o) => o.id !== impact.obj.id);
+              state.grid[impact.displaceTo.row][impact.displaceTo.col] = dMimic;
+              state.crumbleTimers.delete(tileKey(impact.displaceTo.row, impact.displaceTo.col));
+              pushLog(`Tile Stone at ${oldLbl} was shoved into Void Space ${dispLbl}, vanished, and transformed it into a ${dLabel}!`);
+            } else if (dispTile === "cloud") {
+              state.objects = state.objects.filter((o) => o.id !== impact.obj.id);
+              pushLog(`Tile Stone at ${oldLbl} was shoved onto Cloud Space ${dispLbl} and fell through!`);
+            } else if (!objectAt(impact.displaceTo.row, impact.displaceTo.col, impact.obj.id) && (dispTile === "mist" || unitsAt(impact.displaceTo.row, impact.displaceTo.col).length === 0)) {
+              impact.obj.row = impact.displaceTo.row;
+              impact.obj.col = impact.displaceTo.col;
+              pushLog(`Tile Stone at ${oldLbl} was shoved → ${dispLbl} and took ${crushDmg} DMG (${impact.obj.hp}/${impact.obj.maxHp} HP)${dispTile === "mist" ? " (now INTANGIBLE)" : ""}!`);
+            } else {
+              pushLog(`Tile Stone at ${coordLabel(impact.row, impact.col)} took ${crushDmg} collision DMG (${impact.obj.hp}/${impact.obj.maxHp} HP)!`);
+            }
           } else {
             pushLog(`Tile Stone at ${coordLabel(impact.row, impact.col)} took ${crushDmg} collision DMG (${impact.obj.hp}/${impact.obj.maxHp} HP)!`);
           }
@@ -4328,8 +4451,9 @@
         return;
       }
 
-      state.hitFx = { row: stone.row, col: stone.col, text: verb === "pulled" ? "PULLED!" : "PUSHED!", fxType: "dodge", framesLeft: 40, maxFrames: 40 };
-      pushLog(`${pusher.name} ${verb} Tile Stone ${fromLabel} → ${toLabel} with Solar Palm!`);
+      const nowIntangible = isObjectIntangible(stone);
+      state.hitFx = { row: stone.row, col: stone.col, text: nowIntangible ? "INTANGIBLE!" : (verb === "pulled" ? "PULLED!" : "PUSHED!"), fxType: "dodge", framesLeft: 40, maxFrames: 40 };
+      pushLog(`${pusher.name} ${verb} Tile Stone ${fromLabel} → ${toLabel} with Solar Palm${nowIntangible ? " (now INTANGIBLE in Fog Space)" : ""}!`);
       state.inspectedTile = { row: stone.row, col: stone.col };
       refreshReachable();
       syncUI();
@@ -4423,7 +4547,8 @@
     state.tileStonePlaceActive = false;
     state.tileStonePlaceSrc = null;
 
-    const targetOnMetal = tileAt(row, col) === "metal";
+    const mimicTile = tileAt(row, col);
+    const targetOnMetal = mimicTile === "metal";
     const reinforcedBonus = isOnTileType(activeUnit, "metal") || targetOnMetal;
     const hp = calcTileStoneHp(activeUnit, targetOnMetal);
     const obj = {
@@ -4436,12 +4561,15 @@
       hp,
       maxHp: hp,
       massive: true,
-      reinforcedBonus
+      reinforcedBonus,
+      mimicTile
     };
     state.objects.push(obj);
-    state.hitFx = { row, col, text: `STONE ${hp}HP`, fxType: "block", framesLeft: 44, maxFrames: 44 };
+    const intangNote = mimicTile === "mist" ? " · INTANGIBLE" : "";
+    const mimicName = (TILE_META[mimicTile] && TILE_META[mimicTile].label) || "Concrete Tile";
+    state.hitFx = { row, col, text: mimicTile === "mist" ? `INTANG ${hp}HP` : `STONE ${hp}HP`, fxType: "block", framesLeft: 44, maxFrames: 44 };
     const via = formatAttackSourcePrefix(src);
-    pushLog(`${activeUnit.name} ${via}created a Tile Stone at ${coordLabel(row, col)} (${hp} HP${reinforcedBonus ? " · +100 Reinforced!" : ""})!`);
+    pushLog(`${activeUnit.name} ${via}created a Tile Stone (${mimicName}) at ${coordLabel(row, col)} (${hp} HP${reinforcedBonus ? " · +100 Reinforced!" : ""}${intangNote})!`);
     state.inspectedTile = { row, col };
     refreshReachable();
     syncUI();
@@ -4471,11 +4599,13 @@
     if (card.kind === "movement") return getCardinalNeighbors(unit.row, unit.col).length > 0;
     if (card.kind === "object") return getTileStonePlacementTiles(unit).length > 0;
     if (card.kind === "defense") return !state.hasAttackedThisTurn;
-    if (card.kind === "shot") return true;
-    if (card.kind === "melee") {
-      if (card.throwable) return true;
+    if (card.kind === "shot") {
       const target = state.units[opponentIdOf(unit.id)];
-      return getMeleeStrikeInfo(unit, target, card).canHit;
+      return getEnemyAttackInfo(unit, target, card).canHit || getAttackableObjectsForCard(unit, card).length > 0;
+    }
+    if (card.kind === "melee") {
+      const target = state.units[opponentIdOf(unit.id)];
+      return getEnemyAttackInfo(unit, target, card).canHit || getAttackableObjectsForCard(unit, card).length > 0;
     }
     return false;
   }
@@ -6101,7 +6231,8 @@
       if (defCard.id === "tile_stone") {
         const plan = pa.clash.stonePlan || getTileStoneReactionPlan(pa, defender);
         if (plan && plan.usable) {
-          const targetOnMetal = tileAt(plan.placeRow, plan.placeCol) === "metal";
+          const mimicTile = tileAt(plan.placeRow, plan.placeCol);
+          const targetOnMetal = mimicTile === "metal";
           const reinforcedBonus = isOnTileType(defender, "metal") || targetOnMetal;
           const stoneMaxHp = calcTileStoneHp(defender, targetOnMetal);
           const stoneDmg = atkCard.id === "solar_palm" ? 0 : atkDmg;
@@ -6119,7 +6250,8 @@
               hp: remHp,
               maxHp: stoneMaxHp,
               massive: true,
-              reinforcedBonus
+              reinforcedBonus,
+              mimicTile
             });
             state.hitFx = { row: plan.placeRow, col: plan.placeCol, text: `BLOCKED! ${remHp}HP`, fxType: "block", framesLeft: 48, maxFrames: 48 };
             pushLog(`Tile Stone (${formatPrb(calc.prb)}, d8: ${rollSummary}) BLOCKED ${atkCard.name} at ${placeLbl} (${remHp}/${stoneMaxHp} HP left${reinforcedBonus ? " · +100 Reinforced!" : ""}) — 0 DMG to ${defender.name}!`);
@@ -6759,14 +6891,23 @@
         state.modalMode = tc.src.kind === "quick_draw" ? "quick_draw" : tc.src.kind === "recall" ? "emergency_recall" : "hand";
         renderCardModal();
       });
+      const sameSpaceStone = tc.enemyInfo.canHit
+        ? tc.objTargets.find((ot) => ot.obj.row === target.row && ot.obj.col === target.col)
+        : null;
       const note = document.createElement("span");
-      note.textContent = `Choose your target for ${card.name}!`;
+      note.textContent = sameSpaceStone
+        ? `Multiple targets share ${coordLabel(target.row, target.col)} — choose whether to target ${target.name} or the Intangible Tile Stone!`
+        : `Choose your target for ${card.name}!`;
       dlBanner.appendChild(backBtn);
       dlBanner.appendChild(note);
 
-      titleEl.textContent = `${card.name} — Select Target`;
+      titleEl.textContent = sameSpaceStone
+        ? `${card.name} — Choose Target in ${coordLabel(target.row, target.col)}`
+        : `${card.name} — Select Target`;
       subEl.textContent = card.id === "solar_palm"
-        ? "Solar Palm deals 0 DMG to Tile Stones and lets you PUSH or PULL them!"
+        ? (sameSpaceStone
+            ? `${target.name} and an Intangible Tile Stone share ${coordLabel(target.row, target.col)}! Pick which target to strike, PUSH, or PULL.`
+            : "Solar Palm deals 0 DMG to Tile Stones and lets you PUSH or PULL them!")
         : "Target your opponent (requires Line of Sight for Shots) or attack a Tile Stone to chip/shatter it.";
       grid.className = "deck-cards";
 
@@ -6844,16 +6985,21 @@
       tc.objTargets.forEach((ot) => {
         const stone = ot.obj;
         const lbl = coordLabel(stone.row, stone.col);
+        const intang = isObjectIntangible(stone);
+        const mimicName = (TILE_META[stone.mimicTile || "concrete"] && TILE_META[stone.mimicTile || "concrete"].label) || "Concrete Tile";
+        const statePill = intang
+          ? `<span class="card-tag-pill tag-intangible">INTANGIBLE</span>`
+          : `<span class="card-tag-pill tag-massive">MASSIVE</span>`;
         if (card.id === "solar_palm") {
           if (ot.strike && ot.strike.canHit) {
             const pushBtn = document.createElement("button");
             pushBtn.type = "button";
             pushBtn.className = "battle-card card-object";
             pushBtn.innerHTML = `
-              <div class="card-tags-row"><span class="card-tag-pill tag-push">PUSH</span><span class="card-tag-pill tag-massive">MASSIVE</span></div>
-              <span class="card-name">Push Tile Stone (${lbl})</span>
-              <span class="card-dmg-stat object">${stone.hp}/${stone.maxHp} HP · 0 DMG</span>
-              <span class="card-desc">Shove this Tile Stone up to 2px! Deals ${stone.hp} DMG to non-HEAVY targets it slams into.</span>
+              <div class="card-tags-row"><span class="card-tag-pill tag-push">PUSH</span>${statePill}</div>
+              <span class="card-name">Push ${intang ? "Intangible " : ""}Tile Stone (${lbl})</span>
+              <span class="card-dmg-stat object">${stone.hp}/${stone.maxHp} HP · ${mimicName}</span>
+              <span class="card-desc">Shove this Tile Stone up to 2px (0 DMG)! ${intang ? "Becomes solid off Fog; fills Void Spaces or falls through Cloud Spaces." : `Deals ${stone.hp} DMG to non-HEAVY targets it slams into.`}</span>
               <span class="card-cta" style="color:#fed7aa">▶ PUSH TILE STONE</span>
             `;
             pushBtn.addEventListener("click", () => {
@@ -6869,10 +7015,10 @@
             pullBtn.className = "battle-card card-object";
             pullBtn.style.borderColor = "rgba(232, 121, 249, 0.65)";
             pullBtn.innerHTML = `
-              <div class="card-tags-row"><span class="card-tag-pill tag-pull">PULL</span><span class="card-tag-pill tag-massive">MASSIVE</span></div>
-              <span class="card-name">Pull Tile Stone (${lbl})</span>
-              <span class="card-dmg-stat object">${stone.hp}/${stone.maxHp} HP · 0 DMG</span>
-              <span class="card-desc">Reel this Tile Stone to ${coordLabel(ot.pullInfo.landRow, ot.pullInfo.landCol)} in front of you!</span>
+              <div class="card-tags-row"><span class="card-tag-pill tag-pull">PULL</span>${statePill}</div>
+              <span class="card-name">Pull ${intang ? "Intangible " : ""}Tile Stone (${lbl})</span>
+              <span class="card-dmg-stat object">${stone.hp}/${stone.maxHp} HP · ${mimicName}</span>
+              <span class="card-desc">Reel this Tile Stone to ${coordLabel(ot.pullInfo.landRow, ot.pullInfo.landCol)} (0 DMG)!</span>
               <span class="card-cta" style="color:#f5d0fe">▶ PULL TILE STONE</span>
             `;
             pullBtn.addEventListener("click", () => {
@@ -6888,10 +7034,10 @@
           oBtn.type = "button";
           oBtn.className = "battle-card card-object";
           oBtn.innerHTML = `
-            <div class="card-tags-row"><span class="card-tag-pill tag-object">STRUCTURE</span><span class="card-tag-pill tag-massive">MASSIVE</span></div>
+            <div class="card-tags-row"><span class="card-tag-pill tag-object">STRUCTURE</span>${statePill}</div>
             <span class="card-name">Tile Stone (${lbl})</span>
             <span class="card-dmg-stat object">${stone.hp}/${stone.maxHp} HP · -${dmg} DMG</span>
-            <span class="card-desc">${dmg >= stone.hp ? "Destroys this Tile Stone immediately!" : `Reduces Tile Stone to ${stone.hp - dmg}/${stone.maxHp} HP.`}</span>
+            <span class="card-desc">${dmg >= stone.hp ? "Destroys this Tile Stone immediately!" : `Reduces Tile Stone to ${stone.hp - dmg}/${stone.maxHp} HP.`} (Mimics ${mimicName})</span>
             <span class="card-cta">▶ ${ot.asShot ? "SHOOT" : "STRIKE"} TILE STONE</span>
           `;
           oBtn.addEventListener("click", () => {
@@ -8082,7 +8228,7 @@
 
       const onHover = (e) => showCustomTileTooltip(
         "Tile Stone (STRUCTURE · MASSIVE)",
-        "Click an open space to place a Tile Stone (200 HP, or 300 HP on a Reinforced Tile). Click an existing Tile Stone to remove it.",
+        "Click an open space (except Void or Cloud Space) to place a Tile Stone mimicking that tile's surface (200 HP, or 300 HP on Reinforced; INTANGIBLE on Fog Space). Click an existing Tile Stone to remove it.",
         e.clientX, e.clientY
       );
       btn.addEventListener("mouseenter", onHover);
@@ -8108,16 +8254,17 @@
       syncUI();
       return;
     }
-    if (tileAt(hit.row, hit.col) === "void") {
-      pushLog(`[Admin] Cannot place Tile Stone on a Void Space (${coordLabel(hit.row, hit.col)}).`);
+    const tType = tileAt(hit.row, hit.col);
+    if (!canCreateTileStoneOn(hit.row, hit.col)) {
+      pushLog(`[Admin] Cannot place Tile Stone on a ${TILE_META[tType].label} (${coordLabel(hit.row, hit.col)}).`);
       return;
     }
-    if (unitsAt(hit.row, hit.col).length > 0) {
+    if (tType !== "mist" && unitsAt(hit.row, hit.col).length > 0) {
       pushLog(`[Admin] Space ${coordLabel(hit.row, hit.col)} is occupied by a player.`);
       return;
     }
     if (state.objectBrush === "tile_stone") {
-      const onMetal = tileAt(hit.row, hit.col) === "metal";
+      const onMetal = tType === "metal";
       const hp = 200 + (onMetal ? 100 : 0);
       state.objects.push({
         id: `obj_${++state.objSeq}`,
@@ -8129,10 +8276,12 @@
         hp,
         maxHp: hp,
         massive: true,
-        reinforcedBonus: onMetal
+        reinforcedBonus: onMetal,
+        mimicTile: tType
       });
-      state.hitFx = { row: hit.row, col: hit.col, text: `STONE ${hp}HP`, fxType: "block", framesLeft: 36, maxFrames: 36 };
-      pushLog(`[Admin] Placed Tile Stone at ${coordLabel(hit.row, hit.col)} (${hp} HP${onMetal ? " · +100 Reinforced!" : ""}).`);
+      const mimicName = (TILE_META[tType] && TILE_META[tType].label) || "Concrete Tile";
+      state.hitFx = { row: hit.row, col: hit.col, text: tType === "mist" ? `INTANG ${hp}HP` : `STONE ${hp}HP`, fxType: "block", framesLeft: 36, maxFrames: 36 };
+      pushLog(`[Admin] Placed Tile Stone (${mimicName}) at ${coordLabel(hit.row, hit.col)} (${hp} HP${onMetal ? " · +100 Reinforced!" : ""}${tType === "mist" ? " · INTANGIBLE" : ""}).`);
       state.inspectedTile = { row: hit.row, col: hit.col };
       refreshReachable();
       syncUI();
@@ -8901,16 +9050,22 @@
       const z0 = zFloor + 0.15;
       const z1 = z0 + cubeH;
       const isDmg = obj.hp < obj.maxHp * 0.5;
-      const topImg = isDmg ? sprites.tileStone.topDmg : sprites.tileStone.top;
-      const frontImg = isDmg ? sprites.tileStone.frontDmg : sprites.tileStone.front;
-      const sideImg = isDmg ? sprites.tileStone.sideDmg : sprites.tileStone.side;
+      const intangible = isObjectIntangible(obj);
+      const faces = getTileStoneFaces(obj.mimicTile || "concrete");
+      const topImg = isDmg ? faces.topDmg : faces.top;
+      const frontImg = isDmg ? faces.frontDmg : faces.front;
+      const sideImg = isDmg ? faces.sideDmg : faces.side;
+      const edgeStroke = intangible ? "rgba(186, 230, 253, 0.82)" : "#090b0f";
+
+      ctx.save();
+      if (intangible) ctx.globalAlpha = 0.46;
 
       // Ground contact shadow on the tile beneath the cube
       const shPts = [
         [wx - h - 1.6, wy - h - 0.8], [wx + h + 1.8, wy - h - 0.8],
         [wx + h + 1.8, wy + h + 2.2], [wx - h - 1.6, wy + h + 2.2]
       ].map(([x, y]) => proj.project(x, y, zFloor + 0.1));
-      fillPoly3D(shPts, "rgba(3, 6, 12, 0.52)", null, 0);
+      fillPoly3D(shPts, intangible ? "rgba(56, 189, 248, 0.24)" : "rgba(3, 6, 12, 0.52)", null, 0);
 
       // Cube corners (top & bottom)
       const tNW = proj.project(wx - h, wy - h, z1), tNE = proj.project(wx + h, wy - h, z1);
@@ -8923,33 +9078,37 @@
       const showWest = !proj.isSE && proj.isPersp && wx > 6;
       if (showWest) {
         drawTexturedVertQuad3D(sideImg, tNW, tSW, bNW, bSW);
-        fillPoly3D([tNW, tSW, bSW, bNW], null, "#090b0f", 1.1);
+        fillPoly3D([tNW, tSW, bSW, bNW], null, edgeStroke, 1.1);
       }
       if (showEast) {
         drawTexturedVertQuad3D(sideImg, tSE, tNE, bSE, bNE);
-        fillPoly3D([tSE, tNE, bNE, bSE], null, "#090b0f", 1.1);
+        fillPoly3D([tSE, tNE, bNE, bSE], null, edgeStroke, 1.1);
       }
       // South (front) face
       drawTexturedVertQuad3D(frontImg, tSW, tSE, bSW, bSE);
-      fillPoly3D([tSW, tSE, bSE, bSW], null, "#090b0f", 1.1);
+      fillPoly3D([tSW, tSE, bSE, bSW], null, edgeStroke, 1.1);
 
-      // Top face with exact pixel-art Concrete + tetrahedral Half-Space corners
+      // Top face mimicking static tile texture + tetrahedral Half-Space corners
       drawTexturedQuad3D(topImg, TILE_STONE_SZ, TILE_STONE_SZ, proj, wx - h, wy - h, wx + h, wy + h, z1, 2);
-      fillPoly3D([tNW, tNE, tSE, tSW], null, "#090b0f", 1.1);
+      fillPoly3D([tNW, tNE, tSE, tSW], null, edgeStroke, 1.1);
+      ctx.restore();
 
-      // Compact HP pill hovering right above the Tile Stone
-      const hpAnchor = proj.project(wx, wy, z1 + 3.5);
-      const hpStr = `${obj.hp} HP`;
+      // Compact HP pill hovering right above the Tile Stone (lift slightly higher if sharing Fog space with a unit)
+      const sharedWithUnit = intangible && unitsAt(obj.row, obj.col).length > 0;
+      const hpAnchor = proj.project(wx, wy, z1 + (sharedWithUnit ? 12.5 : 3.5));
+      const hpStr = intangible ? `INTANG · ${obj.hp}` : `${obj.hp} HP`;
       ctx.save();
       ctx.font = "bold 9px ui-monospace, SFMono-Regular, Consolas, monospace";
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      const bw = Math.max(36, hpStr.length * 6.2 + 8);
-      ctx.fillStyle = "rgba(7, 10, 15, 0.86)";
+      const bw = Math.max(36, hpStr.length * 6.0 + 10);
+      ctx.fillStyle = intangible ? "rgba(7, 16, 28, 0.78)" : "rgba(7, 10, 15, 0.86)";
       ctx.fillRect(hpAnchor.x - bw / 2, hpAnchor.y - 7, bw, 13);
-      ctx.strokeStyle = obj.reinforcedBonus ? "rgba(251, 191, 36, 0.8)" : "rgba(148, 163, 184, 0.72)";
+      ctx.strokeStyle = intangible
+        ? "rgba(186, 230, 253, 0.85)"
+        : obj.reinforcedBonus ? "rgba(251, 191, 36, 0.8)" : "rgba(148, 163, 184, 0.72)";
       ctx.lineWidth = 1;
       ctx.strokeRect(hpAnchor.x - bw / 2, hpAnchor.y - 7, bw, 13);
-      ctx.fillStyle = isDmg ? "#fca5a5" : obj.reinforcedBonus ? "#fde68a" : "#e2e8f0";
+      ctx.fillStyle = intangible ? "#bae6fd" : isDmg ? "#fca5a5" : obj.reinforcedBonus ? "#fde68a" : "#e2e8f0";
       ctx.fillText(hpStr, hpAnchor.x, hpAnchor.y);
       ctx.restore();
     }
@@ -8971,7 +9130,8 @@
         zFloor = tileHeight3D(tileAt(a.row, a.col)) * (1 - ease) + tileHeight3D(tileAt(b.row, b.col)) * ease;
       }
       const wx = tileWx(colF), wy = tileWy(rowF);
-      return { kind: "stone", obj, wx, wy, zFloor, depth: proj.isSE ? (wx + wy) : wy };
+      const baseDepth = proj.isSE ? (wx + wy) : wy;
+      return { kind: "stone", obj, wx, wy, zFloor, depth: isObjectIntangible(obj) ? (baseDepth - 0.5) : baseDepth };
     });
 
     if (shared) {
@@ -9661,11 +9821,11 @@
       ctx.beginPath();
       ctx.arc(activePos.x + CELL / 2, activePos.y + CELL / 2, activePos.shared ? 11.0 : 13.2, 0, Math.PI * 2);
       ctx.lineWidth = 2.0;
-      ctx.strokeStyle = isP2 ? `rgba(255, 100, 118, ${pulse})` : `rgba(74, 255, 148, ${pulse})`;
+      ctx.strokeStyle = isP2 ? `rgba(255, 100, 118, ${pulse})` : `rgba(56, 189, 248, ${pulse})`;
       ctx.stroke();
     }
 
-    // Draw MASSIVE Battlefield Objects (Tile Stones — 36x36 centered inside 48x48 tile so tile edges stay visible!)
+    // Draw Battlefield Objects (Tile Stones — 36x36 centered inside 48x48 tile so tile edges stay visible!)
     state.objects.forEach((obj) => {
       let colF = obj.col, rowF = obj.row;
       if (state.objectAnim && state.objectAnim.objId === obj.id) {
@@ -9678,12 +9838,20 @@
       const ox = Math.round(ORIGIN_X + colF * CELL + (CELL - TILE_STONE_SZ) / 2);
       const oy = Math.round(ORIGIN_Y + rowF * CELL + (CELL - TILE_STONE_SZ) / 2);
       const isDmg = obj.hp < obj.maxHp * 0.5;
-      // Subtle drop shadow around the raised stone block
+      const intangible = isObjectIntangible(obj);
+      const faces = getTileStoneFaces(obj.mimicTile || "concrete");
       ctx.save();
-      ctx.fillStyle = "rgba(0, 0, 0, 0.48)";
+      if (intangible) ctx.globalAlpha = 0.45;
+      // Subtle drop shadow around the raised stone block
+      ctx.fillStyle = intangible ? "rgba(56, 189, 248, 0.25)" : "rgba(0, 0, 0, 0.48)";
       ctx.fillRect(ox + 2, oy + 3, TILE_STONE_SZ, TILE_STONE_SZ);
+      ctx.drawImage(isDmg ? faces.topDmg : faces.top, ox, oy);
+      if (intangible) {
+        ctx.strokeStyle = "rgba(186, 230, 253, 0.85)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(ox + 0.5, oy + 0.5, TILE_STONE_SZ - 1, TILE_STONE_SZ - 1);
+      }
       ctx.restore();
-      ctx.drawImage(isDmg ? sprites.tileStone.topDmg : sprites.tileStone.top, ox, oy);
 
       // Compact HP readout along bottom of stone
       const cx = ox + TILE_STONE_SZ / 2;
@@ -9691,9 +9859,9 @@
       ctx.save();
       ctx.font = "bold 7px ui-monospace, SFMono-Regular, Consolas, monospace";
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillStyle = "rgba(6, 9, 14, 0.86)";
+      ctx.fillStyle = intangible ? "rgba(7, 16, 28, 0.78)" : "rgba(6, 9, 14, 0.86)";
       ctx.fillRect(cx - 12, by - 4.5, 24, 9);
-      ctx.fillStyle = isDmg ? "#fca5a5" : obj.reinforcedBonus ? "#fde68a" : "#e2e8f0";
+      ctx.fillStyle = intangible ? "#bae6fd" : isDmg ? "#fca5a5" : obj.reinforcedBonus ? "#fde68a" : "#e2e8f0";
       ctx.fillText(String(obj.hp), cx, by);
       ctx.restore();
     });
@@ -9884,8 +10052,6 @@
   // ---------------------------------------------------------------------------
   // UI synchronization
   // ---------------------------------------------------------------------------
-  const ZERO_IDX = { lava: 0, coal: 0, circuit: 0, magnet: 0, ocean: 0, mist: 0, fan: 0, dark: 0, cloud: 0, sand: 0, earth: 0 };
-
   function drawSwatch(el, key) {
     const sctx = el.getContext("2d");
     sctx.imageSmoothingEnabled = false;
@@ -10278,14 +10444,17 @@
       const reach = state.reachable.get(tileKey(target.row, target.col));
       const nearMags = findCardinalMagnets(target.row, target.col);
       const crumb = state.crumbleTimers.get(tileKey(target.row, target.col));
+      const stoneIntang = Boolean(stoneHere && isObjectIntangible(stoneHere));
+      const stoneSolid = Boolean(stoneHere && isObjectMassive(stoneHere));
       let costStr = "Out of Range";
       if (activeUnit.row === target.row && activeUnit.col === target.col) costStr = "Current Space";
-      else if (stoneHere) costStr = "MASSIVE (Impassable)";
+      else if (stoneSolid) costStr = "MASSIVE (Impassable)";
       else if (reach) costStr = `${formatMp(reach.costHalf)} MP`;
 
-      const occStr = stoneHere
-        ? `Tile Stone (${stoneHere.hp}/${stoneHere.maxHp} HP)`
-        : occ.length === 0 ? "Empty" : occ.map((u) => u.name).join(" + ");
+      const occParts = [];
+      if (occ.length > 0) occParts.push(occ.map((u) => u.name).join(" + "));
+      if (stoneHere) occParts.push(`Tile Stone (${stoneHere.hp}/${stoneHere.maxHp} HP${stoneIntang ? " · INTANGIBLE" : ""})`);
+      const occStr = occParts.length === 0 ? "Empty" : occParts.join(" + ");
       const pullNote = nearMags.length === 1
         ? ` · Pulls → ${coordLabel(nearMags[0].row, nearMags[0].col)}`
         : nearMags.length > 1
@@ -10295,8 +10464,11 @@
       document.getElementById("inspector-sub").textContent = `${occStr} · ${costStr}${pullNote}${crumbNote}`;
       if (inspectorDescEl) {
         const tDesc = TILE_DESCRIPTIONS[tType] || "";
+        const mimicLbl = stoneHere ? ((TILE_META[stoneHere.mimicTile || "concrete"] && TILE_META[stoneHere.mimicTile || "concrete"].label) || "Concrete Tile") : "";
         inspectorDescEl.textContent = stoneHere
-          ? `MASSIVE Cover (${stoneHere.hp}/${stoneHere.maxHp} HP) · Blocks movement & Line of Sight · Push/Pull with Solar Palm (0 DMG).`
+          ? (stoneIntang
+              ? `INTANGIBLE Structure (${stoneHere.hp}/${stoneHere.maxHp} HP · Mimics ${mimicLbl}) · Does not block movement, attacks, or LOS · Push/Pull with Solar Palm (0 DMG).`
+              : `MASSIVE Cover (${stoneHere.hp}/${stoneHere.maxHp} HP · Mimics ${mimicLbl}) · Blocks movement & Line of Sight · Push/Pull with Solar Palm (0 DMG).`)
           : crumb
             ? `${tDesc} (Crumbles in ${crumb.roundsLeft} round${crumb.roundsLeft === 1 ? "" : "s"}!)`
             : tDesc;
@@ -10309,9 +10481,14 @@
       sctx.drawImage(getTileSprite(tType, ZERO_IDX), 0, 0, swEl.width, swEl.height);
       if (stoneHere) {
         const pad = Math.round(swEl.width * 0.12);
-        const sImg = stoneHere.hp < stoneHere.maxHp * 0.5 ? sprites.tileStone.topDmg : sprites.tileStone.top;
+        const faces = getTileStoneFaces(stoneHere.mimicTile || "concrete");
+        const sImg = stoneHere.hp < stoneHere.maxHp * 0.5 ? faces.topDmg : faces.top;
+        sctx.save();
+        if (stoneIntang) sctx.globalAlpha = 0.48;
         sctx.drawImage(sImg, pad, pad, swEl.width - pad * 2, swEl.height - pad * 2);
-      } else if (occ.length === 2) {
+        sctx.restore();
+      }
+      if (occ.length === 2) {
         sctx.drawImage(sprites.p1, 12, 12, 24, 24, -swEl.width * 0.14, 3, swEl.width * 0.72, swEl.height * 0.72);
         sctx.drawImage(sprites.p2, 12, 12, 24, 24, swEl.width * 0.42, 3, swEl.width * 0.72, swEl.height * 0.72);
         drawClashSparks(sctx, swEl.width * 0.5, swEl.height * 0.5, Math.max(1.5, swEl.width / 24), P1_PAL_KEY, P2_PAL_KEY, 0);
@@ -10348,6 +10525,10 @@
     if (isOnTileType(entity, "lava")) badges.push(`<div class="tt-buff-badge tt-lava">LAVA TILE: 30 DMG ON TURN START</div>`);
     if (isOnTileType(entity, "void")) badges.push(`<div class="tt-buff-badge tt-void">VOID: MOVE/DL ONLY (${calcAbyssDamage(entity)} ABYSS)</div>`);
     if (isOnTileType(entity, "mist")) badges.push(`<div class="tt-buff-badge tt-fog">FOG SPACE: +2 DODGE PRB · ILLUSORY</div>`);
+    const stoneUnderUnit = objectAt(entity.row, entity.col);
+    if (stoneUnderUnit && isObjectIntangible(stoneUnderUnit)) {
+      badges.push(`<div class="tt-buff-badge tt-fog">SHARING SPACE: INTANGIBLE TILE STONE (${stoneUnderUnit.hp}/${stoneUnderUnit.maxHp} HP)</div>`);
+    }
     if (isOnTileType(entity, "metal")) badges.push(`<div class="tt-buff-badge tt-reinf">REINFORCED: +2 BLK PRB · +50 DEF</div>`);
     if (isOnTileType(entity, "training_mat")) badges.push(`<div class="tt-buff-badge tt-mat">TRAINING MAT: +2 CTR PRB · PRACTICE</div>`);
     const cls = getUnitClass(entity);
@@ -10582,9 +10763,13 @@
         } else if (hit) {
           const stoneAtHit = objectAt(hit.row, hit.col);
           if (stoneAtHit) {
+            const intang = isObjectIntangible(stoneAtHit);
+            const mimicLbl = (TILE_META[stoneAtHit.mimicTile || "concrete"] && TILE_META[stoneAtHit.mimicTile || "concrete"].label) || "Concrete Tile";
             showCustomTileTooltip(
-              `Tile Stone · ${coordLabel(hit.row, hit.col)} (${stoneAtHit.hp}/${stoneAtHit.maxHp} HP)`,
-              `STRUCTURE · MASSIVE — Blocks player movement & Line of Sight. Immune to Solar Palm damage (PUSH/PULL up to 2px; slams non-HEAVY targets for ${stoneAtHit.hp} DMG).`,
+              `Tile Stone · ${coordLabel(hit.row, hit.col)} (${stoneAtHit.hp}/${stoneAtHit.maxHp} HP${intang ? " · INTANGIBLE" : ""})`,
+              intang
+                ? `STRUCTURE · INTANGIBLE (Fog Space) · Mimics ${mimicLbl} — Loses MASSIVE; does not block movement, attacks, or Line of Sight. Can still be PUSHED/PULLED with Solar Palm (fills Void Spaces as ${mimicLbl}, falls through Cloud Spaces).`
+                : `STRUCTURE · MASSIVE · Mimics ${mimicLbl} — Blocks player movement & Line of Sight. Immune to Solar Palm damage (PUSH/PULL up to 2px; slams non-HEAVY targets for ${stoneAtHit.hp} DMG; fills Void Spaces as ${mimicLbl}, falls through Cloud Spaces).`,
               e.clientX,
               e.clientY
             );
