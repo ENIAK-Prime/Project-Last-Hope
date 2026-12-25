@@ -441,15 +441,34 @@
     return "";
   }
 
+  function getCardUsageType(card) {
+    if (!card) return "other";
+    if (card.kind === "melee" || card.kind === "shot") return "attack";
+    if (card.kind === "movement") return "movement";
+    if (card.kind === "defense" || card.id === "tile_stone") return "defense";
+    return "other";
+  }
+
+  function getCardClassKey(card) {
+    return (card && card.cardClass) || "memory";
+  }
+
+  function getCardDeckListClasses(card) {
+    return ` usage-${getCardUsageType(card)} class-${getCardClassKey(card)}`;
+  }
+
   function cardTagsHtml(card, copyKind = null) {
+    const clsKey = getCardClassKey(card);
+    const classPill = `<span class="card-tag-pill tag-class-${clsKey}">${clsKey.toUpperCase()}</span>`;
     if (copyKind === "shot_only") {
       return `
         <div class="card-tags-row">
+          ${classPill}
           <span class="card-tag-pill tag-shot">SHOT</span>
         </div>`;
     }
     if (card.kind === "melee") {
-      const pills = [`<span class="card-tag-pill">MELEE</span>`];
+      const pills = [classPill, `<span class="card-tag-pill tag-melee">MELEE</span>`];
       if (card.lungeHalf > 0) pills.push(`<span class="card-tag-pill tag-lunge">LUNGING</span>`);
       if (card.throwable && copyKind !== "melee_only") pills.push(`<span class="card-tag-pill tag-throw">THROWABLE</span>`);
       if (card.deflect) pills.push(`<span class="card-tag-pill tag-deflect">DEFLECT</span>`);
@@ -463,12 +482,14 @@
     if (card.kind === "shot") {
       return `
         <div class="card-tags-row">
+          ${classPill}
           <span class="card-tag-pill tag-shot">SHOT</span>
         </div>`;
     }
     if (card.id === "quick_step") {
       return `
         <div class="card-tags-row">
+          ${classPill}
           <span class="card-tag-pill tag-move">MOVEMENT</span>
           <span class="card-tag-pill tag-dodge">DODGE</span>
         </div>`;
@@ -476,6 +497,7 @@
     if (card.id === "quick_draw") {
       return `
         <div class="card-tags-row">
+          ${classPill}
           <span class="card-tag-pill tag-utility">UTILITY</span>
           <span class="card-tag-pill tag-instant">INSTANT</span>
         </div>`;
@@ -483,6 +505,7 @@
     if (card.id === "card_return") {
       return `
         <div class="card-tags-row">
+          ${classPill}
           <span class="card-tag-pill tag-retrieval">RETRIEVAL</span>
           <span class="card-tag-pill tag-disc-count" style="margin-left:0">DECK +2</span>
         </div>`;
@@ -490,6 +513,7 @@
     if (card.id === "emergency_recall") {
       return `
         <div class="card-tags-row">
+          ${classPill}
           <span class="card-tag-pill tag-retrieval">RETRIEVAL</span>
           <span class="card-tag-pill tag-instant">INSTANT</span>
         </div>`;
@@ -497,6 +521,7 @@
     if (card.kind === "object") {
       return `
         <div class="card-tags-row">
+          ${classPill}
           <span class="card-tag-pill tag-object">STRUCTURE</span>
           ${card.massive ? `<span class="card-tag-pill tag-massive">MASSIVE</span>` : ""}
           ${card.reactionKind === "BLOCK" ? `<span class="card-tag-pill tag-block">BLOCK</span>` : ""}
@@ -504,6 +529,7 @@
     }
     return `
       <div class="card-tags-row">
+        ${classPill}
         <span class="card-tag-pill tag-block">BLOCK</span>
       </div>`;
   }
@@ -853,7 +879,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v73";
+  const BUILD_VERSION = "v74";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
@@ -989,15 +1015,15 @@
 
   function renderMatrix(stepMotion) {
     const isP2 = state.activeSide === "p2";
-    mctx.fillStyle = isP2 ? "#0c0203" : "#030a05";
+    mctx.fillStyle = isP2 ? "#0c0203" : "#020710";
     mctx.fillRect(0, 0, matrixW, matrixH);
 
     const grad = mctx.createRadialGradient(
       matrixW * 0.65, matrixH * 0.5, 20,
       matrixW * 0.65, matrixH * 0.5, Math.max(matrixW, matrixH) * 0.62
     );
-    grad.addColorStop(0, isP2 ? "rgba(64, 10, 16, 0.42)" : "rgba(10, 46, 22, 0.35)");
-    grad.addColorStop(1, isP2 ? "rgba(10, 2, 3, 0)" : "rgba(2, 7, 3, 0)");
+    grad.addColorStop(0, isP2 ? "rgba(64, 10, 16, 0.42)" : "rgba(10, 42, 78, 0.42)");
+    grad.addColorStop(1, isP2 ? "rgba(10, 2, 3, 0)" : "rgba(2, 7, 16, 0)");
     mctx.fillStyle = grad;
     mctx.fillRect(0, 0, matrixW, matrixH);
 
@@ -1031,9 +1057,9 @@
           else if (j < 3) mctx.fillStyle = `rgba(255, 68, 88, ${(0.62 * fade).toFixed(2)})`;
           else mctx.fillStyle = `rgba(204, 24, 44, ${(0.46 * fade).toFixed(2)})`;
         } else {
-          if (j === 0) mctx.fillStyle = `rgba(170, 255, 200, ${(0.72 * col.depth).toFixed(2)})`;
-          else if (j < 3) mctx.fillStyle = `rgba(38, 255, 118, ${(0.58 * fade).toFixed(2)})`;
-          else mctx.fillStyle = `rgba(16, 196, 82, ${(0.42 * fade).toFixed(2)})`;
+          if (j === 0) mctx.fillStyle = `rgba(196, 238, 255, ${(0.78 * col.depth).toFixed(2)})`;
+          else if (j < 3) mctx.fillStyle = `rgba(56, 189, 248, ${(0.62 * fade).toFixed(2)})`;
+          else mctx.fillStyle = `rgba(14, 132, 214, ${(0.46 * fade).toFixed(2)})`;
         }
         mctx.fillText(col.chars[j], col.x, cy);
       }
@@ -6125,7 +6151,7 @@
     if (succeeded && defCard.reactionKind === "COUNTER") {
       const isDeflectShot = isShot && defCard.deflect;
       if (isDeflectShot) {
-        fireShotBeam(defender, attacker, defender.id === "p1" ? "#39ff88" : "#ff5466");
+        fireShotBeam(defender, attacker, defender.id === "p1" ? "#38bdf8" : "#ff5466");
         pushLog(`DEFLECT (${formatPrb(calc.prb)}, d8: ${rollSummary}) SUCCEEDED! ${defender.name} reflected ${atkCard.name} back at ${attacker.name}!`);
       } else {
         pushLog(`Counter (${formatPrb(calc.prb)}, d8: ${rollSummary}) SUCCEEDED!`);
@@ -6683,7 +6709,7 @@
         const isSelected = user.stagedDownloads.includes(idx);
         const btn = document.createElement("button");
         btn.type = "button";
-        const typeCls = card.kind === "movement" ? " item-dodge" : card.kind === "defense" ? " item-block" : card.kind === "utility" ? " item-utility" : card.kind === "retrieval" ? " item-retrieval" : card.kind === "shot" ? " item-shot" : card.kind === "object" ? " item-object" : "";
+        const typeCls = getCardDeckListClasses(card);
         const stateCls = isSelected ? " selected-dl" : (canSelectMore ? "" : " locked");
         btn.className = "deck-name-item" + typeCls + stateCls;
         btn.setAttribute("aria-disabled", (isSelected || canSelectMore) ? "false" : "true");
@@ -7318,7 +7344,7 @@
         const canPick = !blocked && (isSel || selCount < needed);
         const btn = document.createElement("button");
         btn.type = "button";
-        const typeCls = card.kind === "movement" ? " item-dodge" : card.kind === "defense" ? " item-block" : card.kind === "utility" ? " item-utility" : card.kind === "retrieval" ? " item-retrieval" : card.kind === "shot" ? " item-shot" : card.kind === "object" ? " item-object" : "";
+        const typeCls = getCardDeckListClasses(card);
         const stateCls = isSel ? " selected-return" : (canPick ? "" : " locked");
         btn.className = "deck-name-item" + typeCls + stateCls;
         const nameSpan = document.createElement("span");
@@ -7646,7 +7672,7 @@
     user.discard.forEach((cardId) => {
       const card = BATTLE_CARDS[cardId];
       const item = document.createElement("div");
-      const typeCls = card.kind === "movement" ? " item-dodge" : card.kind === "defense" ? " item-block" : card.kind === "utility" ? " item-utility" : card.kind === "retrieval" ? " item-retrieval" : card.kind === "shot" ? " item-shot" : card.kind === "object" ? " item-object" : "";
+      const typeCls = getCardDeckListClasses(card);
       item.className = "deck-name-item discarded" + typeCls;
       const nameSpan = document.createElement("span");
       nameSpan.textContent = card.name;
@@ -8691,7 +8717,7 @@
           fillPoly3D(hPts, isHov ? "rgba(120, 195, 255, 0.42)" : `rgba(110, 175, 255, ${(0.24 * mPulse).toFixed(2)})`, isHov ? "#ffffff" : "#78c8ff", isHov ? 2.2 : 1.7);
         } else if (!state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pendingAttack && !state.quickStepActive && !state.magnetChoice && !state.pushChoice) {
           if (state.showReachable && state.reachable.has(k)) {
-            fillPoly3D(hPts, isP2 ? "rgba(255, 68, 88, 0.18)" : "rgba(56, 255, 138, 0.16)", isP2 ? "rgba(255, 96, 114, 0.78)" : "rgba(74, 255, 148, 0.75)", 1.3);
+            fillPoly3D(hPts, isP2 ? "rgba(255, 68, 88, 0.18)" : "rgba(56, 189, 248, 0.18)", isP2 ? "rgba(255, 96, 114, 0.78)" : "rgba(96, 205, 255, 0.78)", 1.3);
           }
           if (state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c) {
             if (state.reachable.has(k)) {
@@ -8824,7 +8850,7 @@
 
     // Spawn markers in Move Spawn Point mode
     if (state.spawnEditMode !== null) {
-      [["p1", "#8affb8"], ["p2", "#ffa3ad"]].forEach(([uid, col]) => {
+      [["p1", "#93e1ff"], ["p2", "#ffa3ad"]].forEach(([uid, col]) => {
         const sp = state.spawns[uid];
         const p = proj.project(tileWx(sp.col), tileWy(sp.row) - 13.5, tileHeight3D(tileAt(sp.row, sp.col)) + 6);
         ctx.save();
@@ -8997,7 +9023,7 @@
         const rxA = state.activeSide === "p1" ? (cx - 9.5 * pxScale) : (cx + 9.5 * pxScale);
         ctx.beginPath(); ctx.ellipse(rxA, fy + 0.5, 11.5 * pxScale, 4.4 * pxScale, 0, 0, Math.PI * 2);
         ctx.lineWidth = 1.9;
-        ctx.strokeStyle = isP2 ? `rgba(255, 100, 118, ${pulse})` : `rgba(74, 255, 148, ${pulse})`;
+        ctx.strokeStyle = isP2 ? `rgba(255, 100, 118, ${pulse})` : `rgba(56, 189, 248, ${pulse})`;
         ctx.stroke();
       }
       ctx.restore();
@@ -9103,7 +9129,7 @@
           const pulse = 0.55 + 0.35 * Math.sin(state.tick * 0.12);
           ctx.beginPath(); ctx.ellipse(ground.x, fy + 0.4, 14.5 * pxScale, 5.2 * pxScale, 0, 0, Math.PI * 2);
           ctx.lineWidth = 1.9;
-          ctx.strokeStyle = isP2 ? `rgba(255, 100, 118, ${pulse})` : `rgba(74, 255, 148, ${pulse})`;
+          ctx.strokeStyle = isP2 ? `rgba(255, 100, 118, ${pulse})` : `rgba(56, 189, 248, ${pulse})`;
           ctx.stroke();
         }
         ctx.restore();
@@ -9180,7 +9206,7 @@
       ctx.save();
       ctx.font = "bold 12px ui-monospace, SFMono-Regular, Consolas, monospace";
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillStyle = isP2 ? "#ffa8b2" : "#9effc2";
+      ctx.fillStyle = isP2 ? "#ffa8b2" : "#93e1ff";
       ctx.shadowColor = "rgba(0,0,0,0.9)"; ctx.shadowBlur = 4;
       for (let c = 0; c < GRID_SIZE; c++) {
         const p = proj.project(tileWx(c), -B - 19, 15.75);
@@ -9269,7 +9295,7 @@
     ctx.scale(canvasScale, canvasScale);
 
     if (state.showCoords) {
-      ctx.fillStyle = isP2 ? "#ffa8b2" : "#9effc2";
+      ctx.fillStyle = isP2 ? "#ffa8b2" : "#93e1ff";
       ctx.font = "bold 13px ui-monospace, SFMono-Regular, Consolas, monospace";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
@@ -9478,10 +9504,10 @@
         const cx = ORIGIN_X + entry.col * CELL + CELL / 2;
         const cy = ORIGIN_Y + entry.row * CELL + CELL / 2;
         drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.8, OCT_CUT - 0.4);
-        ctx.fillStyle = isP2 ? "rgba(255, 68, 88, 0.18)" : "rgba(56, 255, 138, 0.16)";
+        ctx.fillStyle = isP2 ? "rgba(255, 68, 88, 0.18)" : "rgba(56, 189, 248, 0.18)";
         ctx.fill();
         ctx.lineWidth = 1.6;
-        ctx.strokeStyle = isP2 ? "rgba(255, 96, 114, 0.75)" : "rgba(74, 255, 148, 0.72)";
+        ctx.strokeStyle = isP2 ? "rgba(255, 96, 114, 0.75)" : "rgba(96, 205, 255, 0.78)";
         ctx.stroke();
       });
     }
@@ -9602,7 +9628,7 @@
 
     // Spawn markers when moving spawn points
     if (state.spawnEditMode !== null) {
-      [["p1", "#8affb8"], ["p2", "#ffa3ad"]].forEach(([uid, col]) => {
+      [["p1", "#93e1ff"], ["p2", "#ffa3ad"]].forEach(([uid, col]) => {
         const sp = state.spawns[uid];
         const sx = ORIGIN_X + sp.col * CELL + CELL / 2;
         const sy = ORIGIN_Y + sp.row * CELL + 8.0;
