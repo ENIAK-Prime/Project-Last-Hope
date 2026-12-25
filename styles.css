@@ -1640,6 +1640,45 @@ body {
   border-color: rgba(45, 212, 191, 0.6);
 }
 
+.card-tag-pill.tag-object {
+  background: rgba(148, 163, 184, 0.24);
+  color: #e2e8f0;
+  border-color: rgba(148, 163, 184, 0.62);
+}
+
+.card-tag-pill.tag-massive {
+  background: rgba(217, 119, 6, 0.24);
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.65);
+}
+
+.card-tag-pill.tag-heavy {
+  background: rgba(100, 116, 139, 0.34);
+  color: #f1f5f9;
+  border-color: rgba(203, 213, 225, 0.62);
+}
+
+.battle-card.card-object {
+  border-color: rgba(148, 163, 184, 0.56);
+  background: linear-gradient(160deg, rgba(24, 30, 40, 0.94), rgba(13, 17, 24, 0.96));
+}
+
+.battle-card.card-object:hover:not(:disabled) {
+  border-color: #cbd5e1;
+  box-shadow: 0 0 14px rgba(148, 163, 184, 0.25);
+}
+
+.card-dmg-stat.object,
+.ctt-power.object,
+.dib-power.object {
+  color: #e2e8f0;
+}
+
+.deck-name-item.item-object {
+  border-color: rgba(148, 163, 184, 0.42);
+  color: #e2e8f0;
+}
+
 .card-tag-pill.tag-disc-count {
   background: rgba(6, 26, 26, 0.85);
   color: #5eead4;

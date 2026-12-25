@@ -42,11 +42,12 @@
       id: "secure",
       name: "SECURE",
       role: "Heavy",
+      heavy: true,
       stats: { tgh: 5, mbl: 1, tac: 3 },
       commands: ["solar_palm", "brace_for_impact"],
       modifiable: false,
       localOnly: false,
-      desc: "Heavy frontline class prioritizing Strength (5 STR / 1080 HP) at the expense of Mobility (1 MBL / max 3 MP spend per turn)."
+      desc: "Heavy frontline class prioritizing Strength (5 STR / 1080 HP) at the expense of Mobility (1 MBL / max 3 MP spend per turn). HEAVY: stops pushed Tile Stones right before impact."
     },
     detect: {
       id: "detect",
@@ -85,13 +86,14 @@
   const DECK_MAX_SIZE = 30;
   const HAND_MAX_SIZE = 5;
   const STARTING_DECK = [
-    "solar_fangs", "solar_fangs", "solar_fangs", "solar_fangs",
-    "solar_edge", "solar_edge", "solar_edge", "solar_edge",
-    "solar_palm", "solar_palm", "solar_palm", "solar_palm",
+    "solar_fangs", "solar_fangs", "solar_fangs",
+    "solar_edge", "solar_edge", "solar_edge",
+    "solar_palm", "solar_palm", "solar_palm",
     "solar_arrow", "solar_arrow", "solar_arrow",
     "solar_magnum", "solar_magnum", "solar_magnum",
     "quick_step", "quick_step", "quick_step",
     "brace_for_impact", "brace_for_impact", "brace_for_impact",
+    "tile_stone", "tile_stone", "tile_stone",
     "quick_draw", "quick_draw",
     "card_return", "card_return",
     "emergency_recall", "emergency_recall"
@@ -213,6 +215,19 @@
       isRetrieval: true,
       reactionKind: "RECALL",
       flavor: "Sacrifice to play a card directly from your Discard Pile!? Well that's just cheating!"
+    },
+    tile_stone: {
+      id: "tile_stone",
+      name: "Tile Stone",
+      kind: "object",
+      massive: true,
+      reactionKind: null,
+      statKey: "tgh",
+      statLabel: "STR",
+      baseHp: 50,
+      perStat: 50,
+      reinforcedBonusHp: 100,
+      flavor: "Creates a huge TileStone you can use for cover!"
     }
   };
 
@@ -271,8 +286,14 @@
   }
 
   function effectiveDefenseBuff(entity) {
-    if (!entity.defenseBuff) return 0;
-    return isOnTileType(entity, "metal") ? entity.defenseBuff * 2 : entity.defenseBuff;
+    return entity && entity.defenseBuff ? entity.defenseBuff : 0;
+  }
+
+  function calcTileStoneHp(user, targetOnMetal = false) {
+    const card = BATTLE_CARDS.tile_stone;
+    const base = card.baseHp + card.perStat * effectiveStat(user, "tgh");
+    const bonus = (isOnTileType(user, "metal") || targetOnMetal) ? card.reinforcedBonusHp : 0;
+    return base + bonus;
   }
 
   function calcGridDistHalf(r1, c1, r2, c2) {
@@ -379,13 +400,13 @@
     return card.baseBlock + card.perStat * effectiveStat(defender, "tgh");
   }
 
-  // Normal pre-emptive defense power (gets 2x boost on Reinforced Tile)
+  // Normal pre-emptive defense power (gets flat +50 boost on Reinforced Tile; replaces existing barrier)
   function calcBlockPower(card, defender) {
     const base = calcBaseBlockPower(card, defender);
-    return isOnTileType(defender, "metal") ? base * 2 : base;
+    return isOnTileType(defender, "metal") ? base + 50 : base;
   }
 
-  // Reaction BLOCK power (Reinforced Tile grants +2 PRB on reaction instead of 2x power)
+  // Reaction BLOCK power (Reinforced Tile grants +2 PRB on reaction instead of +50 power)
   function calcReactionBlockPower(card, defender) {
     return calcBaseBlockPower(card, defender);
   }
@@ -465,6 +486,13 @@
         <div class="card-tags-row">
           <span class="card-tag-pill tag-retrieval">RETRIEVAL</span>
           <span class="card-tag-pill tag-instant">INSTANT</span>
+        </div>`;
+    }
+    if (card.kind === "object") {
+      return `
+        <div class="card-tags-row">
+          <span class="card-tag-pill tag-object">STRUCTURE</span>
+          ${card.massive ? `<span class="card-tag-pill tag-massive">MASSIVE</span>` : ""}
         </div>`;
     }
     return `
@@ -649,7 +677,7 @@
     concrete: "When destroyed, becomes a Cracked Tile.",
     cracked:  "If a player starts their turn on this tile, it begins crumbling and becomes a Void Space after 2 rounds.",
     void:     "Walkable, but ending your turn here deals Abyss damage (90 at 1 STR, +45 per additional STR). Only moving and downloading are allowed while standing on a Void Space.",
-    metal:    "While standing on a Reinforced Tile: BLOCK reactions gain +2 PRB; normal pre-emptive defense actions gain 2× Defense Power.",
+    metal:    "While standing on a Reinforced Tile: BLOCK reactions gain +2 PRB; pre-emptive defense gains +50 Defense Power (replaces existing barrier); placing a Tile Stone from or onto here grants +100 HP.",
     cloud:    "To be announced.",
     ocean:    "MBL -1 on turn start.",
     ice:      "MBL -1 on turn start. End turn here and slide over 1 space!",
@@ -774,7 +802,13 @@
     quickStepQuickDrawHandIndex: null,
     quickStepRecallInfo: null, // { source, discardIdx, qdDeckIdx } when Quick Step is launched via Emergency Recall
     palmApproach: null,        // { sourceInfo, fromLabel, toLabel, distStr } when choosing Lunge vs Pull for Solar Palm
-    pushChoice: null,          // { pusherId, targetId, options: [{row,col}...] } after Solar Palm hits
+    attackTargetChoice: null,  // { cardId, src, enemyInfo, objTargets } when multiple targets (Opponent / Tile Stones) exist
+    pushChoice: null,          // { pushKind: "unit"|"tile_stone", pusherId, targetId, stoneId, options: [{row,col}...] }
+    tileStonePlaceActive: false,
+    tileStonePlaceSrc: null,   // { kind: "hand"|"quick_draw"|"recall", ... }
+    objects: [],               // Battlefield objects (e.g. Tile Stones: { id, kind, name, ownerId, row, col, hp, maxHp, massive, reinforcedBonus })
+    objectAnim: null,          // { objId, path, segIdx, progress, speed, onDone }
+    objSeq: 0,
     shotBeam: null,            // { _id, fromRow, fromCol, toRow, toCol, color, framesLeft, maxFrames }
     hasAttackedThisTurn: false, // locks normal Brace for Impact once an attack card is used this turn
     pendingAttack: null,
@@ -810,7 +844,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v69";
+  const BUILD_VERSION = "v71";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
@@ -1020,6 +1054,111 @@
     return list;
   }
 
+  function objectAt(row, col, ignoreId = null) {
+    for (let i = 0; i < state.objects.length; i++) {
+      const o = state.objects[i];
+      if (o.id !== ignoreId && o.row === row && o.col === col) return o;
+    }
+    return null;
+  }
+
+  function objectById(id) {
+    for (let i = 0; i < state.objects.length; i++) {
+      if (state.objects[i].id === id) return state.objects[i];
+    }
+    return null;
+  }
+
+  function isMassiveAt(row, col, ignoreId = null) {
+    const o = objectAt(row, col, ignoreId);
+    return Boolean(o && o.massive);
+  }
+
+  function isEntityHeavy(unit) {
+    return Boolean(unit && getUnitClass(unit).heavy);
+  }
+
+  function isObjectHeavy(obj) {
+    return Boolean(obj && obj.heavy);
+  }
+
+  // Exact slab segment-vs-AABB intersection for Line-of-Sight checks
+  function segmentIntersectsAABB(x0, y0, x1, y1, minX, minY, maxX, maxY) {
+    const dx = x1 - x0, dy = y1 - y0;
+    let tMin = 0, tMax = 1;
+    if (Math.abs(dx) < 1e-8) {
+      if (x0 < minX || x0 > maxX) return false;
+    } else {
+      let tx1 = (minX - x0) / dx, tx2 = (maxX - x0) / dx;
+      if (tx1 > tx2) { const tmp = tx1; tx1 = tx2; tx2 = tmp; }
+      tMin = Math.max(tMin, tx1);
+      tMax = Math.min(tMax, tx2);
+      if (tMin > tMax) return false;
+    }
+    if (Math.abs(dy) < 1e-8) {
+      if (y0 < minY || y0 > maxY) return false;
+    } else {
+      let ty1 = (minY - y0) / dy, ty2 = (maxY - y0) / dy;
+      if (ty1 > ty2) { const tmp = ty1; ty1 = ty2; ty2 = tmp; }
+      tMin = Math.max(tMin, ty1);
+      tMax = Math.min(tMax, ty2);
+      if (tMin > tMax) return false;
+    }
+    return tMax >= 0 && tMin <= 1;
+  }
+
+  // Line-of-Sight: blocked if any MASSIVE object (Tile Stone) stands along the line between source & target
+  function hasLineOfSight(fromRow, fromCol, toRow, toCol, ignoreObjId = null) {
+    if (fromRow === toRow && fromCol === toCol) return true;
+    const x0 = fromCol + 0.5, y0 = fromRow + 0.5;
+    const x1 = toCol + 0.5, y1 = toRow + 0.5;
+    const halfW = 0.38;
+    for (let i = 0; i < state.objects.length; i++) {
+      const o = state.objects[i];
+      if (!o.massive || o.id === ignoreObjId) continue;
+      if ((o.row === fromRow && o.col === fromCol) || (o.row === toRow && o.col === toCol)) continue;
+      const cx = o.col + 0.5, cy = o.row + 0.5;
+      if (segmentIntersectsAABB(x0, y0, x1, y1, cx - halfW, cy - halfW, cx + halfW, cy + halfW)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function getTileStonePlacementTiles(user) {
+    const out = [];
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        if (dr === 0 && dc === 0) continue;
+        const nr = user.row + dr, nc = user.col + dc;
+        if (nr < 0 || nr >= GRID_SIZE || nc < 0 || nc >= GRID_SIZE) continue;
+        if (tileAt(nr, nc) === "void") continue;
+        if (unitsAt(nr, nc).length > 0) continue;
+        if (isMassiveAt(nr, nc)) continue;
+        out.push({ row: nr, col: nc });
+      }
+    }
+    return out;
+  }
+
+  function getTileStonePushOptions(obj) {
+    const out = [];
+    const dirs = [
+      [-1, 0, 2], [1, 0, 2], [0, -1, 2], [0, 1, 2],
+      [-1, -1, 1], [-1, 1, 1], [1, -1, 1], [1, 1, 1]
+    ];
+    for (let i = 0; i < dirs.length; i++) {
+      const [dr, dc, maxSteps] = dirs[i];
+      for (let step = 1; step <= maxSteps; step++) {
+        const nr = obj.row + dr * step;
+        const nc = obj.col + dc * step;
+        if (nr < 0 || nr >= GRID_SIZE || nc < 0 || nc >= GRID_SIZE) break;
+        out.push({ row: nr, col: nc });
+      }
+    }
+    return out;
+  }
+
   function findCardinalMagnets(row, col) {
     if (tileAt(row, col) === "magnet") return [];
     const cardinals = [[-1, 0], [1, 0], [0, -1], [0, 1]];
@@ -1027,7 +1166,7 @@
     for (let i = 0; i < cardinals.length; i++) {
       const nr = row + cardinals[i][0];
       const nc = col + cardinals[i][1];
-      if (nr >= 0 && nr < GRID_SIZE && nc >= 0 && nc < GRID_SIZE && tileAt(nr, nc) === "magnet") {
+      if (nr >= 0 && nr < GRID_SIZE && nc >= 0 && nc < GRID_SIZE && tileAt(nr, nc) === "magnet" && !isMassiveAt(nr, nc)) {
         found.push({ row: nr, col: nc });
       }
     }
@@ -1045,7 +1184,7 @@
     for (let i = 0; i < dirs.length; i++) {
       const nr = row + dirs[i].dr;
       const nc = col + dirs[i].dc;
-      if (nr >= 0 && nr < GRID_SIZE && nc >= 0 && nc < GRID_SIZE) {
+      if (nr >= 0 && nr < GRID_SIZE && nc >= 0 && nc < GRID_SIZE && !isMassiveAt(nr, nc)) {
         list.push({ row: nr, col: nc, arrow: dirs[i].arrow });
       }
     }
@@ -1139,6 +1278,7 @@
         const stepCost = DIRS[i][2];
 
         if (nr < 0 || nr >= GRID_SIZE || nc < 0 || nc >= GRID_SIZE) continue;
+        if (isMassiveAt(nr, nc)) continue;
 
         const nextCost = cur.cost + stepCost;
         if (nextCost > maxCost) continue;
@@ -1193,6 +1333,7 @@
         const nc = cur.col + DIRS[i][1];
         const stepCost = DIRS[i][2];
         if (nr < 0 || nr >= GRID_SIZE || nc < 0 || nc >= GRID_SIZE) continue;
+        if (isMassiveAt(nr, nc)) continue;
         const nextCost = cur.cost + stepCost;
         if (nextCost > maxHalfPts) continue;
         const nKey = tileKey(nr, nc);
@@ -1227,8 +1368,70 @@
     return { canHit: false, isLunge: false, costHalf: Infinity, path: null };
   }
 
+  // Melee / Palm reach to a MASSIVE object (must stand adjacent, or lunge <= lungeHalf to an adjacent tile)
+  function getMeleeStrikeInfoForObject(attacker, obj, card) {
+    const dr = Math.abs(attacker.row - obj.row);
+    const dc = Math.abs(attacker.col - obj.col);
+    if (Math.max(dr, dc) === 1) {
+      return { canHit: true, isLunge: false, costHalf: 0, path: null, standRow: attacker.row, standCol: attacker.col };
+    }
+    if (card.lungeHalf > 0) {
+      let best = null;
+      for (let r = obj.row - 1; r <= obj.row + 1; r++) {
+        for (let c = obj.col - 1; c <= obj.col + 1; c++) {
+          if (r === obj.row && c === obj.col) continue;
+          if (r < 0 || r >= GRID_SIZE || c < 0 || c >= GRID_SIZE) continue;
+          if (isMassiveAt(r, c)) continue;
+          const p = findLungePath(attacker, { row: r, col: c }, card.lungeHalf);
+          if (p && (!best || p.costHalf < best.costHalf)) {
+            best = { canHit: true, isLunge: p.costHalf > 0, costHalf: p.costHalf, path: p.path, standRow: r, standCol: c };
+          }
+        }
+      }
+      if (best) return best;
+    }
+    return { canHit: false, isLunge: false, costHalf: Infinity, path: null };
+  }
+
+  // Solar Palm PULL (Reel) eligibility on a Tile Stone (within 2px, not already adjacent, clear LOS)
+  function getPalmPullInfoForObject(user, obj) {
+    const distHalf = calcGridDistHalf(user.row, user.col, obj.row, obj.col);
+    if (distHalf > 4) return null;
+    if (Math.max(Math.abs(user.row - obj.row), Math.abs(user.col - obj.col)) <= 1) return null;
+    if (!hasLineOfSight(user.row, user.col, obj.row, obj.col, obj.id)) return null;
+    const stepR = Math.sign(obj.row - user.row);
+    const stepC = Math.sign(obj.col - user.col);
+    const landR = user.row + stepR;
+    const landC = user.col + stepC;
+    if (landR < 0 || landR >= GRID_SIZE || landC < 0 || landC >= GRID_SIZE) return null;
+    return { distHalf, landRow: landR, landCol: landC, dr: -stepR, dc: -stepC };
+  }
+
+  // Enumerate all Tile Stone targets valid for a given attack card from `user`
+  function getAttackableObjectsForCard(user, card, copyKind = null) {
+    if (!state.objects.length || !card) return [];
+    const isMeleeOnly = copyKind === "melee_only";
+    const isShotOnly = copyKind === "shot_only";
+    const out = [];
+    state.objects.forEach((obj) => {
+      if (card.kind === "shot" || isShotOnly) {
+        if (hasLineOfSight(user.row, user.col, obj.row, obj.col, obj.id)) {
+          out.push({ obj, asShot: true, strike: null, pullInfo: null });
+        }
+      } else if (card.kind === "melee") {
+        const strike = getMeleeStrikeInfoForObject(user, obj, card);
+        const pullInfo = card.canPull ? getPalmPullInfoForObject(user, obj) : null;
+        const asThrow = !isMeleeOnly && !strike.canHit && Boolean(card.throwable) && hasLineOfSight(user.row, user.col, obj.row, obj.col, obj.id);
+        if (strike.canHit || pullInfo || asThrow) {
+          out.push({ obj, asShot: asThrow, strike, pullInfo });
+        }
+      }
+    });
+    return out;
+  }
+
   function refreshReachable() {
-    if (!state.busy && !state.winnerId && !state.pendingAttack && !state.quickStepActive && !state.pushChoice && !isAdminBoardMode() && isMyTurn() && areOnlineClassesReady()) {
+    if (!state.busy && !state.winnerId && !state.pendingAttack && !state.quickStepActive && !state.tileStonePlaceActive && !state.pushChoice && !isAdminBoardMode() && isMyTurn() && areOnlineClassesReady()) {
       state.reachable = computeReachable(state.activeSide);
     } else {
       state.reachable = new Map();
@@ -3097,9 +3300,117 @@
     ctx.putImageData(img, 0, 0); return c;
   }
 
+  // Custom 36x36 Pixel-Art Tile Stone Face: Concrete Tile slab with 4 tetrahedral Half-Space corner caps
+  // Sized 36x36 inside each 48x48 tile so the underlying tile edges stay visible & pixel density matches 1:1!
+  const TILE_STONE_SZ = 36;
+  function bakeTileStoneFace(shadeShift = 0, damaged = false) {
+    const S = TILE_STONE_SZ;
+    const c = makeCanvas(S, S), ctx = c.getContext("2d"), img = ctx.createImageData(S, S), d = img.data;
+    const mid = (S - 1) / 2; // 17.5
+    const octLim = 25.0;     // corner triangles have ~9.5px legs -> crisp tetrahedral half-space corner caps
+    const cBorder = hexToRgb("#080a0e");
+    const cMiter = hexToRgb("#111319");
+    const hsMul = Math.max(0.55, 1 + shadeShift * 1.45);
+    const scaleRgb = (hex, m) => hexToRgb(hex).map((v) => Math.max(0, Math.min(255, Math.round(v * m))));
+    const hsHi = scaleRgb("#6e7786", hsMul);
+    const hsLt = scaleRgb("#545b68", hsMul);
+    const hsMid = scaleRgb("#3c414d", hsMul);
+    const hsDk = scaleRgb("#262a33", hsMul);
+    const hsLo = scaleRgb("#171a21", hsMul);
+    const hsStud = scaleRgb("#949eb0", hsMul);
+    const crackDk = hexToRgb("#181b21");
+    const crackMid = hexToRgb("#343840");
+
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      // Crisp 1px outer cube border
+      if (x === 0 || y === 0 || x === S - 1 || y === S - 1) {
+        setPx(d, S, x, y, cBorder);
+        continue;
+      }
+      const dx = x - mid, dy = y - mid;
+      const adx = Math.abs(dx), ady = Math.abs(dy);
+      const od = adx + ady;
+
+      // 4 Tetrahedral Half-Space corner caps (triangles outside octagonal concrete core)
+      if (od > octLim) {
+        const cornerDist = (S - 2 - adx) + (S - 2 - ady); // 0 at very corner, grows inward toward diagonal miter
+        const onMiter = od <= octLim + 1.25;
+        const onOuterRim = x === 1 || y === 1 || x === S - 2 || y === S - 2;
+        const isTLCorner = dx < 0 && dy < 0;
+        const isBRCorner = dx > 0 && dy > 0;
+        // Faceted tetrahedral bevel crease running from the outer cube corner straight inward
+        const onTetraRidge = Math.abs(adx - ady) <= 0.75;
+        const upperFacet = adx < ady ? (dy < 0) : (dx < 0);
+        // Tiny metallic rivet near the heart of each tetrahedral corner
+        const nearRivet = Math.hypot(adx - 14.0, ady - 14.0) <= 1.25;
+
+        let col;
+        if (onMiter) {
+          col = cMiter;
+        } else if (nearRivet) {
+          col = (dx + dy < 0) ? hsStud : hsLt;
+        } else if (onOuterRim) {
+          col = isTLCorner ? hsHi : isBRCorner ? hsLo : (dx + dy < 0 ? hsLt : hsDk);
+        } else if (onTetraRidge) {
+          col = isTLCorner ? hsHi : isBRCorner ? hsDk : hsLt;
+        } else {
+          col = upperFacet ? (isTLCorner ? hsLt : hsMid) : (isBRCorner ? hsLo : hsDk);
+        }
+        // Subtle machined corner micro-grain
+        if (!onMiter && !nearRivet && hash2D(x, y, 71) > 0.88) {
+          col = col.map((v) => Math.max(0, Math.min(255, v + 8)));
+        }
+        setPx(d, S, x, y, col);
+        continue;
+      }
+
+      // Inner octagonal Concrete Tile surface (matching Expansion Plaza Concrete palette & pixel density 1:1)
+      const qx = x < S / 2 ? 0 : 1, qy = y < S / 2 ? 0 : 1;
+      const qShift = (qx === 0 && qy === 0) ? 0.04 : (qx === 1 && qy === 1) ? -0.04 : (qx === 1 ? 0.015 : -0.015);
+      const brush = (y & 1) ? 0.018 : -0.015;
+      const seed = 41 + qx * 7 + qy * 13;
+      const mottle = (smoothNoise2D(x, y, 7.5, seed) - 0.5) * 0.16;
+      const fine = (hash2D(x, y, seed + 29) - 0.5) * 0.095;
+      const pore = hash2D(x, y, seed + 67) < 0.028 ? -0.13 : (hash2D(x, y, seed + 83) > 0.974 ? 0.09 : 0);
+      const dirLight = ((mid - x) + (mid - y)) * 0.0038;
+      let v = 0.60 + shadeShift + mottle + fine + pore + dirLight + qShift + brush;
+
+      const onOctRimTL = (x === 1 || y === 1 || (od >= octLim - 1.15 && dx + dy < 0));
+      const onOctRimBR = (x === S - 2 || y === S - 2 || (od >= octLim - 1.15 && dx + dy >= 0));
+      let rgb;
+      if (onOctRimTL) rgb = concreteShadeRgb(0.91 + shadeShift);
+      else if (onOctRimBR) rgb = concreteShadeRgb(0.24 + shadeShift);
+      else if (x === 17 || y === 17) rgb = concreteShadeRgb(0.18 + shadeShift);
+      else if (x === 18 || y === 18) rgb = concreteShadeRgb(0.84 + shadeShift);
+      else rgb = concreteShadeRgb(v);
+
+      // Structural damage cracks when Tile Stone is below 50% HP
+      if (damaged) {
+        const dCrk1 = Math.abs((x - 17) * 0.72 - (y - 17) * 0.68 + Math.sin(y * 0.45) * 1.4);
+        const dCrk2 = Math.abs((x - 18) * 0.45 + (y - 17) * 0.89 + Math.cos(x * 0.5) * 1.3);
+        if ((dCrk1 < 0.75 && x >= 8 && x <= 27) || (dCrk2 < 0.72 && y >= 10 && y <= 28 && x >= 11)) {
+          rgb = crackDk;
+        } else if ((dCrk1 < 1.55 && x >= 8 && x <= 27) || (dCrk2 < 1.45 && y >= 10 && y <= 28 && x >= 11)) {
+          rgb = crackMid;
+        }
+      }
+      setPx(d, S, x, y, rgb);
+    }
+    ctx.putImageData(img, 0, 0);
+    return c;
+  }
+
   const sprites = {
     boardFrame: bakeBoardFrame(),
     concrete: bakeConcreteTile(),
+    tileStone: {
+      top: bakeTileStoneFace(0.03, false),
+      front: bakeTileStoneFace(-0.14, false),
+      side: bakeTileStoneFace(-0.26, false),
+      topDmg: bakeTileStoneFace(0.03, true),
+      frontDmg: bakeTileStoneFace(-0.14, true),
+      sideDmg: bakeTileStoneFace(-0.26, true)
+    },
     cracked: bakeCrackedTile(false),
     crackedCrumbling: bakeCrackedTile(true),
     voidTile: bakeVoidTile(),
@@ -3225,6 +3536,14 @@
     return false;
   }
 
+  function animateObjectAlongPath(objId, path, speed, onDone) {
+    state.busy = true;
+    hideEntityTooltip();
+    state.objectAnim = { objId, path, segIdx: 0, progress: 0, speed, onDone };
+    refreshReachable();
+    syncUI();
+  }
+
   function stepPathAnimation() {
     ["p1", "p2"].forEach((uid) => {
       const g = net.guestGlide[uid];
@@ -3232,6 +3551,29 @@
       g.t += 0.16;
       if (g.t >= 1) net.guestGlide[uid] = null;
     });
+
+    if (state.objectAnim) {
+      const oanim = state.objectAnim;
+      oanim.progress += oanim.speed;
+      if (oanim.progress >= 1) {
+        oanim.progress = 0;
+        oanim.segIdx++;
+        const arrived = oanim.path[oanim.segIdx];
+        const obj = objectById(oanim.objId);
+        if (obj && arrived) {
+          obj.row = arrived.row;
+          obj.col = arrived.col;
+        }
+        if (oanim.segIdx >= oanim.path.length - 1) {
+          const done = oanim.onDone;
+          state.objectAnim = null;
+          state.busy = false;
+          if (done) done();
+        }
+      }
+      return;
+    }
+
     const anim = state.activePathAnim;
     if (!anim) return;
 
@@ -3335,6 +3677,11 @@
     const sc = u.col + dir.dc;
     if (sr < 0 || sr >= GRID_SIZE || sc < 0 || sc >= GRID_SIZE) {
       pushLog(`${u.name} ended turn on a ${tileLabel} (blocked by border wall)${isSolidIce && u.stats.mbl > 1 ? " — MBL -1 next turn!" : "."}`);
+      onComplete();
+      return;
+    }
+    if (isMassiveAt(sr, sc)) {
+      pushLog(`${u.name} ended turn on a ${tileLabel} (blocked by Tile Stone at ${coordLabel(sr, sc)})${isSolidIce && u.stats.mbl > 1 ? " — MBL -1 next turn!" : "."}`);
       onComplete();
       return;
     }
@@ -3479,6 +3826,9 @@
     state.quickStepDeckIndex = null;
     state.quickStepQuickDrawHandIndex = null;
     state.quickStepRecallInfo = null;
+    state.tileStonePlaceActive = false;
+    state.tileStonePlaceSrc = null;
+    state.attackTargetChoice = null;
     state.touchPendingMove = null;
     state.touchEntityTooltipId = null;
     closeCardModal();
@@ -3716,7 +4066,7 @@
     for (let r = 0; r < GRID_SIZE; r++) {
       for (let c = 0; c < GRID_SIZE; c++) {
         const d = calcGridDistHalf(targetUnit.row, targetUnit.col, r, c);
-        if (d > 0 && d <= maxDistHalf) out.push({ row: r, col: c });
+        if (d > 0 && d <= maxDistHalf && !isMassiveAt(r, c)) out.push({ row: r, col: c });
       }
     }
     return out;
@@ -3727,9 +4077,154 @@
     if (!targetUnit || targetUnit.hp <= 0) return;
     const options = getPushTilesForTarget(targetUnit, 4);
     if (options.length === 0) return;
-    state.pushChoice = { pusherId, targetId, options };
+    state.pushChoice = { pushKind: "unit", pusherId, targetId, options };
     refreshReachable();
     syncUI();
+  }
+
+  function findOpenDisplacementTile(fromRow, fromCol, dr, dc, ignoreObjId = null) {
+    const primaryR = fromRow + dr, primaryC = fromCol + dc;
+    if (primaryR >= 0 && primaryR < GRID_SIZE && primaryC >= 0 && primaryC < GRID_SIZE && !isMassiveAt(primaryR, primaryC, ignoreObjId)) {
+      return { row: primaryR, col: primaryC };
+    }
+    // Fallback to any adjacent open space if the direct shove direction hits a border wall or another MASSIVE object
+    const fallbacks = [
+      [-1, 0], [1, 0], [0, -1], [0, 1],
+      [-1, -1], [-1, 1], [1, -1], [1, 1]
+    ];
+    for (let i = 0; i < fallbacks.length; i++) {
+      const r = fromRow + fallbacks[i][0], c = fromCol + fallbacks[i][1];
+      if (r < 0 || r >= GRID_SIZE || c < 0 || c >= GRID_SIZE) continue;
+      if (!isMassiveAt(r, c, ignoreObjId)) return { row: r, col: c };
+    }
+    return null;
+  }
+
+  function applyDirectCrushDamageToUnit(pusher, victim, dmg, sourceLabel) {
+    let absorbed = 0;
+    let finalDmg = dmg;
+    const effBuff = effectiveDefenseBuff(victim);
+    if (effBuff > 0) {
+      absorbed = Math.min(dmg, effBuff);
+      finalDmg = dmg - absorbed;
+      victim.defenseBuff = Math.max(0, effBuff - absorbed);
+    }
+    victim.hp = Math.max(0, victim.hp - finalDmg);
+    state.hitFx = {
+      row: victim.row,
+      col: victim.col,
+      text: absorbed > 0 && finalDmg === 0 ? "BRACED! 0" : `CRUSH -${finalDmg}`,
+      fxType: absorbed > 0 ? "block" : "attack",
+      framesLeft: 48,
+      maxFrames: 48
+    };
+    if (absorbed > 0) {
+      pushLog(`${victim.name}'s Brace absorbed ${absorbed} DMG from ${sourceLabel}! Took ${finalDmg} DMG (${victim.hp}/${victim.maxHp} HP).`);
+    } else {
+      pushLog(`${victim.name} was struck by ${sourceLabel} for ${finalDmg} DMG! (${victim.hp}/${victim.maxHp} HP)`);
+    }
+    if (victim.hp <= 0 && !state.winnerId) {
+      state.winnerId = opponentIdOf(victim.id);
+      pushLog(`${state.units[state.winnerId].name} wins the battle!`);
+    }
+  }
+
+  function resolveTileStoneSlide(pusher, stone, destRow, destCol, verb = "pushed") {
+    const startRow = stone.row, startCol = stone.col;
+    const dr = Math.sign(destRow - startRow);
+    const dc = Math.sign(destCol - startCol);
+    const steps = Math.max(Math.abs(destRow - startRow), Math.abs(destCol - startCol));
+    if (steps <= 0) { refreshReachable(); syncUI(); return; }
+
+    let curR = startRow, curC = startCol;
+    const stonePath = [{ row: curR, col: curC }];
+    let heavyBlocker = null;
+    let impact = null;
+
+    for (let s = 1; s <= steps; s++) {
+      const nr = curR + dr;
+      const nc = curC + dc;
+      if (nr < 0 || nr >= GRID_SIZE || nc < 0 || nc >= GRID_SIZE) break;
+      const hitUnits = unitsAt(nr, nc);
+      const hitObj = objectAt(nr, nc, stone.id);
+      const heavyUnit = hitUnits.find((u) => isEntityHeavy(u));
+      if (heavyUnit || isObjectHeavy(hitObj)) {
+        heavyBlocker = heavyUnit || hitObj;
+        break;
+      }
+      if (hitUnits.length > 0 || hitObj) {
+        const displaceTo = findOpenDisplacementTile(nr, nc, dr, dc, stone.id);
+        impact = { row: nr, col: nc, units: hitUnits, obj: hitObj, displaceTo };
+        if (displaceTo) {
+          curR = nr;
+          curC = nc;
+          stonePath.push({ row: curR, col: curC });
+        }
+        break;
+      }
+      curR = nr;
+      curC = nc;
+      stonePath.push({ row: curR, col: curC });
+    }
+
+    const fromLabel = coordLabel(startRow, startCol);
+    const finishSlide = () => {
+      const toLabel = coordLabel(stone.row, stone.col);
+      if (heavyBlocker) {
+        state.hitFx = { row: heavyBlocker.row, col: heavyBlocker.col, text: "HEAVY! BLOCKED", fxType: "block", framesLeft: 48, maxFrames: 48 };
+        pushLog(`${pusher.name} ${verb} Tile Stone (${fromLabel} → ${toLabel}), stopped right before ${heavyBlocker.name} (HEAVY)!`);
+        state.inspectedTile = { row: stone.row, col: stone.col };
+        refreshReachable();
+        syncUI();
+        return;
+      }
+
+      if (impact) {
+        const crushDmg = stone.hp;
+        const sourceLabel = `pushed Tile Stone (${crushDmg} HP)`;
+        if (impact.obj) {
+          impact.obj.hp = Math.max(0, impact.obj.hp - crushDmg);
+          if (impact.obj.hp <= 0) {
+            state.objects = state.objects.filter((o) => o.id !== impact.obj.id);
+            pushLog(`Tile Stone at ${coordLabel(impact.row, impact.col)} took ${crushDmg} collision DMG and SHATTERED!`);
+          } else if (impact.displaceTo && !isMassiveAt(impact.displaceTo.row, impact.displaceTo.col, impact.obj.id) && unitsAt(impact.displaceTo.row, impact.displaceTo.col).length === 0) {
+            const oldLbl = coordLabel(impact.obj.row, impact.obj.col);
+            impact.obj.row = impact.displaceTo.row;
+            impact.obj.col = impact.displaceTo.col;
+            pushLog(`Tile Stone at ${oldLbl} was shoved → ${coordLabel(impact.obj.row, impact.obj.col)} and took ${crushDmg} DMG (${impact.obj.hp}/${impact.obj.maxHp} HP)!`);
+          } else {
+            pushLog(`Tile Stone at ${coordLabel(impact.row, impact.col)} took ${crushDmg} collision DMG (${impact.obj.hp}/${impact.obj.maxHp} HP)!`);
+          }
+        }
+        if (impact.units.length > 0) {
+          impact.units.forEach((u) => {
+            if (impact.displaceTo) {
+              const oldLbl = coordLabel(u.row, u.col);
+              u.row = impact.displaceTo.row;
+              u.col = impact.displaceTo.col;
+              pushLog(`${u.name} was pushed out of ${oldLbl} → ${coordLabel(u.row, u.col)} by the Tile Stone!`);
+            }
+            applyDirectCrushDamageToUnit(pusher, u, crushDmg, sourceLabel);
+          });
+        }
+        state.inspectedTile = { row: stone.row, col: stone.col };
+        refreshReachable();
+        syncUI();
+        return;
+      }
+
+      state.hitFx = { row: stone.row, col: stone.col, text: verb === "pulled" ? "PULLED!" : "PUSHED!", fxType: "dodge", framesLeft: 40, maxFrames: 40 };
+      pushLog(`${pusher.name} ${verb} Tile Stone ${fromLabel} → ${toLabel} with Solar Palm!`);
+      state.inspectedTile = { row: stone.row, col: stone.col };
+      refreshReachable();
+      syncUI();
+    };
+
+    if (stonePath.length >= 2) {
+      animateObjectAlongPath(stone.id, stonePath, 0.2, finishSlide);
+    } else {
+      finishSlide();
+    }
   }
 
   function executeSolarPalmPush(row, col) {
@@ -3742,11 +4237,17 @@
       return;
     }
     const pusher = state.units[pc.pusherId];
+    state.pushChoice = null;
+    state.touchPendingMove = null;
+    if (pc.pushKind === "tile_stone") {
+      const stone = objectById(pc.stoneId);
+      if (!stone) { refreshReachable(); syncUI(); return; }
+      resolveTileStoneSlide(pusher, stone, row, col, "pushed");
+      return;
+    }
     const target = state.units[pc.targetId];
     const fromLabel = coordLabel(target.row, target.col);
     const toLabel = coordLabel(row, col);
-    state.pushChoice = null;
-    state.touchPendingMove = null;
     animateUnitAlongPath(target.id, [{ row: target.row, col: target.col }, { row, col }], 0.18, () => {
       state.hitFx = { row, col, text: "PUSHED!", fxType: "dodge", framesLeft: 42, maxFrames: 42 };
       pushLog(`${pusher.name} shoved ${target.name} ${fromLabel} → ${toLabel} with Solar Palm PUSH!`);
@@ -3764,10 +4265,69 @@
       return;
     }
     const pusher = state.units[pc.pusherId];
-    const target = state.units[pc.targetId];
+    const targetName = pc.pushKind === "tile_stone" ? "the Tile Stone" : state.units[pc.targetId].name;
     state.pushChoice = null;
     state.touchPendingMove = null;
-    pushLog(`${pusher.name} chose not to push ${target.name}.`);
+    pushLog(`${pusher.name} chose not to push ${targetName}.`);
+    refreshReachable();
+    syncUI();
+  }
+
+  function startTileStonePlacement(src) {
+    const activeUnit = state.units[state.activeSide];
+    if (getTileStonePlacementTiles(activeUnit).length === 0) return;
+    closeCardModal();
+    state.tileStonePlaceActive = true;
+    state.tileStonePlaceSrc = src;
+    refreshReachable();
+    syncUI();
+  }
+
+  function executeTileStonePlace(row, col) {
+    if (!isMyTurn() || !state.tileStonePlaceActive) return;
+    const activeUnit = state.units[state.activeSide];
+    const valid = getTileStonePlacementTiles(activeUnit).some((t) => t.row === row && t.col === col);
+    if (!valid) {
+      state.tileStonePlaceActive = false;
+      state.tileStonePlaceSrc = null;
+      refreshReachable();
+      syncUI();
+      return;
+    }
+    const src = state.tileStonePlaceSrc;
+    if (isGuest()) {
+      sendGuestAction("PLACE_TILE_STONE", { row, col, src });
+      state.tileStonePlaceActive = false;
+      state.tileStonePlaceSrc = null;
+      refreshReachable();
+      syncUI();
+      return;
+    }
+    markMatchStarted();
+    consumeAttackCardSource(activeUnit, src);
+    state.tileStonePlaceActive = false;
+    state.tileStonePlaceSrc = null;
+
+    const targetOnMetal = tileAt(row, col) === "metal";
+    const reinforcedBonus = isOnTileType(activeUnit, "metal") || targetOnMetal;
+    const hp = calcTileStoneHp(activeUnit, targetOnMetal);
+    const obj = {
+      id: `obj_${++state.objSeq}`,
+      kind: "tile_stone",
+      name: "Tile Stone",
+      ownerId: activeUnit.id,
+      row,
+      col,
+      hp,
+      maxHp: hp,
+      massive: true,
+      reinforcedBonus
+    };
+    state.objects.push(obj);
+    state.hitFx = { row, col, text: `STONE ${hp}HP`, fxType: "block", framesLeft: 44, maxFrames: 44 };
+    const via = formatAttackSourcePrefix(src);
+    pushLog(`${activeUnit.name} ${via}created a Tile Stone at ${coordLabel(row, col)} (${hp} HP${reinforcedBonus ? " · +100 Reinforced!" : ""})!`);
+    state.inspectedTile = { row, col };
     refreshReachable();
     syncUI();
   }
@@ -3794,6 +4354,7 @@
       return getDiscardCardGroups(unit, (cid) => !isRetrievalCard(cid)).length > 0;
     }
     if (card.kind === "movement") return getCardinalNeighbors(unit.row, unit.col).length > 0;
+    if (card.kind === "object") return getTileStonePlacementTiles(unit).length > 0;
     if (card.kind === "defense") return !state.hasAttackedThisTurn;
     if (card.kind === "shot") return true;
     if (card.kind === "melee") {
@@ -3837,6 +4398,120 @@
     return "";
   }
 
+  function getEnemyAttackInfo(attacker, target, card, copyKind = null) {
+    const isMeleeOnly = copyKind === "melee_only";
+    const isShotOnly = copyKind === "shot_only";
+    const strike = (card.kind === "melee" && !isShotOnly)
+      ? getMeleeStrikeInfo(attacker, target, card)
+      : { canHit: false, isLunge: false, path: null, costHalf: Infinity };
+    const asShot = isShotOnly
+      ? true
+      : isMeleeOnly
+        ? false
+        : (card.kind === "shot" || (card.kind === "melee" && Boolean(card.throwable) && !strike.canHit));
+    const losClear = hasLineOfSight(attacker.row, attacker.col, target.row, target.col);
+    if (asShot) {
+      return { canHit: losClear, asShot: true, strike, losBlocked: !losClear, canPullEnemy: false };
+    }
+    const canPullEnemy = Boolean(card.canPull && strike.canHit && strike.isLunge && losClear);
+    return { canHit: strike.canHit, asShot: false, strike, losBlocked: false, canPullEnemy };
+  }
+
+  function launchObjectAttackCard(cardId, src, objId, objMode = "attack") {
+    if (state.busy || state.winnerId || state.pendingAttack || state.pushChoice || !isMyTurn()) return;
+    if (!areOnlineClassesReady()) return;
+    const activeUnit = state.units[state.activeSide];
+    if (src && src.kind === "command") {
+      if (!getUnitCommands(activeUnit).includes(src.commandId) || isCommandUsed(activeUnit, src.commandId)) return;
+    }
+    const obj = objectById(objId);
+    const card = BATTLE_CARDS[cardId];
+    if (!obj || !card) return;
+
+    const usedCopyKind = (src && src.kind === "hand" && activeUnit.hand[src.handIndex] !== undefined)
+      ? handCopyKind(activeUnit.hand[src.handIndex])
+      : null;
+
+    if (isGuest()) {
+      closeCardModal();
+      sendGuestAction("ATTACK_OBJECT", { cardId, src, objId, objMode });
+      return;
+    }
+
+    markMatchStarted();
+    consumeAttackCardSource(activeUnit, src);
+    state.hasAttackedThisTurn = true;
+    closeCardModal();
+
+    const via = formatAttackSourcePrefix(src);
+
+    // Solar Palm against Tile Stone: 0 DMG — PUSH or PULL!
+    if (card.id === "solar_palm") {
+      if (objMode === "pull") {
+        const pullInfo = getPalmPullInfoForObject(activeUnit, obj);
+        if (!pullInfo) { refreshReachable(); syncUI(); return; }
+        resolveTileStoneSlide(activeUnit, obj, pullInfo.landRow, pullInfo.landCol, "pulled");
+        return;
+      }
+      const strike = getMeleeStrikeInfoForObject(activeUnit, obj, card);
+      const openPush = () => {
+        const opts = getTileStonePushOptions(obj);
+        if (opts.length === 0) { refreshReachable(); syncUI(); return; }
+        pushLog(`${activeUnit.name} ${via}struck Tile Stone at ${coordLabel(obj.row, obj.col)} with Solar Palm (0 DMG) — choose PUSH direction!`);
+        state.pushChoice = { pushKind: "tile_stone", pusherId: activeUnit.id, stoneId: obj.id, options: opts };
+        refreshReachable();
+        syncUI();
+      };
+      if (strike.canHit && strike.isLunge && strike.path) {
+        animateUnitAlongPath(activeUnit.id, strike.path, 0.22, openPush);
+      } else {
+        openPush();
+      }
+      return;
+    }
+
+    // Standard Melee / Shot attack against a Tile Stone (deals damage, no reaction!)
+    const isMeleeOnly = usedCopyKind === "melee_only";
+    const isShotOnly = usedCopyKind === "shot_only";
+    const strike = (card.kind === "melee" && !isShotOnly)
+      ? getMeleeStrikeInfoForObject(activeUnit, obj, card)
+      : { canHit: false, isLunge: false, path: null, costHalf: Infinity };
+    const asShot = isShotOnly ? true : isMeleeOnly ? false : (card.kind === "shot" || (card.kind === "melee" && card.throwable && !strike.canHit));
+
+    let gainedFangsCopy = null;
+    if (card.throwable && !usedCopyKind && activeUnit.hand.length < HAND_MAX_SIZE) {
+      gainedFangsCopy = asShot ? "melee_only" : "shot_only";
+      activeUnit.hand.push({ id: cardId, copyKind: gainedFangsCopy });
+    }
+    const fangsNote = gainedFangsCopy ? ` Gained a ${copyKindLabel(gainedFangsCopy)} copy of ${card.name} in Hand!` : "";
+    const dmg = calcCardDamage(card, activeUnit, asShot);
+
+    const dealToStone = () => {
+      obj.hp = Math.max(0, obj.hp - dmg);
+      const lbl = coordLabel(obj.row, obj.col);
+      if (obj.hp <= 0) {
+        state.objects = state.objects.filter((o) => o.id !== obj.id);
+        state.hitFx = { row: obj.row, col: obj.col, text: "SHATTERED!", fxType: "attack", framesLeft: 48, maxFrames: 48 };
+        pushLog(`${activeUnit.name} ${via}destroyed the Tile Stone at ${lbl} with ${card.name} (${dmg} DMG)!${fangsNote}`);
+      } else {
+        state.hitFx = { row: obj.row, col: obj.col, text: `-${dmg} HP`, fxType: "attack", framesLeft: 44, maxFrames: 44 };
+        pushLog(`${activeUnit.name} ${via}hit Tile Stone at ${lbl} with ${card.name} for ${dmg} DMG (${obj.hp}/${obj.maxHp} HP left).${fangsNote}`);
+      }
+      refreshReachable();
+      syncUI();
+    };
+
+    if (asShot) {
+      const shotColor = card.id === "solar_arrow" ? "#fde047" : card.id === "solar_magnum" ? "#fb923c" : "#67e8f9";
+      fireShotBeam(activeUnit, obj, shotColor);
+      dealToStone();
+    } else if (strike.canHit && strike.isLunge && strike.path) {
+      animateUnitAlongPath(activeUnit.id, strike.path, 0.22, dealToStone);
+    } else {
+      dealToStone();
+    }
+  }
+
   function launchAttackCard(cardId, src, palmMode = "lunge") {
     if (state.busy || state.winnerId || state.pendingAttack || state.pushChoice || !isMyTurn()) return;
     if (!areOnlineClassesReady()) return;
@@ -3853,15 +4528,11 @@
       ? handCopyKind(activeUnit.hand[src.handIndex])
       : null;
 
-    const strike = (card.kind === "melee" && usedCopyKind !== "shot_only")
-      ? getMeleeStrikeInfo(activeUnit, targetUnit, card)
-      : { canHit: false, isLunge: false, path: null, costHalf: 0 };
-    const asShot = usedCopyKind === "shot_only"
-      ? true
-      : usedCopyKind === "melee_only"
-        ? false
-        : (card.kind === "shot" || (card.kind === "melee" && card.throwable && !strike.canHit));
-    if (!asShot && !strike.canHit) return;
+    const enemyInfo = getEnemyAttackInfo(activeUnit, targetUnit, card, usedCopyKind);
+    if (!enemyInfo.canHit) return;
+    const strike = enemyInfo.strike;
+    const asShot = enemyInfo.asShot;
+    if (palmMode === "pull" && !enemyInfo.canPullEnemy) palmMode = "lunge";
 
     if (isGuest()) {
       closeCardModal();
@@ -3931,21 +4602,46 @@
     const targetUnit = state.units[opponentIdOf(state.activeSide)];
     const card = BATTLE_CARDS[cardId];
     if (!card) return;
-    if (card.canPull) {
-      const strike = getMeleeStrikeInfo(activeUnit, targetUnit, card);
-      if (strike.canHit && strike.isLunge) {
-        state.palmApproach = {
-          cardId,
-          src,
-          fromLabel: coordLabel(activeUnit.row, activeUnit.col),
-          toLabel: coordLabel(targetUnit.row, targetUnit.col),
-          distStr: formatMp(strike.costHalf)
-        };
-        state.modalMode = "palm_approach";
-        hideCursorTooltip();
-        renderCardModal();
-        return;
+    const usedCopyKind = (src && src.kind === "hand" && activeUnit.hand[src.handIndex] !== undefined)
+      ? handCopyKind(activeUnit.hand[src.handIndex])
+      : null;
+    const enemyInfo = getEnemyAttackInfo(activeUnit, targetUnit, card, usedCopyKind);
+    const objTargets = getAttackableObjectsForCard(activeUnit, card, usedCopyKind);
+
+    if (objTargets.length > 0) {
+      if (!enemyInfo.canHit && objTargets.length === 1) {
+        const ot = objTargets[0];
+        if (card.id === "solar_palm") {
+          const canPush = ot.strike && ot.strike.canHit;
+          const canPull = Boolean(ot.pullInfo);
+          if (canPush && !canPull) { launchObjectAttackCard(cardId, src, ot.obj.id, "push"); return; }
+          if (canPull && !canPush) { launchObjectAttackCard(cardId, src, ot.obj.id, "pull"); return; }
+        } else {
+          launchObjectAttackCard(cardId, src, ot.obj.id, "attack");
+          return;
+        }
       }
+      state.attackTargetChoice = { cardId, src, usedCopyKind, enemyInfo, objTargets };
+      state.modalMode = "attack_target";
+      hideCursorTooltip();
+      renderCardModal();
+      return;
+    }
+
+    if (!enemyInfo.canHit) return;
+    if (card.canPull && enemyInfo.canPullEnemy) {
+      const strike = enemyInfo.strike;
+      state.palmApproach = {
+        cardId,
+        src,
+        fromLabel: coordLabel(activeUnit.row, activeUnit.col),
+        toLabel: coordLabel(targetUnit.row, targetUnit.col),
+        distStr: formatMp(strike.costHalf)
+      };
+      state.modalMode = "palm_approach";
+      hideCursorTooltip();
+      renderCardModal();
+      return;
     }
     launchAttackCard(cardId, src, "lunge");
   }
@@ -3981,8 +4677,8 @@
       }
       markMatchStarted();
       markCommandUsed(activeUnit, cardId);
-      const baseBuff = calcBaseBlockPower(card, activeUnit);
-      activeUnit.defenseBuff = baseBuff;
+      const buffVal = calcBlockPower(card, activeUnit);
+      activeUnit.defenseBuff = buffVal; // Replaces any existing barrier (no stacking)
       const effBuff = effectiveDefenseBuff(activeUnit);
       closeCardModal();
       state.hitFx = {
@@ -3993,7 +4689,7 @@
         framesLeft: 44,
         maxFrames: 44
       };
-      const reinfNote = isOnTileType(activeUnit, "metal") ? " (2× Reinforced!)" : "";
+      const reinfNote = isOnTileType(activeUnit, "metal") ? " (+50 Reinforced!)" : "";
       pushLog(`${activeUnit.name} used Command: ${card.name} (+${effBuff} DEF Buff${reinfNote}) and ended their turn.`);
       endActiveTurn(true);
       return;
@@ -4068,8 +4764,8 @@
       }
       markMatchStarted();
       discardFromHand(activeUnit, handIndex);
-      const baseBuff = calcBaseBlockPower(card, activeUnit);
-      activeUnit.defenseBuff = baseBuff;
+      const buffVal = calcBlockPower(card, activeUnit);
+      activeUnit.defenseBuff = buffVal; // Replaces any existing barrier (no stacking)
       const effBuff = effectiveDefenseBuff(activeUnit);
       closeCardModal();
       state.hitFx = {
@@ -4080,10 +4776,15 @@
         framesLeft: 44,
         maxFrames: 44
       };
-      const reinfNote = isOnTileType(activeUnit, "metal") ? " (2× Reinforced!)" : "";
+      const reinfNote = isOnTileType(activeUnit, "metal") ? " (+50 Reinforced!)" : "";
       const vanNote = copyKind === "illusory" ? "Illusory Copy vanished" : "discarded";
       pushLog(`${activeUnit.name} activated ${card.name} (+${effBuff} DEF Buff${reinfNote}, ${vanNote}) and ended their turn.`);
       endActiveTurn(true);
+      return;
+    }
+
+    if (card.kind === "object") {
+      startTileStonePlacement({ kind: "hand", handIndex });
       return;
     }
 
@@ -4177,8 +4878,8 @@
       markMatchStarted();
       recycleDiscardIndex(activeUnit, discardIdx);
       consumeRetrievalSource(activeUnit, src);
-      const baseBuff = calcBaseBlockPower(card, activeUnit);
-      activeUnit.defenseBuff = baseBuff;
+      const buffVal = calcBlockPower(card, activeUnit);
+      activeUnit.defenseBuff = buffVal; // Replaces any existing barrier (no stacking)
       const effBuff = effectiveDefenseBuff(activeUnit);
       closeCardModal();
       state.hitFx = {
@@ -4189,10 +4890,15 @@
         framesLeft: 44,
         maxFrames: 44
       };
-      const reinfNote = isOnTileType(activeUnit, "metal") ? " (2× Reinforced!)" : "";
+      const reinfNote = isOnTileType(activeUnit, "metal") ? " (+50 Reinforced!)" : "";
       const viaStr = src.mode === "quick_draw" ? "Quick Draw → Emergency Recall" : "Emergency Recall";
       pushLog(`${activeUnit.name} sacrificed ${viaStr} to recall ${card.name} (+${effBuff} DEF Buff${reinfNote}) and ended their turn.`);
       endActiveTurn(true);
+      return;
+    }
+
+    if (card.kind === "object") {
+      startTileStonePlacement({ kind: "recall", discardIdx, retrievalSource: src });
       return;
     }
 
@@ -4267,8 +4973,8 @@
         discardFromHand(activeUnit, qdHandIdx);
         discardFromDeck(activeUnit, deckIndex);
       }
-      const baseBuff = calcBaseBlockPower(card, activeUnit);
-      activeUnit.defenseBuff = baseBuff;
+      const buffVal = calcBlockPower(card, activeUnit);
+      activeUnit.defenseBuff = buffVal; // Replaces any existing barrier (no stacking)
       const effBuff = effectiveDefenseBuff(activeUnit);
       closeCardModal();
       state.hitFx = {
@@ -4279,10 +4985,15 @@
         framesLeft: 44,
         maxFrames: 44
       };
-      const reinfNote = isOnTileType(activeUnit, "metal") ? " (2× Reinforced!)" : "";
+      const reinfNote = isOnTileType(activeUnit, "metal") ? " (+50 Reinforced!)" : "";
       const viaStr = fromRecall ? "Emergency Recall → Quick Draw" : "Quick Draw";
       pushLog(`${activeUnit.name} sacrificed ${viaStr} to activate ${card.name} from Deck (+${effBuff} DEF Buff${reinfNote}) and ended their turn.`);
       endActiveTurn(true);
+      return;
+    }
+
+    if (card.kind === "object") {
+      startTileStonePlacement({ kind: "quick_draw", qdHandIdx, fromRecall, deckIndex });
       return;
     }
 
@@ -5506,10 +6217,9 @@
 
     const effBuff = effectiveDefenseBuff(victim);
     if (effBuff > 0) {
-      const mult = isOnTileType(victim, "metal") ? 2 : 1;
       absorbed = Math.min(rawDmg, effBuff);
       finalDmg = rawDmg - absorbed;
-      victim.defenseBuff = Math.max(0, victim.defenseBuff - Math.ceil(absorbed / mult));
+      victim.defenseBuff = Math.max(0, effBuff - absorbed);
     }
 
     victim.hp = Math.max(0, victim.hp - finalDmg);
@@ -5570,9 +6280,12 @@
     state.quickStepDeckIndex = null;
     state.quickStepQuickDrawHandIndex = null;
     state.quickStepRecallInfo = null;
+    state.tileStonePlaceActive = false;
+    state.tileStonePlaceSrc = null;
     state.quickDrawHandIndex = null;
     state.quickDrawFromRecall = null;
     state.palmApproach = null;
+    state.attackTargetChoice = null;
     state.retrievalSource = null;
     state.returnSelectedIndices = [];
     state.touchPendingMove = null;
@@ -5593,6 +6306,7 @@
     state.quickDrawHandIndex = null;
     state.quickDrawFromRecall = null;
     state.palmApproach = null;
+    state.attackTargetChoice = null;
     state.retrievalSource = null;
     state.returnSelectedIndices = [];
     hideCursorTooltip();
@@ -5627,9 +6341,14 @@
     } else if (card.id === "emergency_recall") {
       powerText = "PLAY FROM DISCARD";
       powerCls = "retrieval";
+    } else if (card.kind === "object") {
+      const hpVal = calcTileStoneHp(user, false);
+      const reinf = isOnTileType(user, "metal") ? " (+100)" : "";
+      powerText = `${hpVal} STR-based HP${reinf}`;
+      powerCls = "object";
     } else {
       const preBlk = calcBlockPower(card, user);
-      const reinf = isOnTileType(user, "metal") ? " (2×)" : "";
+      const reinf = isOnTileType(user, "metal") ? " (+50)" : "";
       powerText = `+${preBlk} STR-based DEF${reinf}`;
       powerCls = "block";
     }
@@ -5760,7 +6479,7 @@
         const isSelected = user.stagedDownloads.includes(idx);
         const btn = document.createElement("button");
         btn.type = "button";
-        const typeCls = card.kind === "movement" ? " item-dodge" : card.kind === "defense" ? " item-block" : card.kind === "utility" ? " item-utility" : card.kind === "retrieval" ? " item-retrieval" : card.kind === "shot" ? " item-shot" : "";
+        const typeCls = card.kind === "movement" ? " item-dodge" : card.kind === "defense" ? " item-block" : card.kind === "utility" ? " item-utility" : card.kind === "retrieval" ? " item-retrieval" : card.kind === "shot" ? " item-shot" : card.kind === "object" ? " item-object" : "";
         const stateCls = isSelected ? " selected-dl" : (canSelectMore ? "" : " locked");
         btn.className = "deck-name-item" + typeCls + stateCls;
         btn.setAttribute("aria-disabled", (isSelected || canSelectMore) ? "false" : "true");
@@ -5791,6 +6510,167 @@
           if (canAct && (isSelected || canSelectMore)) toggleStageDownload(idx);
         });
         grid.appendChild(btn);
+      });
+      return;
+    }
+
+    if (state.modalMode === "attack_target" && state.attackTargetChoice) {
+      const tc = state.attackTargetChoice;
+      const card = BATTLE_CARDS[tc.cardId];
+      const target = state.units[opponentIdOf(viewerSide)];
+      dlBanner.classList.remove("hidden");
+      dlBanner.innerHTML = "";
+      const backBtn = document.createElement("button");
+      backBtn.type = "button";
+      backBtn.className = "qd-back-btn";
+      backBtn.textContent = tc.src.kind === "quick_draw" ? "← Back to Quick Draw" : tc.src.kind === "recall" ? "← Back to Emergency Recall" : "← Back to Actions";
+      backBtn.addEventListener("click", () => {
+        state.attackTargetChoice = null;
+        state.modalMode = tc.src.kind === "quick_draw" ? "quick_draw" : tc.src.kind === "recall" ? "emergency_recall" : "hand";
+        renderCardModal();
+      });
+      const note = document.createElement("span");
+      note.textContent = `Choose your target for ${card.name}!`;
+      dlBanner.appendChild(backBtn);
+      dlBanner.appendChild(note);
+
+      titleEl.textContent = `${card.name} — Select Target`;
+      subEl.textContent = card.id === "solar_palm"
+        ? "Solar Palm deals 0 DMG to Tile Stones and lets you PUSH or PULL them!"
+        : "Target your opponent (requires Line of Sight for Shots) or attack a Tile Stone to chip/shatter it.";
+      grid.className = "deck-cards";
+
+      if (tc.enemyInfo.canHit) {
+        const dmg = calcCardDamage(card, user, tc.enemyInfo.asShot);
+        if (card.canPull && tc.enemyInfo.canPullEnemy) {
+          const strike = tc.enemyInfo.strike;
+          const lungeBtn = document.createElement("button");
+          lungeBtn.type = "button";
+          lungeBtn.className = "battle-card";
+          lungeBtn.innerHTML = `
+            <div class="card-tags-row"><span class="card-tag-pill tag-lunge">LUNGE · ENEMY</span></div>
+            <span class="card-name">Lunge ${target.name} (${coordLabel(target.row, target.col)})</span>
+            <span class="card-dmg-stat">${dmg} ${card.statLabel}-based DMG</span>
+            <span class="card-desc">Lunge ${formatMp(strike.costHalf)}px (0 MP) into ${target.name}'s space and strike!</span>
+            <span class="card-cta">▶ LUNGE &amp; STRIKE</span>
+          `;
+          lungeBtn.addEventListener("click", () => {
+            const cur = state.attackTargetChoice;
+            state.attackTargetChoice = null;
+            launchAttackCard(cur.cardId, cur.src, "lunge");
+          });
+          grid.appendChild(lungeBtn);
+
+          const pullBtn = document.createElement("button");
+          pullBtn.type = "button";
+          pullBtn.className = "battle-card";
+          pullBtn.style.borderColor = "rgba(232, 121, 249, 0.65)";
+          pullBtn.innerHTML = `
+            <div class="card-tags-row"><span class="card-tag-pill tag-pull">PULL · ENEMY</span></div>
+            <span class="card-name">Reel ${target.name} (${coordLabel(target.row, target.col)})</span>
+            <span class="card-dmg-stat">${dmg} ${card.statLabel}-based DMG</span>
+            <span class="card-desc">Pull ${target.name} into your space (${coordLabel(user.row, user.col)}) and strike!</span>
+            <span class="card-cta" style="color:#f5d0fe">▶ PULL &amp; STRIKE</span>
+          `;
+          pullBtn.addEventListener("click", () => {
+            const cur = state.attackTargetChoice;
+            state.attackTargetChoice = null;
+            launchAttackCard(cur.cardId, cur.src, "pull");
+          });
+          grid.appendChild(pullBtn);
+        } else {
+          const enemyBtn = document.createElement("button");
+          enemyBtn.type = "button";
+          enemyBtn.className = "battle-card" + (tc.enemyInfo.asShot ? " card-shot" : "");
+          enemyBtn.innerHTML = `
+            <div class="card-tags-row"><span class="card-tag-pill ${tc.enemyInfo.asShot ? "tag-shot" : ""}">${tc.enemyInfo.asShot ? "SHOT · ENEMY" : "MELEE · ENEMY"}</span></div>
+            <span class="card-name">${target.name} (${coordLabel(target.row, target.col)})</span>
+            <span class="card-dmg-stat${tc.enemyInfo.asShot ? " shot" : ""}">${dmg} ${card.statLabel}-based DMG</span>
+            <span class="card-desc">Target ${target.name} (${target.hp}/${target.maxHp} HP).</span>
+            <span class="card-cta">${tc.enemyInfo.asShot ? "▶ FIRE AT ENEMY" : "▶ STRIKE ENEMY"}</span>
+          `;
+          enemyBtn.addEventListener("click", () => {
+            const cur = state.attackTargetChoice;
+            state.attackTargetChoice = null;
+            launchAttackCard(cur.cardId, cur.src, "lunge");
+          });
+          grid.appendChild(enemyBtn);
+        }
+      } else if (tc.enemyInfo.losBlocked) {
+        const blockedBtn = document.createElement("button");
+        blockedBtn.type = "button";
+        blockedBtn.className = "battle-card card-shot";
+        blockedBtn.disabled = true;
+        blockedBtn.innerHTML = `
+          <div class="card-tags-row"><span class="card-tag-pill tag-massive">LOS BLOCKED</span></div>
+          <span class="card-name">${target.name} (${coordLabel(target.row, target.col)})</span>
+          <span class="card-dmg-stat shot">LINE OF SIGHT BLOCKED</span>
+          <span class="card-desc">A Tile Stone stands between you and ${target.name}. Destroy or shove it out of the way!</span>
+          <span class="card-cta">Blocked by Cover</span>
+        `;
+        grid.appendChild(blockedBtn);
+      }
+
+      tc.objTargets.forEach((ot) => {
+        const stone = ot.obj;
+        const lbl = coordLabel(stone.row, stone.col);
+        if (card.id === "solar_palm") {
+          if (ot.strike && ot.strike.canHit) {
+            const pushBtn = document.createElement("button");
+            pushBtn.type = "button";
+            pushBtn.className = "battle-card card-object";
+            pushBtn.innerHTML = `
+              <div class="card-tags-row"><span class="card-tag-pill tag-push">PUSH</span><span class="card-tag-pill tag-massive">MASSIVE</span></div>
+              <span class="card-name">Push Tile Stone (${lbl})</span>
+              <span class="card-dmg-stat object">${stone.hp}/${stone.maxHp} HP · 0 DMG</span>
+              <span class="card-desc">Shove this Tile Stone up to 2px! Deals ${stone.hp} DMG to non-HEAVY targets it slams into.</span>
+              <span class="card-cta" style="color:#fed7aa">▶ PUSH TILE STONE</span>
+            `;
+            pushBtn.addEventListener("click", () => {
+              const cur = state.attackTargetChoice;
+              state.attackTargetChoice = null;
+              launchObjectAttackCard(cur.cardId, cur.src, stone.id, "push");
+            });
+            grid.appendChild(pushBtn);
+          }
+          if (ot.pullInfo) {
+            const pullBtn = document.createElement("button");
+            pullBtn.type = "button";
+            pullBtn.className = "battle-card card-object";
+            pullBtn.style.borderColor = "rgba(232, 121, 249, 0.65)";
+            pullBtn.innerHTML = `
+              <div class="card-tags-row"><span class="card-tag-pill tag-pull">PULL</span><span class="card-tag-pill tag-massive">MASSIVE</span></div>
+              <span class="card-name">Pull Tile Stone (${lbl})</span>
+              <span class="card-dmg-stat object">${stone.hp}/${stone.maxHp} HP · 0 DMG</span>
+              <span class="card-desc">Reel this Tile Stone to ${coordLabel(ot.pullInfo.landRow, ot.pullInfo.landCol)} in front of you!</span>
+              <span class="card-cta" style="color:#f5d0fe">▶ PULL TILE STONE</span>
+            `;
+            pullBtn.addEventListener("click", () => {
+              const cur = state.attackTargetChoice;
+              state.attackTargetChoice = null;
+              launchObjectAttackCard(cur.cardId, cur.src, stone.id, "pull");
+            });
+            grid.appendChild(pullBtn);
+          }
+        } else {
+          const dmg = calcCardDamage(card, user, ot.asShot);
+          const oBtn = document.createElement("button");
+          oBtn.type = "button";
+          oBtn.className = "battle-card card-object";
+          oBtn.innerHTML = `
+            <div class="card-tags-row"><span class="card-tag-pill tag-object">STRUCTURE</span><span class="card-tag-pill tag-massive">MASSIVE</span></div>
+            <span class="card-name">Tile Stone (${lbl})</span>
+            <span class="card-dmg-stat object">${stone.hp}/${stone.maxHp} HP · -${dmg} DMG</span>
+            <span class="card-desc">${dmg >= stone.hp ? "Destroys this Tile Stone immediately!" : `Reduces Tile Stone to ${stone.hp - dmg}/${stone.maxHp} HP.`}</span>
+            <span class="card-cta">▶ ${ot.asShot ? "SHOOT" : "STRIKE"} TILE STONE</span>
+          `;
+          oBtn.addEventListener("click", () => {
+            const cur = state.attackTargetChoice;
+            state.attackTargetChoice = null;
+            launchObjectAttackCard(cur.cardId, cur.src, stone.id, "attack");
+          });
+          grid.appendChild(oBtn);
+        }
       });
       return;
     }
@@ -5899,20 +6779,25 @@
         const usedCls = " card-command" + (used ? " card-command-used" : "");
 
         if (card.kind === "melee") {
-          const strike = getMeleeStrikeInfo(user, target, card);
-          const asThrow = !strike.canHit && Boolean(card.throwable);
-          const dmg = calcCardDamage(card, user, asThrow);
+          const enemyInfo = getEnemyAttackInfo(user, target, card, null);
+          const objTargets = getAttackableObjectsForCard(user, card, null);
+          const strike = enemyInfo.strike;
+          const asThrow = enemyInfo.asShot;
+          const anyTarget = enemyInfo.canHit || objTargets.length > 0;
+          const dmg = calcCardDamage(card, user, asThrow && !(!enemyInfo.canHit && objTargets.length > 0 && !objTargets[0].asShot));
           btn.className = "battle-card" + (asThrow ? " card-shot" : "") + usedCls;
-          btn.disabled = used || (!strike.canHit && !asThrow);
+          btn.disabled = used || !anyTarget;
           const ctaLabel = used
             ? ctaUsed
-            : asThrow
-              ? "▶ THROW SHOT (COMMAND)"
-              : !strike.canHit
-                ? `Out of Range (>${formatMp(card.lungeHalf)}px)`
-                : strike.isLunge
-                  ? (card.canPull ? `▶ LUNGE / PULL ${formatMp(strike.costHalf)}px` : `▶ LUNGE ${formatMp(strike.costHalf)}px (COMMAND)`)
-                  : "▶ ATTACK (COMMAND)";
+            : !anyTarget
+              ? (enemyInfo.losBlocked ? "Blocked by Tile Stone (LOS)" : `Out of Range (>${formatMp(card.lungeHalf)}px)`)
+              : !enemyInfo.canHit && objTargets.length > 0
+                ? (card.id === "solar_palm" ? "▶ PUSH / PULL TILE STONE (CMD)" : "▶ TARGET TILE STONE (CMD)")
+                : asThrow
+                  ? "▶ THROW SHOT (COMMAND)"
+                  : strike.isLunge
+                    ? (card.canPull && enemyInfo.canPullEnemy ? `▶ LUNGE / PULL ${formatMp(strike.costHalf)}px` : `▶ LUNGE ${formatMp(strike.costHalf)}px (COMMAND)`)
+                    : "▶ ATTACK (COMMAND)";
           const dmgLine = asThrow
             ? `${dmg} ${card.statLabel}-based SHOT DMG`
             : `${dmg} ${card.statLabel}-based DMG`;
@@ -5925,19 +6810,22 @@
             <span class="card-cta">${ctaLabel}</span>
           `;
         } else if (card.kind === "shot") {
+          const enemyInfo = getEnemyAttackInfo(user, target, card, null);
+          const objTargets = getAttackableObjectsForCard(user, card, null);
+          const anyTarget = enemyInfo.canHit || objTargets.length > 0;
           const dmg = calcCardDamage(card, user, true);
           const distHalf = calcGridDistHalf(user.row, user.col, target.row, target.col);
           const rangePen = getShotRangePenalty(card, user, target, true);
           const penTag = rangePen.defBonus > 0 ? " (-2 PRB)" : "";
           btn.className = "battle-card card-shot" + usedCls;
-          btn.disabled = used;
+          btn.disabled = used || !anyTarget;
           btn.innerHTML = `
             ${cardTagsHtml(card)}
             ${cmdPillRow}
             <span class="card-name">${card.name}</span>
             <span class="card-dmg-stat shot">${dmg} ${card.statLabel}-based DMG</span>
             <span class="card-flavor">${card.flavor}</span>
-            <span class="card-cta" style="color:#fed7aa">${used ? ctaUsed : `▶ FIRE SHOT (${formatMp(distHalf)}px${penTag} · CMD)`}</span>
+            <span class="card-cta" style="color:#fed7aa">${used ? ctaUsed : !anyTarget ? "Blocked by Tile Stone (LOS)" : (!enemyInfo.canHit && objTargets.length > 0) ? "▶ SHOOT TILE STONE (CMD)" : `▶ FIRE SHOT (${formatMp(distHalf)}px${penTag} · CMD)`}</span>
           `;
         } else if (card.kind === "movement") {
           btn.className = "battle-card card-dodge" + usedCls;
@@ -5959,7 +6847,7 @@
             ${cardTagsHtml(card)}
             ${cmdPillRow}
             <span class="card-name">${card.name}</span>
-            <span class="card-dmg-stat block">+${blk} STR-based DEF${isOnTileType(user, "metal") ? " (2×)" : ""}</span>
+            <span class="card-dmg-stat block">+${blk} STR-based DEF${isOnTileType(user, "metal") ? " (+50)" : ""}</span>
             <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta" style="color:${canBrace ? "#e2e8f0" : "#94a3b8"}">${used ? ctaUsed : canBrace ? "▶ BRACE (COMMAND · ENDS TURN)" : "Locked (Attacked)"}</span>
           `;
@@ -6008,27 +6896,30 @@
         if (card.kind === "melee") {
           const isMeleeOnly = copyKind === "melee_only";
           const isShotOnly = copyKind === "shot_only";
-          const strike = isShotOnly
-            ? { canHit: false, isLunge: false, path: null, costHalf: 0 }
-            : getMeleeStrikeInfo(user, target, card);
-          const asThrow = isShotOnly || (!isMeleeOnly && !strike.canHit && Boolean(card.throwable));
+          const enemyInfo = getEnemyAttackInfo(user, target, card, copyKind);
+          const objTargets = getAttackableObjectsForCard(user, card, copyKind);
+          const strike = enemyInfo.strike;
+          const asThrow = enemyInfo.asShot;
+          const anyTarget = enemyInfo.canHit || objTargets.length > 0;
           const dmg = calcCardDamage(card, user, asThrow);
           const distHalf = calcGridDistHalf(user.row, user.col, target.row, target.col);
           btn.className = "battle-card" + (asThrow ? " card-shot" : "") + copyCls;
-          btn.disabled = isPractice || (!strike.canHit && !asThrow);
+          btn.disabled = isPractice || !anyTarget;
           const ctaLabel = isPractice
             ? "Reaction Only (Vanishes on Use)"
-            : isShotOnly
-              ? `▶ THROW SHOT (${formatMp(distHalf)}px · VANISHES)`
-              : asThrow
-                ? `▶ THROW SHOT (${spendWord})`
-                : !strike.canHit
-                  ? `Out of Range (>${formatMp(card.lungeHalf)}px)`
-                  : strike.isLunge
-                    ? (card.canPull
-                        ? `▶ LUNGE / PULL ${formatMp(strike.costHalf)}px`
-                        : `▶ LUNGE ${formatMp(strike.costHalf)}px (${isMeleeOnly ? "VANISHES" : "0 MP"})`)
-                    : `▶ ATTACK (${spendWord})`;
+            : !anyTarget
+              ? (enemyInfo.losBlocked ? "Blocked by Tile Stone (LOS)" : `Out of Range (>${formatMp(card.lungeHalf)}px)`)
+              : !enemyInfo.canHit && objTargets.length > 0
+                ? (card.id === "solar_palm" ? `▶ PUSH / PULL TILE STONE (${spendWord})` : `▶ TARGET TILE STONE (${spendWord})`)
+                : isShotOnly
+                  ? `▶ THROW SHOT (${formatMp(distHalf)}px · VANISHES)`
+                  : asThrow
+                    ? `▶ THROW SHOT (${spendWord})`
+                    : strike.isLunge
+                      ? (card.canPull && enemyInfo.canPullEnemy
+                          ? `▶ LUNGE / PULL ${formatMp(strike.costHalf)}px`
+                          : `▶ LUNGE ${formatMp(strike.costHalf)}px (${isMeleeOnly ? "VANISHES" : "0 MP"})`)
+                      : `▶ ATTACK (${spendWord})`;
           const dmgLine = asThrow
             ? `${dmg} ${card.statLabel}-based SHOT DMG`
             : `${dmg} ${card.statLabel}-based DMG`;
@@ -6041,11 +6932,14 @@
             <span class="card-cta">${ctaLabel}</span>
           `;
         } else if (card.kind === "shot") {
+          const enemyInfo = getEnemyAttackInfo(user, target, card, copyKind);
+          const objTargets = getAttackableObjectsForCard(user, card, copyKind);
+          const anyTarget = enemyInfo.canHit || objTargets.length > 0;
           const dmg = calcCardDamage(card, user, true);
           const distHalf = calcGridDistHalf(user.row, user.col, target.row, target.col);
           const rangePen = getShotRangePenalty(card, user, target, true);
           btn.className = "battle-card card-shot" + copyCls;
-          btn.disabled = isPractice;
+          btn.disabled = isPractice || !anyTarget;
           const penTag = rangePen.defBonus > 0 ? " (-2 PRB)" : "";
           btn.innerHTML = `
             ${cardTagsHtml(card)}
@@ -6053,7 +6947,21 @@
             <span class="card-name">${card.name}</span>
             <span class="card-dmg-stat shot">${dmg} ${card.statLabel}-based DMG</span>
             <span class="card-flavor">${card.flavor}</span>
-            <span class="card-cta" style="color:#fed7aa">${isPractice ? "Reaction Only" : `▶ FIRE SHOT (${formatMp(distHalf)}px${penTag})`}</span>
+            <span class="card-cta" style="color:#fed7aa">${isPractice ? "Reaction Only" : !anyTarget ? "Blocked by Tile Stone (LOS)" : (!enemyInfo.canHit && objTargets.length > 0) ? "▶ SHOOT TILE STONE" : `▶ FIRE SHOT (${formatMp(distHalf)}px${penTag})`}</span>
+          `;
+        } else if (card.kind === "object") {
+          const canPlace = getTileStonePlacementTiles(user).length > 0;
+          const stoneHp = calcTileStoneHp(user, false);
+          const onMetal = isOnTileType(user, "metal");
+          btn.className = "battle-card card-object" + copyCls;
+          btn.disabled = isPractice || !canPlace;
+          btn.innerHTML = `
+            ${cardTagsHtml(card)}
+            ${copyBadgeRow}
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg-stat object">${stoneHp} STR-based HP${onMetal ? " (+100)" : ""}</span>
+            <span class="card-flavor">${card.flavor}</span>
+            <span class="card-cta" style="color:#cbd5e1">${canPlace ? `▶ PLACE ADJACENT (${spendWord})` : "No Open Adjacent Space"}</span>
           `;
         } else if (card.kind === "movement") {
           btn.className = "battle-card card-dodge" + copyCls;
@@ -6065,6 +6973,19 @@
             <span class="card-dmg-stat dodge">0 MP STEP</span>
             <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta" style="color:#a5f3fc">${isPractice ? "Reaction Only" : canQuickStep ? `▶ MOVE FREE (${spendWord})` : "No Open Space"}</span>
+          `;
+        } else if (card.kind === "object") {
+          const canPlace = getTileStonePlacementTiles(user).length > 0;
+          const stoneHp = calcTileStoneHp(user, false);
+          btn.className = "battle-card card-object";
+          btn.disabled = !canPlace;
+          btn.innerHTML = `
+            ${cardTagsHtml(card)}
+            <div class="card-tags-row">${countPill}</div>
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg-stat object">${stoneHp} STR-based HP${isOnTileType(user, "metal") ? " (+100)" : ""}</span>
+            <span class="card-flavor">${card.flavor}</span>
+            <span class="card-cta" style="color:#cbd5e1">${canPlace ? "▶ PLACE ADJACENT (RECALL)" : "No Open Adjacent Space"}</span>
           `;
         } else if (card.kind === "utility") {
           const deckAvail = getDeckCardGroups(user, (cid) => cid !== "quick_draw");
@@ -6078,6 +6999,19 @@
             <span class="card-dmg-stat utility">PLAY FROM DECK</span>
             <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta" style="color:#e9d5ff">${totalInDeck > 0 ? "▶ CHOOSE FROM DECK" : "Deck Empty"}</span>
+          `;
+        } else if (card.kind === "object") {
+          const canPlace = getTileStonePlacementTiles(user).length > 0;
+          const stoneHp = calcTileStoneHp(user, false);
+          btn.className = "battle-card card-object";
+          btn.disabled = !canPlace;
+          btn.innerHTML = `
+            ${cardTagsHtml(card)}
+            <div class="card-tags-row">${countPill}</div>
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg-stat object">${stoneHp} STR-based HP${isOnTileType(user, "metal") ? " (+100)" : ""}</span>
+            <span class="card-flavor">${card.flavor}</span>
+            <span class="card-cta" style="color:#cbd5e1">${canPlace ? "▶ PLACE ADJACENT (QD)" : "No Open Adjacent Space"}</span>
           `;
         } else if (card.id === "card_return") {
           const eligCount = getEligibleReturnDiscardIndices(user).length;
@@ -6114,7 +7048,7 @@
             ${cardTagsHtml(card)}
             ${copyBadgeRow}
             <span class="card-name">${card.name}</span>
-            <span class="card-dmg-stat block">+${blk} STR-based DEF${isOnTileType(user, "metal") ? " (2×)" : ""}</span>
+            <span class="card-dmg-stat block">+${blk} STR-based DEF${isOnTileType(user, "metal") ? " (+50)" : ""}</span>
             <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta" style="color:${canBrace ? "#e2e8f0" : "#94a3b8"}">${isPractice ? "Reaction Only" : canBrace ? `▶ BRACE (${isIllusory ? "VANISHES" : "ENDS TURN"})` : "Locked (Attacked)"}</span>
           `;
@@ -6180,7 +7114,7 @@
         const canPick = !blocked && (isSel || selCount < needed);
         const btn = document.createElement("button");
         btn.type = "button";
-        const typeCls = card.kind === "movement" ? " item-dodge" : card.kind === "defense" ? " item-block" : card.kind === "utility" ? " item-utility" : card.kind === "retrieval" ? " item-retrieval" : card.kind === "shot" ? " item-shot" : "";
+        const typeCls = card.kind === "movement" ? " item-dodge" : card.kind === "defense" ? " item-block" : card.kind === "utility" ? " item-utility" : card.kind === "retrieval" ? " item-retrieval" : card.kind === "shot" ? " item-shot" : card.kind === "object" ? " item-object" : "";
         const stateCls = isSel ? " selected-return" : (canPick ? "" : " locked");
         btn.className = "deck-name-item" + typeCls + stateCls;
         const nameSpan = document.createElement("span");
@@ -6301,6 +7235,19 @@
             <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta" style="color:#a5f3fc">${canQuickStep ? "▶ MOVE FREE (RECALL)" : "No Open Space"}</span>
           `;
+        } else if (card.kind === "object") {
+          const canPlace = getTileStonePlacementTiles(user).length > 0;
+          const stoneHp = calcTileStoneHp(user, false);
+          btn.className = "battle-card card-object";
+          btn.disabled = !canPlace;
+          btn.innerHTML = `
+            ${cardTagsHtml(card)}
+            <div class="card-tags-row">${countPill}</div>
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg-stat object">${stoneHp} STR-based HP${isOnTileType(user, "metal") ? " (+100)" : ""}</span>
+            <span class="card-flavor">${card.flavor}</span>
+            <span class="card-cta" style="color:#cbd5e1">${canPlace ? "▶ PLACE ADJACENT (RECALL)" : "No Open Adjacent Space"}</span>
+          `;
         } else if (card.kind === "utility") {
           const deckAvail = getDeckCardGroups(user, (cid) => cid !== "quick_draw");
           const totalInDeck = deckAvail.reduce((sum, g) => sum + g.count, 0);
@@ -6323,7 +7270,7 @@
             ${cardTagsHtml(card)}
             <div class="card-tags-row">${countPill}</div>
             <span class="card-name">${card.name}</span>
-            <span class="card-dmg-stat block">+${blk} STR-based DEF${isOnTileType(user, "metal") ? " (2×)" : ""}</span>
+            <span class="card-dmg-stat block">+${blk} STR-based DEF${isOnTileType(user, "metal") ? " (+50)" : ""}</span>
             <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta" style="color:${canBrace ? "#e2e8f0" : "#94a3b8"}">${canBrace ? "▶ BRACE (RECALL)" : "Locked (Attacked)"}</span>
           `;
@@ -6423,6 +7370,19 @@
             <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta" style="color:#a5f3fc">${canQuickStep ? "▶ MOVE FREE (QUICK DRAW)" : "No Open Space"}</span>
           `;
+        } else if (card.kind === "object") {
+          const canPlace = getTileStonePlacementTiles(user).length > 0;
+          const stoneHp = calcTileStoneHp(user, false);
+          btn.className = "battle-card card-object";
+          btn.disabled = !canPlace;
+          btn.innerHTML = `
+            ${cardTagsHtml(card)}
+            <div class="card-tags-row">${countPill}</div>
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg-stat object">${stoneHp} STR-based HP${isOnTileType(user, "metal") ? " (+100)" : ""}</span>
+            <span class="card-flavor">${card.flavor}</span>
+            <span class="card-cta" style="color:#cbd5e1">${canPlace ? "▶ PLACE ADJACENT (QD)" : "No Open Adjacent Space"}</span>
+          `;
         } else if (card.id === "card_return") {
           const eligCount = getEligibleReturnDiscardIndices(user).length;
           btn.className = "battle-card card-retrieval";
@@ -6456,7 +7416,7 @@
             ${cardTagsHtml(card)}
             <div class="card-tags-row">${countPill}</div>
             <span class="card-name">${card.name}</span>
-            <span class="card-dmg-stat block">+${blk} STR-based DEF${isOnTileType(user, "metal") ? " (2×)" : ""}</span>
+            <span class="card-dmg-stat block">+${blk} STR-based DEF${isOnTileType(user, "metal") ? " (+50)" : ""}</span>
             <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta" style="color:${canBrace ? "#e2e8f0" : "#94a3b8"}">${canBrace ? "▶ BRACE (QUICK DRAW)" : "Locked (Attacked)"}</span>
           `;
@@ -6482,7 +7442,7 @@
     user.discard.forEach((cardId) => {
       const card = BATTLE_CARDS[cardId];
       const item = document.createElement("div");
-      const typeCls = card.kind === "movement" ? " item-dodge" : card.kind === "defense" ? " item-block" : card.kind === "utility" ? " item-utility" : card.kind === "retrieval" ? " item-retrieval" : card.kind === "shot" ? " item-shot" : "";
+      const typeCls = card.kind === "movement" ? " item-dodge" : card.kind === "defense" ? " item-block" : card.kind === "utility" ? " item-utility" : card.kind === "retrieval" ? " item-retrieval" : card.kind === "shot" ? " item-shot" : card.kind === "object" ? " item-object" : "";
       item.className = "deck-name-item discarded" + typeCls;
       const nameSpan = document.createElement("span");
       nameSpan.textContent = card.name;
@@ -6962,7 +7922,12 @@
     state.quickDrawHandIndex = null;
     state.quickDrawFromRecall = null;
     state.palmApproach = null;
+    state.attackTargetChoice = null;
     state.pushChoice = null;
+    state.tileStonePlaceActive = false;
+    state.tileStonePlaceSrc = null;
+    state.objects = [];
+    state.objectAnim = null;
     state.shotBeam = null;
     state.retrievalSource = null;
     state.returnSelectedIndices = [];
@@ -7327,6 +8292,8 @@
     const cPulse = 0.55 + 0.45 * Math.sin(state.tick * 0.22);
     const qsNeighbors = state.quickStepActive ? getCardinalNeighbors(state.units[state.activeSide].row, state.units[state.activeSide].col) : [];
     const qsSet = new Set(qsNeighbors.map((n) => tileKey(n.row, n.col)));
+    const tsPlaceOpts = state.tileStonePlaceActive ? getTileStonePlacementTiles(state.units[state.activeSide]) : [];
+    const tsPlaceSet = new Set(tsPlaceOpts.map((n) => tileKey(n.row, n.col)));
     const magOptSet = state.magnetChoice ? new Set(state.magnetChoice.options.map((m) => tileKey(m.row, m.col))) : null;
     const pushOptSet = state.pushChoice ? new Set(state.pushChoice.options.map((m) => tileKey(m.row, m.col))) : null;
 
@@ -7405,6 +8372,10 @@
         } else if (state.quickStepActive && qsSet.has(k)) {
           const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
           fillPoly3D(hPts, isHov ? "rgba(56, 189, 248, 0.42)" : "rgba(56, 189, 248, 0.24)", isHov ? "#e0f2fe" : "#38bdf8", isHov ? 2.1 : 1.5);
+        } else if (state.tileStonePlaceActive && tsPlaceSet.has(k)) {
+          const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
+          const isMetal = tType === "metal";
+          fillPoly3D(hPts, isHov ? "rgba(251, 191, 36, 0.46)" : isMetal ? "rgba(251, 191, 36, 0.28)" : "rgba(203, 213, 225, 0.26)", isHov ? "#fef3c7" : isMetal ? "#fbbf24" : "#e2e8f0", isHov ? 2.2 : 1.6);
         } else if (pushOptSet && pushOptSet.has(k)) {
           const pPulse = 0.65 + 0.35 * Math.sin(state.tick * 0.22);
           const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
@@ -7560,17 +8531,132 @@
       });
     }
 
-    // Units (3D Full Cyber-Fighter Sprites: Front Idle, Back Idle, and Same-Space Wario Shoulder-Bash Clash)
-    // Snap sprite scale to exact integer physical device-pixel multiples & align coords to device pixels to eliminate pixel jitter!
+    // Helper: draw a textured 3D vertical quad (p00=TL, p10=TR, p01=BL, p11=BR) preserving crisp pixel art
+    function drawTexturedVertQuad3D(img, p00, p10, p01, p11) {
+      const iw = img.width, ih = img.height;
+      if (!proj.isPersp) {
+        ctx.save();
+        ctx.transform(
+          (p10.x - p00.x) / iw, (p10.y - p00.y) / iw,
+          (p01.x - p00.x) / ih, (p01.y - p00.y) / ih,
+          p00.x, p00.y
+        );
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(img, 0, 0);
+        ctx.restore();
+        return;
+      }
+      const lerpP = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+      const subdiv = 2;
+      for (let iy = 0; iy < subdiv; iy++) {
+        const ty0 = iy / subdiv, ty1 = (iy + 1) / subdiv;
+        const l0 = lerpP(p00, p01, ty0), r0 = lerpP(p10, p11, ty0);
+        const l1 = lerpP(p00, p01, ty1), r1 = lerpP(p10, p11, ty1);
+        const v0 = ih * ty0, v1 = ih * ty1;
+        for (let ix = 0; ix < subdiv; ix++) {
+          const tx0 = ix / subdiv, tx1 = (ix + 1) / subdiv;
+          const q00 = lerpP(l0, r0, tx0), q10 = lerpP(l0, r0, tx1);
+          const q01 = lerpP(l1, r1, tx0), q11 = lerpP(l1, r1, tx1);
+          const u0 = iw * tx0, u1 = iw * tx1;
+          drawTexturedTri3D(img, { u: u0, v: v0 }, { u: u1, v: v0 }, { u: u1, v: v1 }, q00, q10, q11, 0.7);
+          drawTexturedTri3D(img, { u: u0, v: v0 }, { u: u1, v: v1 }, { u: u0, v: v1 }, q00, q11, q01, 0.7);
+        }
+      }
+    }
+
+    function drawTileStone3D(obj, wx, wy, zFloor) {
+      const h = 17.5;     // slightly smaller than 24-half-width tile so underlying tile edges remain visible
+      const cubeH = 34.0;
+      const z0 = zFloor + 0.15;
+      const z1 = z0 + cubeH;
+      const isDmg = obj.hp < obj.maxHp * 0.5;
+      const topImg = isDmg ? sprites.tileStone.topDmg : sprites.tileStone.top;
+      const frontImg = isDmg ? sprites.tileStone.frontDmg : sprites.tileStone.front;
+      const sideImg = isDmg ? sprites.tileStone.sideDmg : sprites.tileStone.side;
+
+      // Ground contact shadow on the tile beneath the cube
+      const shPts = [
+        [wx - h - 1.6, wy - h - 0.8], [wx + h + 1.8, wy - h - 0.8],
+        [wx + h + 1.8, wy + h + 2.2], [wx - h - 1.6, wy + h + 2.2]
+      ].map(([x, y]) => proj.project(x, y, zFloor + 0.1));
+      fillPoly3D(shPts, "rgba(3, 6, 12, 0.52)", null, 0);
+
+      // Cube corners (top & bottom)
+      const tNW = proj.project(wx - h, wy - h, z1), tNE = proj.project(wx + h, wy - h, z1);
+      const tSE = proj.project(wx + h, wy + h, z1), tSW = proj.project(wx - h, wy + h, z1);
+      const bNW = proj.project(wx - h, wy - h, z0), bNE = proj.project(wx + h, wy - h, z0);
+      const bSE = proj.project(wx + h, wy + h, z0), bSW = proj.project(wx - h, wy + h, z0);
+
+      // Visible vertical faces (South always faces viewer; in SE Corner view East also faces viewer; in Side Persp draw visible outer side)
+      const showEast = proj.isSE || (proj.isPersp && wx < -6);
+      const showWest = !proj.isSE && proj.isPersp && wx > 6;
+      if (showWest) {
+        drawTexturedVertQuad3D(sideImg, tNW, tSW, bNW, bSW);
+        fillPoly3D([tNW, tSW, bSW, bNW], null, "#090b0f", 1.1);
+      }
+      if (showEast) {
+        drawTexturedVertQuad3D(sideImg, tSE, tNE, bSE, bNE);
+        fillPoly3D([tSE, tNE, bNE, bSE], null, "#090b0f", 1.1);
+      }
+      // South (front) face
+      drawTexturedVertQuad3D(frontImg, tSW, tSE, bSW, bSE);
+      fillPoly3D([tSW, tSE, bSE, bSW], null, "#090b0f", 1.1);
+
+      // Top face with exact pixel-art Concrete + tetrahedral Half-Space corners
+      drawTexturedQuad3D(topImg, TILE_STONE_SZ, TILE_STONE_SZ, proj, wx - h, wy - h, wx + h, wy + h, z1, 2);
+      fillPoly3D([tNW, tNE, tSE, tSW], null, "#090b0f", 1.1);
+
+      // Compact HP pill hovering right above the Tile Stone
+      const hpAnchor = proj.project(wx, wy, z1 + 3.5);
+      const hpStr = `${obj.hp} HP`;
+      ctx.save();
+      ctx.font = "bold 9px ui-monospace, SFMono-Regular, Consolas, monospace";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      const bw = Math.max(36, hpStr.length * 6.2 + 8);
+      ctx.fillStyle = "rgba(7, 10, 15, 0.86)";
+      ctx.fillRect(hpAnchor.x - bw / 2, hpAnchor.y - 7, bw, 13);
+      ctx.strokeStyle = obj.reinforcedBonus ? "rgba(251, 191, 36, 0.8)" : "rgba(148, 163, 184, 0.72)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(hpAnchor.x - bw / 2, hpAnchor.y - 7, bw, 13);
+      ctx.fillStyle = isDmg ? "#fca5a5" : obj.reinforcedBonus ? "#fde68a" : "#e2e8f0";
+      ctx.fillText(hpStr, hpAnchor.x, hpAnchor.y);
+      ctx.restore();
+    }
+
+    // Build depth-sorted draw queue combining Tile Stones and Cyber-Fighters!
     const snapPxScale = (rawK) => Math.max(1, Math.round(rawK * 0.90 * dpr)) / dpr;
     const snapDev = (v) => Math.round(v * dpr) / dpr;
     const shared = areSharingSpace() && !state.activePathAnim;
     lastUnitScreen = { p1: null, p2: null };
 
+    const stoneDrawItems = state.objects.map((obj) => {
+      let colF = obj.col, rowF = obj.row, zFloor = tileHeight3D(tileAt(obj.row, obj.col));
+      if (state.objectAnim && state.objectAnim.objId === obj.id) {
+        const oa = state.objectAnim;
+        const a = oa.path[oa.segIdx], b = oa.path[oa.segIdx + 1], t = oa.progress;
+        const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+        colF = a.col + (b.col - a.col) * ease;
+        rowF = a.row + (b.row - a.row) * ease;
+        zFloor = tileHeight3D(tileAt(a.row, a.col)) * (1 - ease) + tileHeight3D(tileAt(b.row, b.col)) * ease;
+      }
+      const wx = tileWx(colF), wy = tileWy(rowF);
+      return { kind: "stone", obj, wx, wy, zFloor, depth: proj.isSE ? (wx + wy) : wy };
+    });
+
     if (shared) {
       const u = state.units.p1;
       const zFloor = tileHeight3D(tileAt(u.row, u.col));
-      const ground = proj.project(tileWx(u.col), tileWy(u.row), zFloor + 0.35);
+      const clashWx = tileWx(u.col), clashWy = tileWy(u.row);
+      const clashDepth = proj.isSE ? (clashWx + clashWy) : clashWy;
+      const drawList = [...stoneDrawItems, { kind: "clash", depth: clashDepth }].sort((a, b) => a.depth - b.depth);
+
+      for (let i = 0; i < drawList.length; i++) {
+        const item = drawList[i];
+        if (item.kind === "stone") {
+          drawTileStone3D(item.obj, item.wx, item.wy, item.zFloor);
+          continue;
+        }
+      const ground = proj.project(clashWx, clashWy, zFloor + 0.35);
       const pxScale = snapPxScale(ground.k);
       const w = CHAR_W * pxScale, h = CHAR_H * pxScale;
       const shove = state.animate
@@ -7639,6 +8725,7 @@
 
       lastUnitScreen.p1 = { x: cx - 11 * pxScale, y: fy - 19 * pxScale, r: 13.5 * pxScale };
       lastUnitScreen.p2 = { x: cx + 11 * pxScale, y: fy - 19 * pxScale, r: 13.5 * pxScale };
+      }
     } else {
       const unitRenderList = ["p1", "p2"].map((uid) => {
         const anim = state.activePathAnim;
@@ -7656,14 +8743,20 @@
           zFloor = tileHeight3D(tileAt(u.row, u.col));
         }
         const wx = tileWx(colF), wy = tileWy(rowF);
-        return { uid, wx, wy, zFloor, moveTarget, depth: proj.isSE ? (wx + wy) : wy };
-      }).sort((a, b) => a.depth - b.depth);
+        return { kind: "unit", uid, wx, wy, zFloor, moveTarget, depth: proj.isSE ? (wx + wy) : wy };
+      });
 
       const unitMap3D = {};
       unitRenderList.forEach((ur) => { unitMap3D[ur.uid] = ur; });
 
-      for (let i = 0; i < unitRenderList.length; i++) {
-        const ur = unitRenderList[i];
+      const combinedList = [...unitRenderList, ...stoneDrawItems].sort((a, b) => a.depth - b.depth);
+
+      for (let i = 0; i < combinedList.length; i++) {
+        const ur = combinedList[i];
+        if (ur.kind === "stone") {
+          drawTileStone3D(ur.obj, ur.wx, ur.wy, ur.zFloor);
+          continue;
+        }
         const palKey = ur.uid === "p1" ? P1_PAL_KEY : P2_PAL_KEY;
         const ground = proj.project(ur.wx, ur.wy, ur.zFloor + 0.35);
         const pxScale = snapPxScale(ground.k);
@@ -8003,9 +9096,25 @@
         ctx.strokeStyle = "#67e8f9";
         ctx.stroke();
       });
+    } else if (state.tileStonePlaceActive) {
+      const au = state.units[state.activeSide];
+      const pulse = 0.65 + 0.35 * Math.sin(state.tick * 0.22);
+      getTileStonePlacementTiles(au).forEach((t) => {
+        const cx = ORIGIN_X + t.col * CELL + CELL / 2;
+        const cy = ORIGIN_Y + t.row * CELL + CELL / 2;
+        const isHov = state.hoveredTile && state.hoveredTile.row === t.row && state.hoveredTile.col === t.col;
+        const isMetal = tileAt(t.row, t.col) === "metal";
+        drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.6, OCT_CUT - 0.4);
+        ctx.fillStyle = isHov ? "rgba(251, 191, 36, 0.44)" : isMetal ? `rgba(251, 191, 36, ${(0.24 * pulse).toFixed(2)})` : `rgba(203, 213, 225, ${(0.22 * pulse).toFixed(2)})`;
+        ctx.fill();
+        ctx.lineWidth = isHov ? 2.6 : 1.9;
+        ctx.strokeStyle = isHov ? "#fef3c7" : isMetal ? "#fbbf24" : "#cbd5e1";
+        ctx.stroke();
+      });
     } else if (state.pushChoice) {
       const pc = state.pushChoice;
-      const target = state.units[pc.targetId];
+      const target = pc.pushKind === "tile_stone" ? objectById(pc.stoneId) : state.units[pc.targetId];
+      if (target) {
       const tcx = ORIGIN_X + target.col * CELL + CELL / 2;
       const tcy = ORIGIN_Y + target.row * CELL + CELL / 2;
       const pulse = 0.65 + 0.35 * Math.sin(state.tick * 0.24);
@@ -8031,6 +9140,7 @@
           ctx.restore();
         }
       });
+      }
     } else if (state.magnetChoice) {
       const mc = state.magnetChoice;
       const u = state.units[mc.unitId];
@@ -8223,6 +9333,39 @@
       ctx.strokeStyle = isP2 ? `rgba(255, 100, 118, ${pulse})` : `rgba(74, 255, 148, ${pulse})`;
       ctx.stroke();
     }
+
+    // Draw MASSIVE Battlefield Objects (Tile Stones — 36x36 centered inside 48x48 tile so tile edges stay visible!)
+    state.objects.forEach((obj) => {
+      let colF = obj.col, rowF = obj.row;
+      if (state.objectAnim && state.objectAnim.objId === obj.id) {
+        const oa = state.objectAnim;
+        const a = oa.path[oa.segIdx], b = oa.path[oa.segIdx + 1], t = oa.progress;
+        const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+        colF = a.col + (b.col - a.col) * ease;
+        rowF = a.row + (b.row - a.row) * ease;
+      }
+      const ox = Math.round(ORIGIN_X + colF * CELL + (CELL - TILE_STONE_SZ) / 2);
+      const oy = Math.round(ORIGIN_Y + rowF * CELL + (CELL - TILE_STONE_SZ) / 2);
+      const isDmg = obj.hp < obj.maxHp * 0.5;
+      // Subtle drop shadow around the raised stone block
+      ctx.save();
+      ctx.fillStyle = "rgba(0, 0, 0, 0.48)";
+      ctx.fillRect(ox + 2, oy + 3, TILE_STONE_SZ, TILE_STONE_SZ);
+      ctx.restore();
+      ctx.drawImage(isDmg ? sprites.tileStone.topDmg : sprites.tileStone.top, ox, oy);
+
+      // Compact HP readout along bottom of stone
+      const cx = ox + TILE_STONE_SZ / 2;
+      const by = oy + TILE_STONE_SZ - 4;
+      ctx.save();
+      ctx.font = "bold 7px ui-monospace, SFMono-Regular, Consolas, monospace";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillStyle = "rgba(6, 9, 14, 0.86)";
+      ctx.fillRect(cx - 12, by - 4.5, 24, 9);
+      ctx.fillStyle = isDmg ? "#fca5a5" : obj.reinforcedBonus ? "#fde68a" : "#e2e8f0";
+      ctx.fillText(String(obj.hp), cx, by);
+      ctx.restore();
+    });
 
     // Draw P1 & P2 Full-Size Front-Facing Helmet Icons (clash head-to-head with sparks when sharing a space!)
     const p1Pos = getUnitDrawPos("p1");
@@ -8587,24 +9730,15 @@
     const canStrikeFromCommands = canAct && !onVoid && getUnitCommands(activeUnit).some((cid) => {
       if (isCommandUsed(activeUnit, cid)) return false;
       const c = BATTLE_CARDS[cid];
-      if (!c) return false;
-      if (c.kind === "shot") return true;
-      if (c.kind === "melee") {
-        return Boolean(c.throwable) || getMeleeStrikeInfo(activeUnit, targetUnit, c).canHit;
-      }
-      return false;
+      if (!c || (c.kind !== "shot" && c.kind !== "melee")) return false;
+      return getEnemyAttackInfo(activeUnit, targetUnit, c, null).canHit || getAttackableObjectsForCard(activeUnit, c, null).length > 0;
     });
     const canStrikeFromHand = canStrikeFromCommands || (canAct && !onVoid && activeUnit.hand.some((entry) => {
       const ck = handCopyKind(entry);
       if (ck === "practice") return false;
       const c = BATTLE_CARDS[handCardId(entry)];
-      if (!c) return false;
-      if (c.kind === "shot" || ck === "shot_only") return true;
-      if (c.kind === "melee") {
-        const canThrow = Boolean(c.throwable) && ck !== "melee_only";
-        return canThrow || getMeleeStrikeInfo(activeUnit, targetUnit, c).canHit;
-      }
-      return false;
+      if (!c || (c.kind !== "shot" && c.kind !== "melee")) return false;
+      return getEnemyAttackInfo(activeUnit, targetUnit, c, ck).canHit || getAttackableObjectsForCard(activeUnit, c, ck).length > 0;
     }));
     canvas.classList.toggle("painting-touch", !!state.mapEditorOpen);
     const lungeDist = !shared ? findLungePath(activeUnit, targetUnit, 4) : null;
@@ -8661,10 +9795,21 @@
         : `<strong>Waiting for ${state.units[oppSide].name}</strong> to select and confirm their Class…`;
     } else if (state.pushChoice) {
       const pusher = state.units[state.pushChoice.pusherId];
-      const pushedTarget = state.units[state.pushChoice.targetId];
-      hint.innerHTML = isLocalPlayerSide(state.pushChoice.pusherId)
-        ? `<strong>Solar Palm PUSH!</strong> Click any highlighted space within 2px to shove <strong>${pushedTarget.name}</strong>, or press <strong>Skip Push</strong>.`
-        : `<strong>Solar Palm PUSH!</strong> Waiting for <strong>${pusher.name}</strong> to choose a shove destination…`;
+      if (state.pushChoice.pushKind === "tile_stone") {
+        const st = objectById(state.pushChoice.stoneId);
+        const stHp = st ? st.hp : 0;
+        hint.innerHTML = isLocalPlayerSide(state.pushChoice.pusherId)
+          ? `<strong>Solar Palm PUSH (Tile Stone)!</strong> Click a highlighted direction (up to 2px) to shove the stone (deals <strong>${stHp} DMG</strong> to non-HEAVY targets it slams into), or press <strong>Skip Push</strong>.`
+          : `<strong>Solar Palm PUSH!</strong> Waiting for <strong>${pusher.name}</strong> to shove the Tile Stone…`;
+      } else {
+        const pushedTarget = state.units[state.pushChoice.targetId];
+        hint.innerHTML = isLocalPlayerSide(state.pushChoice.pusherId)
+          ? `<strong>Solar Palm PUSH!</strong> Click any highlighted space within 2px to shove <strong>${pushedTarget.name}</strong>, or press <strong>Skip Push</strong>.`
+          : `<strong>Solar Palm PUSH!</strong> Waiting for <strong>${pusher.name}</strong> to choose a shove destination…`;
+      }
+    } else if (state.tileStonePlaceActive) {
+      const onMetalNote = isOnTileType(activeUnit, "metal") ? " (+100 HP Reinforced bonus active!)" : " (Placing on a Reinforced Tile grants +100 HP!)";
+      hint.innerHTML = `<strong>Place Tile Stone:</strong> Click any highlighted adjacent space to drop cover${onMetalNote} — or click elsewhere to cancel.`;
     } else if (state.quickStepActive) {
       const qdNote = state.quickStepCommandId ? " (Command)" : state.quickStepRecallInfo ? " via Emergency Recall" : state.quickStepDeckIndex !== null ? " via Quick Draw" : "";
       hint.innerHTML = `<strong>Quick Step${qdNote} (0 MP):</strong> Click a highlighted cyan cardinal space (or click elsewhere to cancel).`;
@@ -8777,6 +9922,7 @@
     if (target) {
       const tType = tileAt(target.row, target.col);
       const occ = unitsAt(target.row, target.col);
+      const stoneHere = objectAt(target.row, target.col);
       document.getElementById("inspector-coord").textContent = coordLabel(target.row, target.col);
       document.getElementById("inspector-type").textContent = TILE_META[tType].label;
 
@@ -8785,9 +9931,12 @@
       const crumb = state.crumbleTimers.get(tileKey(target.row, target.col));
       let costStr = "Out of Range";
       if (activeUnit.row === target.row && activeUnit.col === target.col) costStr = "Current Space";
+      else if (stoneHere) costStr = "MASSIVE (Impassable)";
       else if (reach) costStr = `${formatMp(reach.costHalf)} MP`;
 
-      const occStr = occ.length === 0 ? "Empty" : occ.map((u) => u.name).join(" + ");
+      const occStr = stoneHere
+        ? `Tile Stone (${stoneHere.hp}/${stoneHere.maxHp} HP)`
+        : occ.length === 0 ? "Empty" : occ.map((u) => u.name).join(" + ");
       const pullNote = nearMags.length === 1
         ? ` · Pulls → ${coordLabel(nearMags[0].row, nearMags[0].col)}`
         : nearMags.length > 1
@@ -8797,9 +9946,11 @@
       document.getElementById("inspector-sub").textContent = `${occStr} · ${costStr}${pullNote}${crumbNote}`;
       if (inspectorDescEl) {
         const tDesc = TILE_DESCRIPTIONS[tType] || "";
-        inspectorDescEl.textContent = crumb
-          ? `${tDesc} (Crumbles in ${crumb.roundsLeft} round${crumb.roundsLeft === 1 ? "" : "s"}!)`
-          : tDesc;
+        inspectorDescEl.textContent = stoneHere
+          ? `MASSIVE Cover (${stoneHere.hp}/${stoneHere.maxHp} HP) · Blocks movement & Line of Sight · Push/Pull with Solar Palm (0 DMG).`
+          : crumb
+            ? `${tDesc} (Crumbles in ${crumb.roundsLeft} round${crumb.roundsLeft === 1 ? "" : "s"}!)`
+            : tDesc;
       }
 
       const swEl = document.getElementById("inspector-swatch");
@@ -8807,7 +9958,11 @@
       sctx.imageSmoothingEnabled = false;
       sctx.clearRect(0, 0, swEl.width, swEl.height);
       sctx.drawImage(getTileSprite(tType, ZERO_IDX), 0, 0, swEl.width, swEl.height);
-      if (occ.length === 2) {
+      if (stoneHere) {
+        const pad = Math.round(swEl.width * 0.12);
+        const sImg = stoneHere.hp < stoneHere.maxHp * 0.5 ? sprites.tileStone.topDmg : sprites.tileStone.top;
+        sctx.drawImage(sImg, pad, pad, swEl.width - pad * 2, swEl.height - pad * 2);
+      } else if (occ.length === 2) {
         sctx.drawImage(sprites.p1, 12, 12, 24, 24, -swEl.width * 0.14, 3, swEl.width * 0.72, swEl.height * 0.72);
         sctx.drawImage(sprites.p2, 12, 12, 24, 24, swEl.width * 0.42, 3, swEl.width * 0.72, swEl.height * 0.72);
         drawClashSparks(sctx, swEl.width * 0.5, swEl.height * 0.5, Math.max(1.5, swEl.width / 24), P1_PAL_KEY, P2_PAL_KEY, 0);
@@ -8837,14 +9992,14 @@
     const effMbl = effectiveStat(entity, "mbl");
     const effDef = effectiveDefenseBuff(entity);
     const badges = [];
-    if (effDef > 0) badges.push(`<div class="tt-buff-badge">BRACED: +${effDef} DEF${isOnTileType(entity, "metal") ? " (2×)" : ""}</div>`);
+    if (effDef > 0) badges.push(`<div class="tt-buff-badge">BRACED: +${effDef} DEF</div>`);
     if (entity.mblPenalty > 0) badges.push(`<div class="tt-buff-badge tt-slow">${(entity.mblPenaltySource || "OCEAN").toUpperCase()} SLOW: -1 MBL</div>`);
     if (isOnTileType(entity, "ice")) badges.push(`<div class="tt-buff-badge tt-slow">ICE TILE: SLIDE ON END TURN</div>`);
     if (isOnTileType(entity, "thin_ice")) badges.push(`<div class="tt-buff-badge tt-slow">THIN ICE: SLIDE ON END TURN</div>`);
     if (isOnTileType(entity, "lava")) badges.push(`<div class="tt-buff-badge tt-lava">LAVA TILE: 30 DMG ON TURN START</div>`);
     if (isOnTileType(entity, "void")) badges.push(`<div class="tt-buff-badge tt-void">VOID: MOVE/DL ONLY (${calcAbyssDamage(entity)} ABYSS)</div>`);
     if (isOnTileType(entity, "mist")) badges.push(`<div class="tt-buff-badge tt-fog">FOG SPACE: +2 DODGE PRB · ILLUSORY</div>`);
-    if (isOnTileType(entity, "metal")) badges.push(`<div class="tt-buff-badge tt-reinf">REINFORCED: +2 BLK PRB · 2× DEF</div>`);
+    if (isOnTileType(entity, "metal")) badges.push(`<div class="tt-buff-badge tt-reinf">REINFORCED: +2 BLK PRB · +50 DEF</div>`);
     if (isOnTileType(entity, "training_mat")) badges.push(`<div class="tt-buff-badge tt-mat">TRAINING MAT: +2 CTR PRB · PRACTICE</div>`);
     const cls = getUnitClass(entity);
     const hideOppClass = isOnline() && !areOnlineClassesReady() && entity.id !== net.localSide;
@@ -9076,13 +10231,23 @@
           const hKey = halfHit.isVoid ? "void" : "half";
           showTileTooltip(hKey, TILE_META[hKey].label, e.clientX, e.clientY);
         } else if (hit) {
-          const tKey = tileAt(hit.row, hit.col);
-          const crumb = state.crumbleTimers.get(tileKey(hit.row, hit.col));
-          const baseDesc = TILE_DESCRIPTIONS[tKey] || "To be announced.";
-          const desc = crumb
-            ? `${baseDesc} (Crumbles in ${crumb.roundsLeft} round${crumb.roundsLeft === 1 ? "" : "s"}!)`
-            : baseDesc;
-          showTileTooltip(tKey, TILE_META[tKey].label, e.clientX, e.clientY, coordLabel(hit.row, hit.col), desc);
+          const stoneAtHit = objectAt(hit.row, hit.col);
+          if (stoneAtHit) {
+            showCustomTileTooltip(
+              `Tile Stone · ${coordLabel(hit.row, hit.col)} (${stoneAtHit.hp}/${stoneAtHit.maxHp} HP)`,
+              `STRUCTURE · MASSIVE — Blocks player movement & Line of Sight. Immune to Solar Palm damage (PUSH/PULL up to 2px; slams non-HEAVY targets for ${stoneAtHit.hp} DMG).`,
+              e.clientX,
+              e.clientY
+            );
+          } else {
+            const tKey = tileAt(hit.row, hit.col);
+            const crumb = state.crumbleTimers.get(tileKey(hit.row, hit.col));
+            const baseDesc = TILE_DESCRIPTIONS[tKey] || "To be announced.";
+            const desc = crumb
+              ? `${baseDesc} (Crumbles in ${crumb.roundsLeft} round${crumb.roundsLeft === 1 ? "" : "s"}!)`
+              : baseDesc;
+            showTileTooltip(tKey, TILE_META[tKey].label, e.clientX, e.clientY, coordLabel(hit.row, hit.col), desc);
+          }
         } else if (hitTestBorder(bx, by)) {
           showCustomTileTooltip("Border", "Edgy enough for you, Coldsteel?", e.clientX, e.clientY);
         } else {
@@ -9139,6 +10304,17 @@
     }
     if (state.mapEditorOpen) return; // handled by pointerdown/drag
     if (state.winnerId) return;
+    if (state.tileStonePlaceActive) {
+      state.touchPendingMove = null;
+      if (hit) executeTileStonePlace(hit.row, hit.col);
+      else {
+        state.tileStonePlaceActive = false;
+        state.tileStonePlaceSrc = null;
+        refreshReachable();
+        syncUI();
+      }
+      return;
+    }
     if (state.quickStepActive) {
       state.touchPendingMove = null;
       if (hit) executeQuickStepMove(hit.row, hit.col);
@@ -9301,6 +10477,7 @@
       else if (net.modalOpen) closeMpModal();
       else if (state.statsEditorUnitId) closeStatsModal();
       else if (isCardModalOpen()) closeCardModal();
+      else if (state.tileStonePlaceActive) { state.tileStonePlaceActive = false; state.tileStonePlaceSrc = null; refreshReachable(); syncUI(); }
       else if (isAdminBoardMode()) { exitAdminBoardModes(); refreshReachable(); syncUI(); }
     }
   });
@@ -9433,11 +10610,12 @@
       classReady: { p1: !!net.classReady.p1, p2: !!net.classReady.p2 },
       playerClasses: { p1: classesRevealed ? net.playerClasses.p1 : null, p2: net.playerClasses.p2 },
       crumbleTimers: Array.from(state.crumbleTimers.values()).map((c) => ({ ...c })),
+      objects: state.objects.map((o) => ({ ...o })),
       magnetChoice: state.magnetChoice
         ? { unitId: state.magnetChoice.unitId, options: state.magnetChoice.options.map((m) => ({ row: m.row, col: m.col })) }
         : null,
       pushChoice: state.pushChoice
-        ? { pusherId: state.pushChoice.pusherId, targetId: state.pushChoice.targetId, options: state.pushChoice.options.map((m) => ({ row: m.row, col: m.col })) }
+        ? { pushKind: state.pushChoice.pushKind || "unit", pusherId: state.pushChoice.pusherId, targetId: state.pushChoice.targetId || null, stoneId: state.pushChoice.stoneId || null, options: state.pushChoice.options.map((m) => ({ row: m.row, col: m.col })) }
         : null,
       shotBeam: state.shotBeam
         ? { _id: state.shotBeam._id, fromRow: state.shotBeam.fromRow, fromCol: state.shotBeam.fromCol, toRow: state.shotBeam.toRow, toCol: state.shotBeam.toCol, color: state.shotBeam.color, maxFrames: state.shotBeam.maxFrames }
@@ -9513,6 +10691,7 @@
     (snap.crumbleTimers || []).forEach((c) => {
       state.crumbleTimers.set(tileKey(c.row, c.col), { ...c });
     });
+    state.objects = Array.isArray(snap.objects) ? snap.objects.map((o) => ({ ...o })) : [];
 
     ["p1", "p2"].forEach((uid) => {
       const su = snap.units[uid];
@@ -9544,7 +10723,7 @@
       : null;
 
     state.pushChoice = snap.pushChoice
-      ? { pusherId: snap.pushChoice.pusherId, targetId: snap.pushChoice.targetId, options: snap.pushChoice.options }
+      ? { pushKind: snap.pushChoice.pushKind || "unit", pusherId: snap.pushChoice.pusherId, targetId: snap.pushChoice.targetId || null, stoneId: snap.pushChoice.stoneId || null, options: snap.pushChoice.options }
       : null;
 
     if (snap.shotBeam && snap.shotBeam._id && snap.shotBeam._id !== net.lastAppliedShotId) {
@@ -9701,6 +10880,12 @@
         playHandCard(p.handIndex);
       } else if (action === "ATTACK_CARD") {
         launchAttackCard(p.cardId, p.src, p.palmMode || "lunge");
+      } else if (action === "ATTACK_OBJECT") {
+        launchObjectAttackCard(p.cardId, p.src, p.objId, p.objMode || "attack");
+      } else if (action === "PLACE_TILE_STONE") {
+        state.tileStonePlaceActive = true;
+        state.tileStonePlaceSrc = p.src || null;
+        executeTileStonePlace(p.row, p.col);
       } else if (action === "CARD_RETURN") {
         state.retrievalSource = p.source || null;
         state.returnSelectedIndices = Array.isArray(p.indices) ? [...p.indices] : [];
