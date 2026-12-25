@@ -692,7 +692,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v65";
+  const BUILD_VERSION = "v66";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
@@ -2409,47 +2409,79 @@
     ctx.putImageData(img, 0, 0); return c;
   }
 
+  // Option #2: Recessed Diamond Vault Hatch (48x48) with 4 larger machined slotted corner screws
   function bakeMetalTile() {
     const c = makeCanvas(CELL, CELL), ctx = c.getContext("2d"), img = ctx.createImageData(CELL, CELL), d = img.data;
-    const cBorder = hexToRgb("#090b0f"), cGroove = hexToRgb("#1c2028");
-    const cUnderDk = hexToRgb("#282e38"), cUnder = hexToRgb("#37404e");
-    const cMid = hexToRgb("#9ba8bc"), cLight = hexToRgb("#c4cfde"), cHi = hexToRgb("#e2eaf4"), cSpec = hexToRgb("#f6faff");
-    const bolts = [[13.0, 12.0], [34.0, 12.0], [13.0, 35.0], [34.0, 35.0]];
+    const cBorder = hexToRgb("#080a0f"), cGroove = hexToRgb("#1a1f28");
+    const cDk = hexToRgb("#323b4a"), cSl = hexToRgb("#59667a");
+    const cMid = hexToRgb("#8a98ae"), cLight = hexToRgb("#b5c3d6"), cHi = hexToRgb("#d8e3f0"), cSpec = hexToRgb("#f4f9ff");
+    const cBlueCore = hexToRgb("#6d89ab");
+    const brushed = (x, y, base, alt) => (Math.abs((x + y) - 38) <= 2.5 || Math.abs((x + y) - 56) <= 1.5) ? cSpec : (((x - y) & 3) === 0 ? alt : base);
 
     for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
       if (!isOctInside(x, y)) continue;
       if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
-
-      const dx = x - CELL_C, dy = y - CELL_C, od = octDist(x, y);
-      const maxA = Math.max(Math.abs(dx), Math.abs(dy));
       if (isOctBevelTL(x, y)) { setPx(d, CELL, x, y, cSpec); continue; }
-      if (isOctBevelBR(x, y)) { setPx(d, CELL, x, y, cGroove); continue; }
+      if (isOctBevelBR(x, y)) { setPx(d, CELL, x, y, cDk); continue; }
 
-      // Twin-Slab Blast Door: two massive beveled bright-steel slabs locked over a dark recessed seam (48x48)
-      let col = ((x ^ y) & 1) ? cUnderDk : cUnder;
-      const onCollar = od >= 30.0 || maxA >= 19.6;
-      const inTopSlab = y >= 5 && y <= 20 && x >= 5 && x <= 42 && od <= 29.2;
-      const inBotSlab = y >= 27 && y <= 42 && x >= 5 && x <= 42 && od <= 29.2;
-      const inClamp = Math.abs(dx) >= 6.0 && Math.abs(dx) <= 11.2 && Math.abs(dy) <= 4.5;
+      const dx = x - CELL_C, dy = y - CELL_C, adx = Math.abs(dx), ady = Math.abs(dy), od = octDist(x, y);
+      // Outer brushed bright-steel plates divided along cardinal seams
+      let col = brushed(x, y, cLight, cMid);
+      if (adx <= 0.8 || ady <= 0.8) col = cGroove;
+      else if ((dx === -1.5 || dy === -1.5) && od > 18) col = cSpec;
 
-      if (onCollar) col = (x + y < CELL - 1) ? cLight : cMid;
-      if (inTopSlab || inBotSlab) {
-        col = (Math.abs((x + y) - 36) <= 3 || Math.abs((x + y) - 57) <= 2.2) ? cSpec : cHi;
-        if (y === 5 || y === 27 || x === 5) col = cSpec;
-        else if (y === 20 || y === 42 || x === 42) col = cGroove;
-        else if (y === 19 || y === 41 || x === 41) col = cMid;
-      }
-      if (inClamp) {
-        if (Math.abs(dy) >= 3.3) col = dy < 0 ? cSpec : cGroove;
-        else col = cLight;
-      }
-      for (let i = 0; i < bolts.length; i++) {
-        const bdx = x - bolts[i][0], bdy = y - bolts[i][1], br = Math.hypot(bdx, bdy);
-        if (br <= 3.0) {
-          col = br >= 2.2 ? (bdx + bdy < 0 ? cGroove : cSpec) : (bdx + bdy < -0.4 ? cSpec : cMid);
+      // Recessed dark machined diamond trench around the central vault hatch
+      if (od <= 19.5 && od > 16.0) {
+        col = od > 18.2 ? cGroove : (dx + dy < 0 ? cDk : cSl);
+      } else if (od <= 16.0) {
+        // Raised beveled central diamond armor panel
+        if (od >= 14.8) col = (dx + dy < 0) ? cSpec : cGroove;
+        else if (od >= 13.4) col = (dx + dy < 0) ? cHi : cMid;
+        else col = brushed(x, y, cHi, cLight);
+        // Horizontal central locking bar across the diamond hatch
+        if (ady <= 2.6 && adx <= 9.5) {
+          col = ady >= 1.8 ? (dy < 0 ? cSpec : cGroove) : cLight;
+          if (adx <= 2.5 && ady <= 1.2) col = cBlueCore;
         }
       }
       setPx(d, CELL, x, y, col);
+    }
+
+    // 4 larger machined slotted screw heads in the four corner panels
+    const screws = [
+      { bx: 10.5, by: 10.5, ang: 0.78 },
+      { bx: 36.5, by: 10.5, ang: -0.68 },
+      { bx: 10.5, by: 36.5, ang: -0.75 },
+      { bx: 36.5, by: 36.5, ang: 0.65 }
+    ];
+    const rOuter = 3.2, rInner = 2.45;
+    for (let i = 0; i < screws.length; i++) {
+      const { bx, by, ang } = screws[i];
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      for (let y = Math.floor(by - rOuter - 1); y <= Math.ceil(by + rOuter + 1); y++) {
+        for (let x = Math.floor(bx - rOuter - 1); x <= Math.ceil(bx + rOuter + 1); x++) {
+          if (!isOctInside(x, y) || isOctBorder(x, y)) continue;
+          const sdx = x - bx, sdy = y - by, dist = Math.hypot(sdx, sdy);
+          if (dist > rOuter) continue;
+          let col;
+          if (dist > rInner) {
+            // Countersunk dark socket rim with subtle lower-right lip catch
+            col = (sdx + sdy > 0.6) ? cSpec : cGroove;
+          } else {
+            // Slotted screw head face: rotated coordinates (u along slot, v perpendicular)
+            const u = sdx * ca + sdy * sa;
+            const v = -sdx * sa + sdy * ca;
+            if (Math.abs(v) <= 0.58 && Math.abs(u) <= rInner - 0.35) {
+              col = cGroove;
+            } else if (v > 0.58 && v <= 1.35 && Math.abs(u) <= rInner - 0.55) {
+              col = cSpec;
+            } else {
+              col = (sdx + sdy < -0.5) ? cHi : (sdx + sdy > 0.8 ? cSl : cLight);
+            }
+          }
+          setPx(d, CELL, x, y, col);
+        }
+      }
     }
     ctx.putImageData(img, 0, 0); return c;
   }
@@ -7066,6 +7098,9 @@
     }
 
     // Units (3D Full Cyber-Fighter Sprites: Front Idle, Back Idle, and Same-Space Wario Shoulder-Bash Clash)
+    // Snap sprite scale to exact integer physical device-pixel multiples & align coords to device pixels to eliminate pixel jitter!
+    const snapPxScale = (rawK) => Math.max(1, Math.round(rawK * 0.90 * dpr)) / dpr;
+    const snapDev = (v) => Math.round(v * dpr) / dpr;
     const shared = areSharingSpace() && !state.activePathAnim;
     lastUnitScreen = { p1: null, p2: null };
 
@@ -7073,13 +7108,13 @@
       const u = state.units.p1;
       const zFloor = tileHeight3D(tileAt(u.row, u.col));
       const ground = proj.project(tileWx(u.col), tileWy(u.row), zFloor + 0.35);
-      const pxScale = ground.k * 0.90;
+      const pxScale = snapPxScale(ground.k);
       const w = CHAR_W * pxScale, h = CHAR_H * pxScale;
       const shove = state.animate
-        ? (CLASH_SHOVE_TL[Math.floor(state.tick / CLASH_SHOVE_BEAT) % CLASH_SHOVE_TL.length] - 0.5)
+        ? CLASH_SHOVE_TL[Math.floor(state.tick / CLASH_SHOVE_BEAT) % CLASH_SHOVE_TL.length]
         : 0;
-      const cx = ground.x + shove * pxScale;
-      const fy = ground.y + 1.5 * pxScale;
+      const cx = snapDev(ground.x) + shove * pxScale;
+      const fy = snapDev(ground.y + 1.5 * pxScale);
 
       // Shared ground contact shadow + dual-color energy aura
       ctx.save();
@@ -7113,9 +7148,9 @@
       }
       ctx.restore();
 
-      const drawY = Math.round(fy - 39.0 * pxScale);
-      const p1X = Math.round(cx - 35.0 * pxScale);
-      const p2X = Math.round(cx - 1.0 * pxScale);
+      const drawY = snapDev(fy - 39.0 * pxScale);
+      const p1X = snapDev(cx - 35.0 * pxScale);
+      const p2X = snapDev(cx - 1.0 * pxScale);
 
       // Brace for Impact shield aura on either clashing fighter
       [["p1", cx - 10 * pxScale], ["p2", cx + 10 * pxScale]].forEach(([uid, bx]) => {
@@ -7131,13 +7166,13 @@
 
       ctx.save();
       ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(sprites.fighters.p1.clash.r, p1X, drawY, Math.round(w), Math.round(h));
-      ctx.drawImage(sprites.fighters.p2.clash.l, p2X, drawY, Math.round(w), Math.round(h));
+      ctx.drawImage(sprites.fighters.p1.clash.r, p1X, drawY, w, h);
+      ctx.drawImage(sprites.fighters.p2.clash.l, p2X, drawY, w, h);
       ctx.restore();
 
       // Pixel-art friction sparks crackling right along the locked shoulder seam
       const sparkStep = state.animate ? Math.floor(state.tick / 5) : 0;
-      drawClashSparks(ctx, cx, drawY + 17.5 * pxScale, Math.max(1, Math.round(pxScale)), P1_PAL_KEY, P2_PAL_KEY, sparkStep);
+      drawClashSparks(ctx, cx, drawY + 17.5 * pxScale, pxScale, P1_PAL_KEY, P2_PAL_KEY, sparkStep);
 
       lastUnitScreen.p1 = { x: cx - 11 * pxScale, y: fy - 19 * pxScale, r: 13.5 * pxScale };
       lastUnitScreen.p2 = { x: cx + 11 * pxScale, y: fy - 19 * pxScale, r: 13.5 * pxScale };
@@ -7168,8 +7203,8 @@
         const ur = unitRenderList[i];
         const palKey = ur.uid === "p1" ? P1_PAL_KEY : P2_PAL_KEY;
         const ground = proj.project(ur.wx, ur.wy, ur.zFloor + 0.35);
-        const pxScale = ground.k * 0.90;
-        const fy = ground.y + 1.2 * pxScale;
+        const pxScale = snapPxScale(ground.k);
+        const fy = snapDev(ground.y + 1.2 * pxScale);
 
         // Screen-space facing toward movement target (when moving) or opponent (when idle)
         let tgtWx, tgtWy;
@@ -7226,9 +7261,9 @@
         const fIdx = state.animate ? CHAR_IDLE_TL[Math.floor(((state.tick + fOffset) % CHAR_IDLE_TOTAL) / CHAR_IDLE_BEAT)] : 0;
         const fSet = sprites.fighters[ur.uid];
         const spImg = (useBack ? fSet.back[fIdx] : fSet.front[fIdx])[flipX ? "l" : "r"];
-        const w = Math.round(CHAR_W * pxScale), h = Math.round(CHAR_H * pxScale);
-        const dx = Math.round(ground.x - (CHAR_W * 0.52) * pxScale);
-        const dy = Math.round(fy - 39.0 * pxScale);
+        const w = CHAR_W * pxScale, h = CHAR_H * pxScale;
+        const dx = snapDev(ground.x - (CHAR_W * 0.52) * pxScale);
+        const dy = snapDev(fy - 39.0 * pxScale);
 
         ctx.save();
         ctx.imageSmoothingEnabled = false;
