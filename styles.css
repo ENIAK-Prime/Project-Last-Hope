@@ -1857,6 +1857,20 @@ body {
   box-shadow: 0 0 10px rgba(245, 158, 11, 0.24);
 }
 
+.class-pill-btn.class-pill-tester {
+  border-style: dashed;
+}
+
+@media (max-width: 720px) {
+  .class-picker-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .class-pill-btn.class-pill-tester {
+    grid-column: 1 / -1;
+  }
+}
+
 .class-picker-desc {
   font-size: 0.7rem;
   color: #94a3b8;

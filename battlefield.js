@@ -24,9 +24,9 @@
   const LAVA_DMG = 30;
   const STORAGE_KEY = "project_last_hope_battlefield_v1";
 
-  // 5 Player Classes (TESTER is Local-only; Online mode selects from MEMORY / SECURE / DETECT / BREACH)
+  // 5 Player Classes (TESTER is Local-only and placed last; Online mode selects from MEMORY / SECURE / DETECT / BREACH)
   const CLASS_ORDER_ONLINE = ["memory", "secure", "detect", "breach"];
-  const CLASS_ORDER_LOCAL = ["tester", "memory", "secure", "detect", "breach"];
+  const CLASS_ORDER_LOCAL = ["memory", "secure", "detect", "breach", "tester"];
   const PLAYER_CLASSES = {
     memory: {
       id: "memory",
@@ -487,12 +487,30 @@
   }
 
   function isCommandUsed(unit, cardId) {
-    return Array.isArray(unit.usedCommands) && unit.usedCommands.includes(cardId);
+    return Boolean(unit && unit.usedCommands && unit.usedCommands[cardId] > state.turnNumber);
+  }
+
+  function commandCooldownLabel(unit, cardId) {
+    if (!unit || !unit.usedCommands) return null;
+    const unlockTurn = unit.usedCommands[cardId];
+    if (!unlockTurn || unlockTurn <= state.turnNumber) return null;
+    return unlockTurn >= state.turnNumber + 2 ? "USED THIS TURN" : "USED LAST TURN";
   }
 
   function markCommandUsed(unit, cardId) {
-    if (!Array.isArray(unit.usedCommands)) unit.usedCommands = [];
-    if (!unit.usedCommands.includes(cardId)) unit.usedCommands.push(cardId);
+    if (!unit.usedCommands || Array.isArray(unit.usedCommands)) unit.usedCommands = {};
+    // Locks for the rest of this turn AND through the entire next turn (Action locks Reaction; Reaction locks next Action)
+    unit.usedCommands[cardId] = state.turnNumber + 2;
+  }
+
+  function pruneExpiredCommands(unit) {
+    if (!unit || !unit.usedCommands || Array.isArray(unit.usedCommands)) {
+      if (unit) unit.usedCommands = {};
+      return;
+    }
+    Object.keys(unit.usedCommands).forEach((cid) => {
+      if (unit.usedCommands[cid] <= state.turnNumber) delete unit.usedCommands[cid];
+    });
   }
 
   function makeEntity(id, name, role, row, col, stats = { tgh: 3, mbl: 3, tac: 3 }, classId = "tester") {
@@ -521,7 +539,7 @@
       dlBudget: 0,            // cards downloadable on current turn
       deck: [...STARTING_DECK],
       hand: [],
-      usedCommands: [],       // command cardIds already used during the current turn (resets every turn)
+      usedCommands: {},       // { [cardId]: unlockTurnNumber } — locks for current turn + next turn (Action <-> Reaction)
       stagedDownloads: [], // indices into deck; toggleable until End Turn locks them in
       downloading: [],     // locked-in cardIds arriving at start of next turn
       discard: []
@@ -792,7 +810,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v68";
+  const BUILD_VERSION = "v69";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
@@ -3523,8 +3541,8 @@
         state.activeSide = nextId;
         state.hasAttackedThisTurn = false;
         state.mpSpentThisTurnHalf = 0;
-        state.units.p1.usedCommands = [];
-        state.units.p2.usedCommands = [];
+        pruneExpiredCommands(state.units.p1);
+        pruneExpiredCommands(state.units.p2);
         const nextUnit = state.units[nextId];
         // Clear any leftover Brace defense buff when that player's next turn starts
         if (nextUnit.defenseBuff > 0) {
@@ -4500,6 +4518,8 @@
         const copyKind = opts.copyKind || null;
         const isCmd = Boolean(opts.isCommand);
         const cmdUsed = isCmd && isCommandUsed(defender, defCardId);
+        const cmdCdLbl = isCmd ? commandCooldownLabel(defender, defCardId) : null;
+        const cmdCtaUsed = cmdCdLbl === "USED LAST TURN" ? "Cooldown (Used Last Turn)" : "Used This Turn";
         const usableVsAtk = isReactionCardUsableAgainstAttack(defCard, pa);
         const calc = computeReactionPrb(attacker, atkCard, defender, defCard, isShot);
         const prbClass = calc.prb > 0 ? "pos" : calc.prb < 0 ? "neg" : "neu";
@@ -4509,7 +4529,7 @@
           : (copyKind ? ` card-${copyKind}` : "");
         let detailLine = "";
         const spendLbl = isCmd ? "COMMAND" : copyKind ? "VANISHES" : "DISCARDS";
-        let ctaText = cmdUsed ? "Used This Turn" : `▶ REACT (${spendLbl})`;
+        let ctaText = cmdUsed ? cmdCtaUsed : `▶ REACT (${spendLbl})`;
 
         if (defCard.reactionKind === "COUNTER") {
           const defDmg = calcCardDamage(defCard, defender, false);
@@ -4521,7 +4541,7 @@
             ? `${prbRuleText(calc.prb)}<br/>${isDeflectShot ? "DEFLECT" : "COUNTER"} · <strong>${defDmg} ${defCard.statLabel}-based DMG</strong>${advText}${matNote}${rngNote}`
             : `Cannot counter a distant SHOT without the <strong>DEFLECT</strong> tag (must share same space).`;
           ctaText = cmdUsed
-            ? "Used This Turn"
+            ? cmdCtaUsed
             : !usableVsAtk
               ? "Needs DEFLECT or Same Space"
               : isDeflectShot
@@ -4532,7 +4552,7 @@
           const fogNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
           const rngNote = calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
           detailLine = `${prbRuleText(calc.prb)}<br/>MBL · Evade &amp; move 1 cardinal${fogNote}${rngNote}`;
-          ctaText = cmdUsed ? "Used This Turn" : `▶ DODGE (${spendLbl})`;
+          ctaText = cmdUsed ? cmdCtaUsed : `▶ DODGE (${spendLbl})`;
         } else if (defCard.reactionKind === "BLOCK") {
           cardExtraCls += " card-block";
           const blk = calcReactionBlockPower(defCard, defender);
@@ -4540,11 +4560,11 @@
           const reinfNote = calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
           const rngNote = calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
           detailLine = `${prbRuleText(calc.prb)}<br/>STR · Blocks <strong>${blk}</strong> DMG (${chip > 0 ? chip + " chip" : "0 chip"})${reinfNote}${rngNote}`;
-          ctaText = cmdUsed ? "Used This Turn" : `▶ BLOCK (${spendLbl})`;
+          ctaText = cmdUsed ? cmdCtaUsed : `▶ BLOCK (${spendLbl})`;
         }
 
         const badgeRow = isCmd
-          ? `<div class="card-tags-row"><span class="card-tag-pill ${cmdUsed ? "tag-command-used" : "tag-command"}">${cmdUsed ? "USED THIS TURN" : "COMMAND · 1/TURN"}</span></div>`
+          ? `<div class="card-tags-row"><span class="card-tag-pill ${cmdUsed ? "tag-command-used" : "tag-command"}">${cmdUsed ? cmdCdLbl : "COMMAND"}</span></div>`
           : (copyKind ? `<div class="card-tags-row">${copyTagPillHtml(copyKind)}</div>` : "");
 
         const btn = document.createElement("button");
@@ -4573,7 +4593,7 @@
         cmdSec.className = "actions-group";
         const cmdHead = document.createElement("div");
         cmdHead.className = "actions-group-head commands-head";
-        cmdHead.innerHTML = `<span>Commands (${getUnitClass(defender).name})</span><span class="actions-group-sub">Permanent · 1/Turn · Never Discarded</span>`;
+        cmdHead.innerHTML = `<span>Commands (${getUnitClass(defender).name})</span><span class="actions-group-sub">Permanent · Locks next turn on use · Never Discarded</span>`;
         cmdSec.appendChild(cmdHead);
         const cmdGrid = document.createElement("div");
         cmdGrid.className = "actions-subgrid";
@@ -5862,7 +5882,7 @@
       cmdGroup.className = "actions-group";
       const cmdHead = document.createElement("div");
       cmdHead.className = "actions-group-head commands-head";
-      cmdHead.innerHTML = `<span>Commands · ${cls.name}</span><span class="actions-group-sub">Permanent · 1/turn each · Never discarded</span>`;
+      cmdHead.innerHTML = `<span>Commands · ${cls.name}</span><span class="actions-group-sub">Permanent · Locks next turn on use · Never discarded</span>`;
       cmdGroup.appendChild(cmdHead);
 
       const cmdGrid = document.createElement("div");
@@ -5871,9 +5891,11 @@
         const card = BATTLE_CARDS[cardId];
         if (!card) return;
         const used = isCommandUsed(user, cardId);
+        const cdLbl = commandCooldownLabel(user, cardId);
+        const ctaUsed = cdLbl === "USED LAST TURN" ? "Cooldown (Used Last Turn)" : "Used This Turn";
         const btn = document.createElement("button");
         btn.type = "button";
-        const cmdPillRow = `<div class="card-tags-row"><span class="card-tag-pill ${used ? "tag-command-used" : "tag-command"}">${used ? "USED THIS TURN" : "COMMAND · 1/TURN"}</span></div>`;
+        const cmdPillRow = `<div class="card-tags-row"><span class="card-tag-pill ${used ? "tag-command-used" : "tag-command"}">${used ? cdLbl : "COMMAND"}</span></div>`;
         const usedCls = " card-command" + (used ? " card-command-used" : "");
 
         if (card.kind === "melee") {
@@ -5883,7 +5905,7 @@
           btn.className = "battle-card" + (asThrow ? " card-shot" : "") + usedCls;
           btn.disabled = used || (!strike.canHit && !asThrow);
           const ctaLabel = used
-            ? "Used This Turn"
+            ? ctaUsed
             : asThrow
               ? "▶ THROW SHOT (COMMAND)"
               : !strike.canHit
@@ -5915,7 +5937,7 @@
             <span class="card-name">${card.name}</span>
             <span class="card-dmg-stat shot">${dmg} ${card.statLabel}-based DMG</span>
             <span class="card-flavor">${card.flavor}</span>
-            <span class="card-cta" style="color:#fed7aa">${used ? "Used This Turn" : `▶ FIRE SHOT (${formatMp(distHalf)}px${penTag} · CMD)`}</span>
+            <span class="card-cta" style="color:#fed7aa">${used ? ctaUsed : `▶ FIRE SHOT (${formatMp(distHalf)}px${penTag} · CMD)`}</span>
           `;
         } else if (card.kind === "movement") {
           btn.className = "battle-card card-dodge" + usedCls;
@@ -5926,7 +5948,7 @@
             <span class="card-name">${card.name}</span>
             <span class="card-dmg-stat dodge">0 MP STEP</span>
             <span class="card-flavor">${card.flavor}</span>
-            <span class="card-cta" style="color:#a5f3fc">${used ? "Used This Turn" : canQuickStep ? "▶ MOVE FREE (COMMAND)" : "No Open Space"}</span>
+            <span class="card-cta" style="color:#a5f3fc">${used ? ctaUsed : canQuickStep ? "▶ MOVE FREE (COMMAND)" : "No Open Space"}</span>
           `;
         } else {
           const blk = calcBlockPower(card, user);
@@ -5939,7 +5961,7 @@
             <span class="card-name">${card.name}</span>
             <span class="card-dmg-stat block">+${blk} STR-based DEF${isOnTileType(user, "metal") ? " (2×)" : ""}</span>
             <span class="card-flavor">${card.flavor}</span>
-            <span class="card-cta" style="color:${canBrace ? "#e2e8f0" : "#94a3b8"}">${used ? "Used This Turn" : canBrace ? "▶ BRACE (COMMAND · ENDS TURN)" : "Locked (Attacked)"}</span>
+            <span class="card-cta" style="color:${canBrace ? "#e2e8f0" : "#94a3b8"}">${used ? ctaUsed : canBrace ? "▶ BRACE (COMMAND · ENDS TURN)" : "Locked (Attacked)"}</span>
           `;
         }
 
@@ -6521,7 +6543,13 @@
     } else {
       unit.hp = Math.max(1, Math.min(newMax, unit.hp + (newMax - oldMax)));
     }
-    unit.usedCommands = (unit.usedCommands || []).filter((cid) => cls.commands.includes(cid));
+    const nextCd = {};
+    if (unit.usedCommands && !Array.isArray(unit.usedCommands)) {
+      cls.commands.forEach((cid) => {
+        if (unit.usedCommands[cid] > state.turnNumber) nextCd[cid] = unit.usedCommands[cid];
+      });
+    }
+    unit.usedCommands = nextCd;
 
     if (!net.matchStarted && state.turnNumber === 1 && state.roundCount === 0 && unitId === state.activeSide) {
       unit.mpHalf = 0;
@@ -6620,7 +6648,7 @@
         const cObj = PLAYER_CLASSES[cid];
         const cBtn = document.createElement("button");
         cBtn.type = "button";
-        cBtn.className = "class-pill-btn" + (cls.id === cid ? " active" : "");
+        cBtn.className = "class-pill-btn" + (cid === "tester" ? " class-pill-tester" : "") + (cls.id === cid ? " active" : "");
         cBtn.textContent = cObj.name;
         cBtn.addEventListener("click", () => setUnitClass(uid, cid));
         btnRow.appendChild(cBtn);
@@ -9366,7 +9394,7 @@
       dlBudget: u.dlBudget,
       dlCarryHalf: u.dlCarryHalf,
       turnStartDlCarryHalf: u.turnStartDlCarryHalf,
-      usedCommands: maskPrivate ? [] : [...(u.usedCommands || [])],
+      usedCommands: maskPrivate ? {} : { ...(u.usedCommands || {}) },
       discard: [...u.discard],
       deck: maskPrivate ? [] : [...u.deck],
       hand: maskPrivate ? [] : u.hand.map((e) => (typeof e === "string" ? e : { ...e })),
@@ -9493,7 +9521,7 @@
         ...su,
         classId: su.classId || "memory",
         stats: { ...su.stats },
-        usedCommands: Array.isArray(su.usedCommands) ? [...su.usedCommands] : [],
+        usedCommands: (su.usedCommands && !Array.isArray(su.usedCommands)) ? { ...su.usedCommands } : {},
         deck: [...su.deck],
         hand: su.hand.map((e) => (typeof e === "string" ? e : { ...e })),
         discard: [...su.discard],
