@@ -597,8 +597,10 @@
 
   const initialSaved = loadPersistedBattlefield();
 
-  const CELL = 32;
-  const HALF_DIAM = 16;
+  const CELL = 48;
+  const HALF_DIAM = 24;
+  const OCT_CUT = 12;
+  const CELL_C = (CELL - 1) / 2; // 23.5
   const LAVA_FRAMES = 24;
   const COAL_FRAMES = 10;
   const CIRCUIT_FRAMES = 20;
@@ -607,11 +609,11 @@
   const MIST_FRAMES = 24;
   const FAN_FRAMES = 16;
   const DARK_FRAMES = 32;
-  const CLOUD_FRAMES = 32;
+  const CLOUD_FRAMES = 48;
   const SAND_FRAMES = 32;
   const EARTH_FRAMES = 24;
 
-  const BOARD_PAD = 18;
+  const BOARD_PAD = 24;
   const HALF_OVERHANG = HALF_DIAM / 2;
   const NATIVE_BOARD_W = GRID_SIZE * CELL + HALF_DIAM;
   const NATIVE_BOARD_H = GRID_SIZE * CELL + HALF_DIAM;
@@ -690,7 +692,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v63";
+  const BUILD_VERSION = "v65";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
@@ -1132,12 +1134,16 @@
     data[i + 3] = a;
   }
 
-  function octDist(x, y) { return Math.abs(x - 15.5) + Math.abs(y - 15.5); }
-  function isOctInside(x, y) { return octDist(x, y) <= 23; }
+  function octDist(x, y) { return Math.abs(x - CELL_C) + Math.abs(y - CELL_C); }
+  function isOctInside(x, y) { return octDist(x, y) <= 35; }
   function isOctBorder(x, y) {
     if (!isOctInside(x, y)) return false;
-    return x === 0 || y === 0 || x === CELL - 1 || y === CELL - 1 || octDist(x, y) >= 22.5;
+    return x === 0 || y === 0 || x === CELL - 1 || y === CELL - 1 || octDist(x, y) >= 34.5;
   }
+  function isOctBevelTL(x, y) { return x === 1 || y === 1 || (octDist(x, y) >= 33.5 && x + y < CELL - 1); }
+  function isOctBevelBR(x, y) { return x === CELL - 2 || y === CELL - 2 || (octDist(x, y) >= 33.5 && x + y >= CELL - 1); }
+  function isOctBevelTL2(x, y) { return x === 2 || y === 2 || (octDist(x, y) >= 32.5 && x + y < CELL - 1); }
+  function isOctBevelBR2(x, y) { return x === CELL - 3 || y === CELL - 3 || (octDist(x, y) >= 32.5 && x + y >= CELL - 1); }
 
   function hash2D(x, y, seed = 0) {
     let n = (x * 374761393 + y * 668265263 + seed * 1442695041) | 0;
@@ -1173,34 +1179,31 @@
     return CONCRETE_PAL[8];
   }
 
-  // Expansion Plaza poured-concrete slab shader (shared by Concrete & Cracked Concrete)
+  // Expansion Plaza poured-concrete slab shader (shared by Concrete & Cracked Concrete, 48x48)
   function sampleExpansionConcrete(x, y, weatheredShift = 0) {
-    const dx = x - 15.5, dy = y - 15.5, od = octDist(x, y);
-    const qx = x < 16 ? 0 : 1, qy = y < 16 ? 0 : 1;
+    const dx = x - CELL_C, dy = y - CELL_C, od = octDist(x, y);
+    const halfC = CELL / 2;
+    const qx = x < halfC ? 0 : 1, qy = y < halfC ? 0 : 1;
     const qIdx = qx * 2 + qy;
     const qShift = qIdx === 0 ? 0.04 : qIdx === 3 ? -0.04 : (qx === 1 ? 0.015 : -0.015);
-    const brush = (y & 1) ? 0.022 : -0.018;
+    const brush = (y & 1) ? 0.020 : -0.016;
     const seed = 37 + qx * 5 + qy * 13;
 
-    const mottle = (smoothNoise2D(x, y, 6.0, seed) - 0.5) * 0.17;
-    const fine = (hash2D(x, y, seed + 31) - 0.5) * 0.11;
-    const pore = hash2D(x, y, seed + 79) < 0.032 ? -0.14 : (hash2D(x, y, seed + 97) > 0.972 ? 0.10 : 0);
-    const dirLight = ((15.5 - x) + (15.5 - y)) * 0.0042;
+    const mottle = (smoothNoise2D(x, y, 8.5, seed) - 0.5) * 0.17;
+    const fine = (hash2D(x, y, seed + 31) - 0.5) * 0.105;
+    const pore = hash2D(x, y, seed + 79) < 0.028 ? -0.14 : (hash2D(x, y, seed + 97) > 0.974 ? 0.10 : 0);
+    const dirLight = ((CELL_C - x) + (CELL_C - y)) * 0.0029;
     let v = 0.58 + weatheredShift + mottle + fine + pore + dirLight + qShift + brush;
 
-    const tl1 = (x === 1 || y === 1 || (od >= 21.5 && x + y < 31));
-    const br1 = (x === CELL - 2 || y === CELL - 2 || (od >= 21.5 && x + y >= 31));
-    if (tl1) return concreteShadeRgb(((x === 1 && y <= 14) || (y === 1 && x <= 14) ? 0.96 : 0.89) + weatheredShift);
-    if (br1) return concreteShadeRgb(((x === CELL - 2 && y >= 17) || (y === CELL - 2 && x >= 17) ? 0.19 : 0.30) + weatheredShift);
-    const tl2 = (x === 2 || y === 2 || (od >= 20.5 && x + y < 31));
-    const br2 = (x === CELL - 3 || y === CELL - 3 || (od >= 20.5 && x + y >= 31));
-    if (tl2) return concreteShadeRgb(Math.min(0.86, v + 0.18));
-    if (br2) return concreteShadeRgb(Math.max(0.28, v - 0.17));
+    if (isOctBevelTL(x, y)) return concreteShadeRgb(((x === 1 && y <= 21) || (y === 1 && x <= 21) ? 0.96 : 0.89) + weatheredShift);
+    if (isOctBevelBR(x, y)) return concreteShadeRgb(((x === CELL - 2 && y >= 26) || (y === CELL - 2 && x >= 26) ? 0.19 : 0.30) + weatheredShift);
+    if (isOctBevelTL2(x, y)) return concreteShadeRgb(Math.min(0.86, v + 0.18));
+    if (isOctBevelBR2(x, y)) return concreteShadeRgb(Math.max(0.28, v - 0.17));
 
-    if (x === 15 || y === 15) return concreteShadeRgb(0.16);
-    if (x === 16 || y === 16) return concreteShadeRgb(0.87 + weatheredShift);
-    if (x === 14 || y === 14) v -= 0.13;
-    if (Math.abs(dx) <= 2.2 && Math.abs(dy) <= 2.2 && (Math.abs(dx) + Math.abs(dy) <= 2.6)) v -= 0.14;
+    if (x === 23 || y === 23) return concreteShadeRgb(0.16);
+    if (x === 24 || y === 24) return concreteShadeRgb(0.87 + weatheredShift);
+    if (x === 22 || y === 22) v -= 0.12;
+    if (Math.abs(dx) <= 3.2 && Math.abs(dy) <= 3.2 && (Math.abs(dx) + Math.abs(dy) <= 3.8)) v -= 0.14;
     return concreteShadeRgb(v);
   }
 
@@ -1221,11 +1224,11 @@
     { x: 3.9, y: 16.3, r: 0.96 }, { x: 9.8, y: 15.4, r: 1.04 }, { x: 16.4, y: 16.8, r: 1.12 }, { x: 23.2, y: 15.9, r: 0.97 }, { x: 28.1, y: 18.2, r: 0.94 },
     { x: 6.2, y: 22.1, r: 1.02 }, { x: 13.1, y: 22.8, r: 0.96 }, { x: 20.5, y: 22.3, r: 1.06 }, { x: 26.2, y: 23.9, r: 0.95 },
     { x: 10.4, y: 27.5, r: 0.98 }, { x: 17.3, y: 27.9, r: 1.04 }, { x: 23.1, y: 27.2, r: 0.95 }
-  ];
+  ].map((ch) => ({ x: ch.x * 1.5, y: ch.y * 1.5, r: ch.r }));
   const COAL_EMBERS = [
     { x: 8.5, y: 12.2, phase: 0.0, rad: 4.8 }, { x: 21.8, y: 19.4, phase: 2.1, rad: 5.2 },
     { x: 14.2, y: 25.2, phase: 4.3, rad: 4.5 }, { x: 22.5, y: 8.6, phase: 1.2, rad: 4.2 }, { x: 6.8, y: 20.5, phase: 3.5, rad: 4.0 }
-  ];
+  ].map((em) => ({ x: em.x * 1.5, y: em.y * 1.5, phase: em.phase, rad: em.rad * 1.5 }));
 
   function bakeCoalTile(fi) {
     const c = makeCanvas(CELL, CELL), ctx = c.getContext("2d"), img = ctx.createImageData(CELL, CELL), d = img.data;
@@ -1243,17 +1246,17 @@
       }
       const seam = d2 - d1, grit = hash2D(x, y, 53);
       let rgb = cCoalMid;
-      if (seam < 0.78) {
+      if (seam < 1.15) {
         let glow = 0;
         for (let i = 0; i < COAL_EMBERS.length; i++) {
           const em = COAL_EMBERS[i], ed = Math.hypot(x - em.x, y - em.y);
           if (ed < em.rad) glow = Math.max(glow, (1 - ed / em.rad) * (0.65 + 0.35 * Math.sin(animAngle + em.phase)));
         }
-        const heat = glow + (Math.hypot(x - 15.5, y - 15.5) > 10.5 ? 0.28 : 0) + (0.78 - seam) * 0.4 + (grit - 0.5) * 0.25;
+        const heat = glow + (Math.hypot(x - CELL_C, y - CELL_C) > 15.8 ? 0.28 : 0) + (1.15 - seam) * 0.28 + (grit - 0.5) * 0.25;
         rgb = heat > 0.96 ? cEmberHot : heat > 0.66 ? cEmberMid : heat > 0.42 ? cEmberLow : cCrevice;
       } else {
         const lx = x - best.x, ly = y - best.y;
-        rgb = (lx < -0.4 && ly < -0.4 && d1 < 2.2) ? (grit > 0.62 ? cCoalSpec : cCoalHi) : (lx + ly < 0.6 && d1 < 2.9) ? (grit < 0.22 ? cCoalDark : cCoalMid) : cCoalDark;
+        rgb = (lx < -0.6 && ly < -0.6 && d1 < 3.3) ? (grit > 0.62 ? cCoalSpec : cCoalHi) : (lx + ly < 0.9 && d1 < 4.3) ? (grit < 0.22 ? cCoalDark : cCoalMid) : cCoalDark;
       }
       setPx(d, CELL, x, y, rgb);
     }
@@ -1263,10 +1266,10 @@
   const MAGMA_SHADOWS = [
     { x: 8.5, y: 9.0, rx: 8.0, ry: 6.2, phase: 0.4 }, { x: 23.0, y: 11.5, rx: 7.0, ry: 7.2, phase: 2.3 },
     { x: 13.0, y: 23.2, rx: 8.2, ry: 5.8, phase: 4.1 }, { x: 23.8, y: 23.8, rx: 6.2, ry: 5.5, phase: 1.5 }, { x: 7.0, y: 20.0, rx: 5.6, ry: 6.0, phase: 3.2 }
-  ];
+  ].map((s) => ({ x: s.x * 1.5, y: s.y * 1.5, rx: s.rx * 1.5, ry: s.ry * 1.5, phase: s.phase }));
   const MAGMA_BUBBLES = [
     { x: 11.5, y: 13.0, maxR: 2.6, offset: 0.00 }, { x: 21.0, y: 18.5, maxR: 2.8, offset: 0.34 }, { x: 16.0, y: 22.5, maxR: 2.3, offset: 0.68 }
-  ];
+  ].map((b) => ({ x: b.x * 1.5, y: b.y * 1.5, maxR: b.maxR * 1.5, offset: b.offset }));
 
   function bakeLavaTile(fi) {
     const c = makeCanvas(CELL, CELL), ctx = c.getContext("2d"), img = ctx.createImageData(CELL, CELL), d = img.data;
@@ -1276,11 +1279,11 @@
     for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
       if (!isOctInside(x, y)) continue;
       if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
-      const rimCool = Math.max(0, (Math.hypot(x - 15.5, y - 15.5) - 8.2) / 8.5) * 0.38;
-      let heat = 0.67 - rimCool + Math.sin(x * 0.24 + y * 0.17 + angle) * 0.11 + Math.cos(x * 0.19 - y * 0.26 - angle) * 0.11 + (hash2D(x, y, 91) - 0.5) * 0.11;
+      const rimCool = Math.max(0, (Math.hypot(x - CELL_C, y - CELL_C) - 12.3) / 12.8) * 0.38;
+      let heat = 0.67 - rimCool + Math.sin(x * 0.16 + y * 0.113 + angle) * 0.11 + Math.cos(x * 0.127 - y * 0.173 - angle) * 0.11 + (hash2D(x, y, 91) - 0.5) * 0.10;
       let shadowAmt = 0;
       for (let i = 0; i < MAGMA_SHADOWS.length; i++) {
-        const s = MAGMA_SHADOWS[i], nd = Math.hypot((x - (s.x + Math.cos(angle + s.phase) * 1.1)) / s.rx, (y - (s.y + Math.sin(angle + s.phase) * 0.9)) / s.ry);
+        const s = MAGMA_SHADOWS[i], nd = Math.hypot((x - (s.x + Math.cos(angle + s.phase) * 1.65)) / s.rx, (y - (s.y + Math.sin(angle + s.phase) * 1.35)) / s.ry);
         if (nd < 1.0) shadowAmt = Math.max(shadowAmt, (1 - nd * nd) * (0.44 + 0.08 * Math.sin(angle + s.phase)));
       }
       heat -= shadowAmt;
@@ -1288,19 +1291,19 @@
         const b = MAGMA_BUBBLES[i], life = (u + b.offset) % 1; if (life >= 0.44) continue;
         const p = life / 0.44, dist = Math.hypot(x - b.x, y - b.y);
         if (p < 0.72) {
-          const swell = Math.sin((p / 0.72) * Math.PI * 0.5), curR = 0.7 + b.maxR * swell;
-          if (dist <= curR + 0.9) {
-            if (dist > curR - 0.45 && (x - b.x) + (y - b.y) > 0.5) heat -= 0.22 * swell;
+          const swell = Math.sin((p / 0.72) * Math.PI * 0.5), curR = 1.0 + b.maxR * swell;
+          if (dist <= curR + 1.35) {
+            if (dist > curR - 0.65 && (x - b.x) + (y - b.y) > 0.75) heat -= 0.22 * swell;
             else if (dist <= curR) {
               const dome = 1 - (dist / curR) * (dist / curR);
-              const glint = Math.hypot(x - (b.x - 0.55), y - (b.y - 0.55)) < curR * 0.45 ? 0.16 : 0;
+              const glint = Math.hypot(x - (b.x - 0.85), y - (b.y - 0.85)) < curR * 0.45 ? 0.16 : 0;
               heat = Math.max(heat, 0.52 + dome * (0.36 * swell + 0.14) + glint * swell);
             }
           }
         } else {
           const pt = (p - 0.72) / 0.28, popR = b.maxR * (0.95 + pt * 0.18);
-          if (dist < popR - 0.7) heat -= 0.36 * (1 - pt);
-          else if (Math.abs(dist - popR) <= 0.65) heat = Math.max(heat, 0.96 - pt * 0.38);
+          if (dist < popR - 1.0) heat -= 0.36 * (1 - pt);
+          else if (Math.abs(dist - popR) <= 0.95) heat = Math.max(heat, 0.96 - pt * 0.38);
         }
       }
       setPx(d, CELL, x, y, heat > 0.90 ? cHotCore : heat > 0.72 ? cGold : heat > 0.54 ? cOrange : heat > 0.38 ? cMagmaRed : heat > 0.24 ? cDeepRed : heat > 0.12 ? cShadow : cAbyss);
@@ -1308,11 +1311,11 @@
     ctx.putImageData(img, 0, 0); return c;
   }
 
-  // Dual-Bus Trace Matrix motherboard traces, gold vias & surface-mount SMD chips
+  // Dual-Bus Trace Matrix motherboard traces, gold vias & surface-mount SMD chips (48x48)
   const CIRCUIT_TRACES = [
-    [[11, 1], [3, 9]], [[14, 1], [9, 6], [9, 12], [2, 12]], [[17, 1], [12, 6], [12, 14], [2, 14]],
-    [[22, 2], [16, 8], [16, 12], [29, 12]], [[29, 16], [19, 16], [13, 22], [13, 30]],
-    [[29, 19], [21, 19], [16, 24], [16, 30]], [[2, 20], [7, 20], [10, 23], [10, 30]], [[28, 23], [21, 30]]
+    [[16, 2], [4, 14]], [[21, 2], [13, 10], [13, 18], [2, 18]], [[25, 2], [18, 9], [18, 21], [2, 21]],
+    [[33, 3], [24, 12], [24, 18], [44, 18]], [[44, 24], [29, 24], [20, 33], [20, 45]],
+    [[44, 28], [32, 28], [24, 36], [24, 45]], [[3, 30], [10, 30], [15, 35], [15, 45]], [[42, 35], [32, 45]]
   ].map((pts) => {
     const pixels = [];
     for (let i = 0; i < pts.length - 1; i++) {
@@ -1340,28 +1343,25 @@
     for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
       if (!isOctInside(x, y)) continue;
       if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
-      const od = octDist(x, y);
-      const tl = (x === 1 || y === 1 || (od >= 21.5 && x + y < 31));
-      const br = (x === CELL - 2 || y === CELL - 2 || (od >= 21.5 && x + y >= 31));
-      if (tl) { setPx(d, CELL, x, y, cPcbHi); continue; }
-      if (br) { setPx(d, CELL, x, y, cPcbDeep); continue; }
-      const weave = ((x & 1) === 0 && (y & 1) === 0) || hash2D(x, y, 17) > 0.86;
+      if (isOctBevelTL(x, y)) { setPx(d, CELL, x, y, cPcbHi); continue; }
+      if (isOctBevelBR(x, y)) { setPx(d, CELL, x, y, cPcbDeep); continue; }
+      const weave = ((x & 1) === 0 && (y & 1) === 0) || hash2D(x, y, 17) > 0.87;
       setPx(d, CELL, x, y, weave ? cPcbWeave : cPcbBase);
     }
 
     // Copper trace drop shadows + animated traveling pulses
     CIRCUIT_TRACES.forEach((pts) => pts.forEach(([tx, ty]) => { if (okPx(tx, ty + 1)) setPx(d, CELL, tx, ty + 1, cTrSh); }));
     CIRCUIT_TRACES.forEach((pts, ti) => {
-      const pp = ((u + ti * 0.21) % 1) * (pts.length + 10) - 5, on = (ti % 2) === 0;
+      const pp = ((u + ti * 0.21) % 1) * (pts.length + 14) - 7, on = (ti % 2) === 0;
       pts.forEach(([tx, ty], i) => {
         if (!okPx(tx, ty)) return;
         const dp = Math.abs(i - pp);
-        setPx(d, CELL, tx, ty, (on && dp < 0.85) ? cPulseHot : (on && dp < 2.1) ? cPulse : (on && dp < 3.4) ? cTrHi : cTrBase);
+        setPx(d, CELL, tx, ty, (on && dp < 1.2) ? cPulseHot : (on && dp < 3.0) ? cPulse : (on && dp < 4.8) ? cTrHi : cTrBase);
       });
     });
 
-    // Gold-plated through-hole vias
-    const vias = [[6, 16], [24, 9], [19, 25], [13, 8]];
+    // Gold-plated through-hole vias (crisp 3x3 ring pads with dark drill hole)
+    const vias = [[9, 24], [36, 13], [29, 37], [19, 12], [35, 34]];
     for (let i = 0; i < vias.length; i++) {
       const [vx, vy] = vias[i];
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
@@ -1371,18 +1371,18 @@
       }
     }
 
-    // Flat surface-mount SMD micro-components
-    const smds = [[19, 4, true, true], [5, 22, false, false], [24, 14, true, false]];
+    // Flat surface-mount SMD micro-components (scaled cleanly for 48x48)
+    const smds = [[28, 6, true, true], [7, 33, false, false], [35, 20, true, false]];
     for (let i = 0; i < smds.length; i++) {
       const [x0, y0, horiz, goldCaps] = smds[i];
       const capHi = goldCaps ? cGoldHi : cSilvHi, capDk = goldCaps ? cGold : cSilv;
       if (horiz) {
-        for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 4; dx++) {
-          if (okPx(x0 + dx, y0 + dy)) setPx(d, CELL, x0 + dx, y0 + dy, (dx === 0 || dx === 3) ? (dy === 0 ? capHi : capDk) : (dy === 0 ? cIcTop : cIcOut));
+        for (let dy = 0; dy < 3; dy++) for (let dx = 0; dx < 6; dx++) {
+          if (okPx(x0 + dx, y0 + dy)) setPx(d, CELL, x0 + dx, y0 + dy, (dx === 0 || dx === 5) ? (dy === 0 ? capHi : capDk) : (dy === 0 ? cIcTop : dy === 1 ? cIcTop : cIcOut));
         }
       } else {
-        for (let dy = 0; dy < 4; dy++) for (let dx = 0; dx < 2; dx++) {
-          if (okPx(x0 + dx, y0 + dy)) setPx(d, CELL, x0 + dx, y0 + dy, (dy === 0 || dy === 3) ? (dx === 0 ? capHi : capDk) : (dx === 0 ? cIcTop : cIcOut));
+        for (let dy = 0; dy < 6; dy++) for (let dx = 0; dx < 3; dx++) {
+          if (okPx(x0 + dx, y0 + dy)) setPx(d, CELL, x0 + dx, y0 + dy, (dy === 0 || dy === 5) ? (dx === 0 ? capHi : capDk) : (dx <= 1 ? cIcTop : cIcOut));
         }
       }
     }
@@ -1392,7 +1392,7 @@
   function bakeMagnetTile(fi) {
     const c = makeCanvas(CELL, CELL), ctx = c.getContext("2d"), img = ctx.createImageData(CELL, CELL), d = img.data;
     const u = fi / MAGNET_FRAMES;
-    const R_BASIN = 10.2, R_CORE = 6.4;
+    const R_BASIN = 15.3, R_CORE = 9.6;
     const cBd = hexToRgb("#07090e");
     const DK = ["#0d1017","#171c27","#222a39","#313b4f","#455168"].map(hexToRgb);
     const SV = ["#3d4654","#5a6578","#7e8ba0","#a8b5c7","#d4e0ed","#f0f6fc"].map(hexToRgb);
@@ -1405,59 +1405,58 @@
       const k = Math.max(0, Math.min(1, t));
       return [Math.round(a[0] + (b[0] - a[0]) * k), Math.round(a[1] + (b[1] - a[1]) * k), Math.round(a[2] + (b[2] - a[2]) * k)];
     };
-    const brushed = (x, y) => (hash2D(x, y, 41) - 0.5) * 0.24 + (Math.abs((x - y) + 3) < 4 ? 0.24 : 0);
+    const brushed = (x, y) => (hash2D(x, y, 41) - 0.5) * 0.22 + (Math.abs((x - y) + 4.5) < 6 ? 0.24 : 0);
     const pick = (pal, v) => pal[Math.max(0, Math.min(pal.length - 1, Math.floor(v * pal.length)))];
     const ringInten = (r, p) => {
-      const startR = R_BASIN + 0.85, endR = R_CORE - 0.55, wr = startR - p * (startR - endR);
-      const edgeFade = Math.min(1, Math.max(0, (R_BASIN + 0.35 - r) / 1.0)) * Math.min(1, Math.max(0, (r - (R_CORE - 0.25)) / 0.85));
-      const timeFade = Math.sin(p * Math.PI), diff = r - wr, sigma = 0.62;
+      const startR = R_BASIN + 1.25, endR = R_CORE - 0.85, wr = startR - p * (startR - endR);
+      const edgeFade = Math.min(1, Math.max(0, (R_BASIN + 0.5 - r) / 1.5)) * Math.min(1, Math.max(0, (r - (R_CORE - 0.35)) / 1.25));
+      const timeFade = Math.sin(p * Math.PI), diff = r - wr, sigma = 0.92;
       return Math.exp(-(diff * diff) / (2 * sigma * sigma)) * (0.25 + 0.75 * timeFade) * (0.35 + 0.65 * edgeFade);
     };
 
     for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
       if (!isOctInside(x, y)) continue;
       if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBd); continue; }
-      const dx = x - 15.5, dy = y - 15.5, adx = Math.abs(dx), ady = Math.abs(dy);
-      const r = Math.hypot(dx, dy), diag = dx + dy, od = octDist(x, y);
+      const dx = x - CELL_C, dy = y - CELL_C, adx = Math.abs(dx), ady = Math.abs(dy);
+      const r = Math.hypot(dx, dy), diag = dx + dy;
 
       // 1. Outer chamfered red (top-left) & blue (bottom-right) steel pole housing
       if (r >= R_BASIN) {
-        if (r < R_BASIN + 1.15) { setPx(d, CELL, x, y, diag < 0 ? DK[0] : SV[3]); continue; }
-        if (Math.abs(diag) <= 1.30) { setPx(d, CELL, x, y, Math.abs(diag) < 0.50 ? SV[3] : DK[0]); continue; }
+        if (r < R_BASIN + 1.5) { setPx(d, CELL, x, y, diag < 0 ? DK[0] : SV[3]); continue; }
+        if (Math.abs(diag) <= 1.85) { setPx(d, CELL, x, y, Math.abs(diag) < 0.70 ? SV[3] : DK[0]); continue; }
         const pal = diag < 0 ? RD : BL;
-        const bevel = (x === 1 || y === 1 || (od >= 21.5 && x + y < 31)) ? 0.25
-                    : (x === 30 || y === 30 || (od >= 21.5 && x + y >= 31)) ? -0.25 : 0;
-        const isTab = (adx <= 2.3 && ady >= 12.2) || (ady <= 2.3 && adx >= 12.2);
+        const bevel = isOctBevelTL(x, y) ? 0.25 : isOctBevelBR(x, y) ? -0.25 : 0;
+        const isTab = (adx <= 3.4 && ady >= 18.2) || (ady <= 3.4 && adx >= 18.2);
         setPx(d, CELL, x, y, isTab ? SV[3] : pick(pal, 0.50 + brushed(x, y) * 0.35 + bevel));
         continue;
       }
 
       // 2. Solid non-blinking reversed split core (Blue top-left, Red bottom-right)
       if (r <= R_CORE) {
-        if (r > R_CORE - 1.10) {
+        if (r > R_CORE - 1.45) {
           const baseCol = diag < 0 ? SV[4] : DK[2];
-          const absorb = Math.max(ringInten(R_CORE + 0.15, u), ringInten(R_CORE + 0.15, (u + 0.5) % 1));
+          const absorb = Math.max(ringInten(R_CORE + 0.25, u), ringInten(R_CORE + 0.25, (u + 0.5) % 1));
           setPx(d, CELL, x, y, lerpRgb(baseCol, diag < 0 ? FLX_R : FLX_B, absorb * 0.35));
           continue;
         }
-        if (Math.abs(diag) <= 0.72) { setPx(d, CELL, x, y, DK[0]); continue; }
-        const pal = diag > 0 ? RD : BL, innerR = R_CORE - 1.10;
-        const bevel = (r > innerR - 1.0) ? (diag < 0 ? 0.20 : -0.22) : 0;
+        if (Math.abs(diag) <= 1.05) { setPx(d, CELL, x, y, DK[0]); continue; }
+        const pal = diag > 0 ? RD : BL, innerR = R_CORE - 1.45;
+        const bevel = (r > innerR - 1.4) ? (diag < 0 ? 0.20 : -0.22) : 0;
         setPx(d, CELL, x, y, pick(pal, 0.54 + brushed(x, y) * 0.30 + bevel));
         continue;
       }
 
       // 3. Recessed flux trench with smooth dual inward rings flowing UNDER a thin Fan-style wire grate
-      const nearLipSh = r > R_BASIN - 1.25 && diag < 0;
-      const nearCoreSh = r < R_CORE + 1.1 && diag > 0;
+      const nearLipSh = r > R_BASIN - 1.8 && diag < 0;
+      const nearCoreSh = r < R_CORE + 1.5 && diag > 0;
       const baseWell = (nearLipSh || nearCoreSh) ? DK[0] : ((x + y) & 1 ? DK[0] : DK[1]);
       const inten = Math.max(ringInten(r, u), ringInten(r, (u + 0.5) % 1));
       const midGlow = diag < 0 ? FLX_R : FLX_B, hiGlow = diag < 0 ? FLX_R2 : FLX_B2;
       let col = inten <= 0.03 ? baseWell : inten < 0.68 ? lerpRgb(baseWell, midGlow, inten / 0.68) : lerpRgb(midGlow, hiGlow, (inten - 0.68) / 0.32);
 
       // Thin criss-cross wire grate over the recessed basin (matches Fan Tile grate)
-      if (x % 4 === 0 || y % 4 === 0) {
-        const gBase = ((x + y) % 8 === 0) ? cGrateHi : cGrate;
+      if (x % 6 === 0 || y % 6 === 0) {
+        const gBase = ((x + y) % 12 === 0) ? cGrateHi : cGrate;
         col = lerpRgb(gBase, midGlow, inten * 0.18);
       }
       setPx(d, CELL, x, y, col);
@@ -1478,43 +1477,42 @@
     const BK_DK = hexToRgb("#4c2e15"), BK_MD = hexToRgb("#855a30"), BK_LT = hexToRgb("#b58854"), BK_HI = hexToRgb("#dbba88");
     const FL_HI = hexToRgb("#ffb3d9"), FL_MD = hexToRgb("#ff6eb0"), FL_DK = hexToRgb("#d93d84"), FL_CT = hexToRgb("#ffe86e");
 
-    // 1. Textured warm topsoil base (static)
+    // 1. Textured warm topsoil base (static, 48x48)
     for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
       if (!isOctInside(x, y)) continue;
       if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
-      const od = octDist(x, y);
-      const tl = (x === 1 || y === 1 || (od >= 21.5 && x + y < 31)) ? 0.18 : 0;
-      const br = (x === 30 || y === 30 || (od >= 21.5 && x + y >= 31)) ? -0.22 : 0;
-      const clod = (smoothNoise2D(x, y, 5.2, 29) - 0.5) * 0.30;
+      const tl = isOctBevelTL(x, y) ? 0.18 : 0;
+      const br = isOctBevelBR(x, y) ? -0.22 : 0;
+      const clod = (smoothNoise2D(x, y, 7.6, 29) - 0.5) * 0.30;
       const grit = (hash2D(x, y, 70) - 0.5) * 0.14;
       const spec = hash2D(x, y, 102) < 0.04 ? -0.14 : (hash2D(x, y, 118) > 0.96 ? 0.12 : 0);
-      const dir = ((15.5 - x) + (15.5 - y)) * 0.005;
+      const dir = ((CELL_C - x) + (CELL_C - y)) * 0.0034;
       setPx(d, CELL, x, y, soilShade(0.45 + tl + br + clod + grit + spec + dir));
     }
 
-    // Gentle travelling wind breeze at (x, y): soft 0..+1.15px tip sway
-    const breezeAt = (x, y) => (Math.sin(ang - (x * 0.14 + y * 0.05)) * 0.5 + 0.5) * 1.15;
+    // Gentle travelling wind breeze at (x, y): soft 0..+1.55px tip sway
+    const breezeAt = (x, y) => (Math.sin(ang - (x * 0.095 + y * 0.035)) * 0.5 + 0.5) * 1.55;
 
     // Helper: zoomed-in curved crisp grass blade clipped cleanly inside the top edge (tips finish at y >= 3)
     const drawBigBlade = (bx, by, h, bend, wideBase, tone, onDirt) => {
-      const effH = Math.min(h, Math.max(2, by - 2)); // never disappears under top edge
+      const effH = Math.min(h, Math.max(3, by - 3));
       const effBend = bend + breezeAt(bx, by);
       const shCol = onDirt ? SOIL[0] : G[0];
       if (okPx(bx, by + 1)) setPx(d, CELL, bx, by + 1, shCol);
       if (wideBase && okPx(bx + 1, by + 1)) setPx(d, CELL, bx + 1, by + 1, shCol);
       const ramp = tone === 0 ? [0, 1, 2, 2, 3] : tone === 1 ? [1, 2, 3, 4, 5] : [1, 3, 4, 5, 6];
       const shSide = effBend >= 0 ? 1 : -1;
-      const inSafe = (tx, ty) => okPx(tx, ty) && ty >= 2;
+      const inSafe = (tx, ty) => okPx(tx, ty) && ty >= 3;
       for (let i = 0; i < effH; i++) {
         const t = i / Math.max(1, effH - 1), x = Math.round(bx + effBend * t * t), y = by - i;
-        const isWide = wideBase && t < 0.52;
+        const isWide = wideBase && t < 0.54;
         const sx = isWide ? (shSide > 0 ? x + 2 : x - 1) : (x + shSide);
         if (i > 0 && i < effH - 1 && inSafe(sx, y)) setPx(d, CELL, sx, y, shCol);
       }
       for (let i = 0; i < effH; i++) {
         const t = i / Math.max(1, effH - 1), x = Math.round(bx + effBend * t * t), y = by - i;
         const ci = ramp[Math.min(ramp.length - 1, Math.floor(t * ramp.length))];
-        const isWide = wideBase && t < 0.52;
+        const isWide = wideBase && t < 0.54;
         if (isWide) {
           const cHi = G[Math.min(G.length - 1, ci + (tone === 2 && t > 0.2 ? 1 : 0))];
           const cLo = G[Math.max(0, ci - 1)];
@@ -1526,12 +1524,12 @@
       }
     };
 
-    // 2. Dense zero-dirt Wildwood grass clumps (top clump tucked cleanly below y >= 5 so top rim stays earthy)
-    const zones = [[9, 22, 8.2, 7.5], [16, 9.6, 6.8, 3.8]];
+    // 2. Dense zero-dirt Wildwood grass clumps (top clump tucked cleanly below y >= 7)
+    const zones = [[13.5, 33.0, 12.2, 11.2], [24.0, 14.5, 10.2, 5.6]];
     const mask = new Uint8Array(CELL * CELL), seed = 53;
-    for (let y = 5; y < CELL; y++) for (let x = 0; x < CELL; x++) {
+    for (let y = 7; y < CELL; y++) for (let x = 0; x < CELL; x++) {
       if (!okPx(x, y)) continue;
-      const n = smoothNoise2D(x, y, 4.4, seed), f = hash2D(x, y, seed + 13);
+      const n = smoothNoise2D(x, y, 6.4, seed), f = hash2D(x, y, seed + 13);
       let val = 0;
       for (const [zx, zy, rx, ry] of zones) {
         const nd = Math.hypot((x - zx) / rx, (y - zy) / ry) + (n - 0.5) * 0.42 + (f - 0.5) * 0.10;
@@ -1541,63 +1539,72 @@
       else if (val > 0.05) setPx(d, CELL, x, y, SOIL[0]);
     }
     const roots = [];
-    for (let by = 6; by < CELL - 1; by += 3) for (let bx = 2; bx < CELL - 2; bx += 3) {
-      const jx = bx + Math.round((hash2D(bx, by, seed + 41) - 0.5) * 2);
-      const jy = by + Math.round((hash2D(bx, by, seed + 47) - 0.5) * 2);
-      if (jy < 6 || !okPx(jx, jy) || !mask[jy * CELL + jx]) continue;
+    for (let by = 9; by < CELL - 2; by += 4) for (let bx = 3; bx < CELL - 3; bx += 4) {
+      const jx = bx + Math.round((hash2D(bx, by, seed + 41) - 0.5) * 2.5);
+      const jy = by + Math.round((hash2D(bx, by, seed + 47) - 0.5) * 2.5);
+      if (jy < 9 || !okPx(jx, jy) || !mask[jy * CELL + jx]) continue;
       const r1 = hash2D(bx, by, seed + 61), r2 = hash2D(bx, by, seed + 73), r3 = hash2D(bx, by, seed + 89);
-      roots.push({ x: jx, y: jy, h: 5 + Math.floor(r1 * 3), bend: (r2 - 0.5) * 5.0, wide: r3 > 0.45, tone: r1 > 0.52 ? 2 : (r1 > 0.20 ? 1 : 0) });
+      roots.push({ x: jx, y: jy, h: 7 + Math.floor(r1 * 5), bend: (r2 - 0.5) * 7.2, wide: r3 > 0.42, tone: r1 > 0.52 ? 2 : (r1 > 0.20 ? 1 : 0) });
     }
     roots.sort((a, b) => a.y - b.y);
-    for (const rt of roots) drawBigBlade(rt.x - 1, rt.y, Math.max(4, rt.h - 1), -rt.bend * 0.7, false, 0, false);
+    for (const rt of roots) drawBigBlade(rt.x - 1, rt.y, Math.max(6, rt.h - 2), -rt.bend * 0.7, false, 0, false);
     for (const rt of roots) drawBigBlade(rt.x, rt.y, rt.h, rt.bend, rt.wide, rt.tone, false);
 
-    // 3. Small faceted stones (static)
+    // 3. Small faceted stones (crisp 48x48 rock clusters)
     const drawStone = (cx, cy, size, warm) => {
       const dk = warm ? ST2_DK : ST_DK, md = warm ? ST2_MD : ST_MD, hi = warm ? ST2_HI : ST_HI;
       const pts = size === 0
-        ? [[0,1,SOIL[0]],[1,1,SOIL[0]],[0,-1,hi],[1,-1,md],[0,0,md],[1,0,dk]]
-        : [[-1,1,SOIL[0]],[0,1,SOIL[0]],[1,1,SOIL[0]],[-1,-1,hi],[0,-1,hi],[1,-1,md],[-1,0,md],[0,0,md],[1,0,dk]];
+        ? [[-1,1,SOIL[0]],[0,1,SOIL[0]],[1,1,SOIL[0]],[-1,-1,hi],[0,-1,hi],[1,-1,md],[-1,0,md],[0,0,md],[1,0,dk]]
+        : [[-2,2,SOIL[0]],[-1,2,SOIL[0]],[0,2,SOIL[0]],[1,2,SOIL[0]],[2,1,SOIL[0]],
+           [-1,-2,hi],[0,-2,hi],[1,-2,md],[-2,-1,hi],[-1,-1,hi],[0,-1,md],[1,-1,md],[2,-1,dk],
+           [-2,0,md],[-1,0,md],[0,0,md],[1,0,dk],[2,0,dk],[-1,1,dk],[0,1,dk],[1,1,dk]];
       for (const [dx, dy, col] of pts) if (okPx(cx + dx, cy + dy)) setPx(d, CELL, cx + dx, cy + dy, col);
     };
-    drawStone(12, 14, 1, true);
-    drawStone(25, 10, 1, false);
-    drawStone(19, 26, 0, false);
+    drawStone(18, 21, 1, true);
+    drawStone(37, 15, 1, false);
+    drawStone(29, 39, 0, false);
 
-    // 4. Chunky fallen wooden stick with Y-fork & shadow (static)
-    const sx = 20, sy = 19;
-    const stickSh = [[-5,4],[-4,4],[-3,3],[-2,3],[-1,2],[0,2],[1,1],[2,1],[3,0],[4,-1],[5,-1],[-1,0],[0,-1]];
-    const stickPx = [
-      [-5,3,BK_DK],[-4,3,BK_DK],[-3,2,BK_MD],[-2,2,BK_DK],[-1,1,BK_MD],[0,1,BK_DK],[1,0,BK_MD],[2,0,BK_DK],[3,-1,BK_MD],[4,-2,BK_DK],[5,-2,BK_DK],
-      [-5,2,BK_MD],[-4,2,BK_HI],[-3,1,BK_LT],[-2,1,BK_HI],[-1,0,BK_LT],[0,0,BK_HI],[1,-1,BK_MD],[2,-1,BK_HI],[3,-2,BK_LT],[4,-3,BK_HI],[5,-3,BK_LT],
-      [-1,-1,BK_MD],[-2,-2,BK_HI],[-2,-1,BK_DK],[-3,-3,BK_LT]
-    ];
-    for (const [dx, dy] of stickSh) if (okPx(sx + dx, sy + dy)) setPx(d, CELL, sx + dx, sy + dy, SOIL[0]);
-    for (const [dx, dy, col] of stickPx) if (okPx(sx + dx, sy + dy)) setPx(d, CELL, sx + dx, sy + dy, col);
+    // 4. Chunky fallen wooden stick with Y-fork & shadow (scaled cleanly 1.5x)
+    const sx = 30, sy = 28;
+    for (let i = -7; i <= 7; i++) {
+      const bx = sx + i, by = sy - Math.round(i * 0.52);
+      if (okPx(bx, by + 2)) setPx(d, CELL, bx, by + 2, SOIL[0]);
+      if (okPx(bx, by + 1)) setPx(d, CELL, bx, by + 1, (i & 1) ? BK_DK : BK_MD);
+      if (okPx(bx, by)) setPx(d, CELL, bx, by, (i % 3 === 0) ? BK_HI : BK_LT);
+      if (okPx(bx, by - 1)) setPx(d, CELL, bx, by - 1, (i & 1) ? BK_HI : BK_LT);
+    }
+    // Y-fork branch jutting up-left from mid-stick
+    const fork = [[-2,-2,BK_MD],[-3,-3,BK_HI],[-3,-2,BK_DK],[-4,-4,BK_HI],[-4,-3,BK_MD],[-5,-5,BK_LT],[-5,-4,BK_DK],[-2,-1,SOIL[0]]];
+    for (const [dx, dy, col] of fork) if (okPx(sx + dx, sy + dy)) setPx(d, CELL, sx + dx, sy + dy, col);
 
     // 5. Bold loose stray grass tufts on open dirt (gently swaying with the same breeze)
     const drawTuft = (bx, by, style) => {
       if (style === 0) {
-        drawBigBlade(bx - 1, by, 5, -2.2, false, 1, true);
-        drawBigBlade(bx + 1, by, 5, 2.4, false, 2, true);
-        drawBigBlade(bx, by + 1, 6, -0.6, true, 2, true);
+        drawBigBlade(bx - 2, by, 7, -3.2, false, 1, true);
+        drawBigBlade(bx + 2, by, 7, 3.4, false, 2, true);
+        drawBigBlade(bx, by + 1, 9, -0.8, true, 2, true);
       } else if (style === 1) {
-        drawBigBlade(bx - 1, by, 6, -2.5, true, 2, true);
-        drawBigBlade(bx + 1, by, 4, 2.0, false, 1, true);
+        drawBigBlade(bx - 1, by, 9, -3.6, true, 2, true);
+        drawBigBlade(bx + 2, by, 6, 2.8, false, 1, true);
       } else {
-        drawBigBlade(bx - 1, by, 4, -1.8, false, 1, true);
-        drawBigBlade(bx + 1, by, 6, 2.2, true, 2, true);
+        drawBigBlade(bx - 2, by, 6, -2.6, false, 1, true);
+        drawBigBlade(bx + 1, by, 9, 3.2, true, 2, true);
       }
     };
-    drawTuft(25, 16, 1);
-    drawTuft(23, 25, 2);
-    drawTuft(7, 13, 0);
+    drawTuft(37, 24, 1);
+    drawTuft(34, 37, 2);
+    drawTuft(10, 20, 0);
 
     // 6. Small pink meadow flower nestled off-center in lower-left grass (subtle 1px wind nod)
-    const fShift = Math.sin(ang - (8 * 0.14 + 22 * 0.05)) > 0.55 ? 1 : 0;
-    const fx = 8 + fShift, fy = 22;
-    if (okPx(8, 24)) setPx(d, CELL, 8, 24, G[0]);
-    for (const [dx, dy, col] of [[0,-1,FL_HI],[-1,0,FL_HI],[0,0,FL_CT],[1,0,FL_MD],[0,1,FL_DK]]) {
+    const fShift = Math.sin(ang - (12 * 0.095 + 33 * 0.035)) > 0.55 ? 1 : 0;
+    const fx = 12 + fShift, fy = 33;
+    if (okPx(12, 36)) setPx(d, CELL, 12, 36, G[0]);
+    if (okPx(12, 35)) setPx(d, CELL, 12, 35, G[2]);
+    for (const [dx, dy, col] of [
+      [0,-2,FL_HI],[-1,-1,FL_HI],[0,-1,FL_HI],[1,-1,FL_MD],
+      [-2,0,FL_HI],[-1,0,FL_MD],[0,0,FL_CT],[1,0,FL_MD],[2,0,FL_DK],
+      [-1,1,FL_MD],[0,1,FL_DK],[1,1,FL_DK],[0,2,FL_DK]
+    ]) {
       if (okPx(fx + dx, fy + dy)) setPx(d, CELL, fx + dx, fy + dy, col);
     }
 
@@ -1606,7 +1613,11 @@
 
   function drawFishShadow(d, fx, fy, vx, vy, wag, fc, fs) {
     const ln = Math.hypot(vx, vy) || 1, dx = vx / ln, dy = vy / ln, pxD = -dy, pyD = dx;
-    const pts = [[2.2,0,0],[1.4,0,1],[0.6,0,1],[0.6,0.75,0],[0.6,-0.75,0],[-0.3,0,1],[-0.3,0.75,0],[-0.3,-0.75,0],[-1.2,0.2*wag,1],[-2.1,0.55*wag,0],[-2.8,0.95*wag+0.75,0],[-2.8,0.95*wag-0.75,0]];
+    const pts = [
+      [3.3,0,0],[2.3,0,1],[1.4,0,1],[1.2,1.0,0],[1.2,-1.0,0],
+      [0.4,0,1],[0.4,1.1,0],[0.4,-1.1,0],[-0.6,0,1],[-0.6,0.9,0],[-0.6,-0.9,0],
+      [-1.7,0.3*wag,1],[-2.9,0.75*wag,0],[-3.9,1.25*wag+1.0,0],[-3.9,1.25*wag-1.0,0]
+    ];
     for (const [al, ac, cr] of pts) {
       const rx = Math.round(fx + dx * al + pxD * ac), ry = Math.round(fy + dy * al + pyD * ac);
       if (isOctInside(rx, ry) && !isOctBorder(rx, ry)) setPx(d, CELL, rx, ry, cr ? fc : fs);
@@ -1621,35 +1632,79 @@
     for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
       if (!isOctInside(x, y)) continue;
       if (isOctBorder(x, y)) { setPx(d, CELL, x, y, bd); continue; }
-      const isE = x === 1 || y === 1 || x === CELL - 2 || y === CELL - 2 || octDist(x, y) >= 21.5;
-      const wv = Math.sin(x * 0.28 + y * 0.42 - ang) * 0.5 + Math.cos(x * 0.19 - y * 0.35 + ang) * 0.35;
-      const v = (1 - Math.max(0, (Math.hypot(x - 15.5, y - 15.5) - 5) / 13) * 0.48) + wv * 0.22 + (hash2D(x, y, 83) - 0.5) * 0.08;
+      const isE = isOctBevelTL(x, y) || isOctBevelBR(x, y);
+      const wv = Math.sin(x * 0.187 + y * 0.28 - ang) * 0.5 + Math.cos(x * 0.127 - y * 0.233 + ang) * 0.35;
+      const v = (1 - Math.max(0, (Math.hypot(x - CELL_C, y - CELL_C) - 7.5) / 19.5) * 0.48) + wv * 0.22 + (hash2D(x, y, 83) - 0.5) * 0.08;
       setPx(d, CELL, x, y, isE ? ed : v > 1.18 ? rp : v > 0.88 ? lt : v > 0.62 ? md : dp);
     }
-    drawFishShadow(d, 13.5 + Math.cos(ang) * 5.8, 12.2 + Math.sin(ang) * 3.6, -Math.sin(ang) * 5.8, Math.cos(ang) * 3.6, Math.sin(ang * 4), fc, fs);
+    drawFishShadow(d, 20.2 + Math.cos(ang) * 8.6, 18.3 + Math.sin(ang) * 5.4, -Math.sin(ang) * 8.6, Math.cos(ang) * 5.4, Math.sin(ang * 4), fc, fs);
     const a2 = -ang + 2.2;
-    drawFishShadow(d, 18.2 + Math.cos(a2) * 5.2, 20.6 + Math.sin(a2) * 3.2, Math.sin(a2) * 5.2, -Math.cos(a2) * 3.2, Math.sin(ang * 4 + 1.7), fc, fs);
+    drawFishShadow(d, 27.3 + Math.cos(a2) * 7.8, 30.9 + Math.sin(a2) * 4.8, Math.sin(a2) * 7.8, -Math.cos(a2) * 4.8, Math.sin(ang * 4 + 1.7), fc, fs);
     ctx.putImageData(img, 0, 0); return c;
   }
 
+  // Swatch-friendly transparent Void icon (2D/3D boards punch Void out completely to reveal the Matrix background)
   function bakeVoidTile() {
-    const c = makeCanvas(CELL, CELL), ctx = c.getContext("2d"), img = ctx.createImageData(CELL, CELL), d = img.data, v = hexToRgb("#020305");
-    for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) if (isOctInside(x, y)) setPx(d, CELL, x, y, v);
+    const c = makeCanvas(CELL, CELL), ctx = c.getContext("2d"), img = ctx.createImageData(CELL, CELL), d = img.data;
+    const rim = hexToRgb("#4f6b7a");
+    const tint = hexToRgb("#061016");
+    for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
+      if (!isOctInside(x, y)) continue;
+      if (isOctBorder(x, y)) {
+        if (((x + y) % 6) < 3) setPx(d, CELL, x, y, rim, 195);
+      } else {
+        setPx(d, CELL, x, y, tint, 58);
+      }
+    }
     ctx.putImageData(img, 0, 0); return c;
   }
 
   function bakeVoidHalfSpace() {
-    const c = makeCanvas(HALF_DIAM, HALF_DIAM), ctx = c.getContext("2d"), img = ctx.createImageData(HALF_DIAM, HALF_DIAM), d = img.data, v = hexToRgb("#020305");
-    for (let y = 0; y < HALF_DIAM; y++) for (let x = 0; x < HALF_DIAM; x++) if (Math.abs(x - 7.5) + Math.abs(y - 7.5) <= 8) setPx(d, HALF_DIAM, x, y, v);
-    ctx.putImageData(img, 0, 0); return c;
+    const c = makeCanvas(HALF_DIAM, HALF_DIAM);
+    return c;
   }
 
+  // Sharpened 24x24 Machined Armored Junction Half-Space (stepped bevels, recessed seam, inner plate & metallic studs)
   function bakeHalfSpace() {
     const c = makeCanvas(HALF_DIAM, HALF_DIAM), ctx = c.getContext("2d"), img = ctx.createImageData(HALF_DIAM, HALF_DIAM), d = img.data;
-    const bd = hexToRgb("#090b0f"), hi = hexToRgb("#4d5159"), mid = hexToRgb("#35383f"), lo = hexToRgb("#212429");
+    const hc = (HALF_DIAM - 1) / 2; // 11.5
+    const bd = hexToRgb("#07090d");
+    const rimHi = hexToRgb("#68707d"), rimLt = hexToRgb("#505663"), rimMid = hexToRgb("#3a3f4a");
+    const rimDk = hexToRgb("#262a33"), rimLo = hexToRgb("#181b21");
+    const groove = hexToRgb("#111319");
+    const capHi = hexToRgb("#5d6472"), capMid = hexToRgb("#404551"), capDk = hexToRgb("#2a2e37");
+    const studHi = hexToRgb("#8a94a6"), studDk = hexToRgb("#1b1f27");
+
     for (let y = 0; y < HALF_DIAM; y++) for (let x = 0; x < HALF_DIAM; x++) {
-      const md = Math.abs(x - 7.5) + Math.abs(y - 7.5); if (md > 8) continue;
-      setPx(d, HALF_DIAM, x, y, md >= 7 ? bd : md >= 5.8 ? (x + y < 15 ? hi : lo) : md <= 2 ? (x + y < 15 ? hi : mid) : mid);
+      const dx = x - hc, dy = y - hc;
+      const md = Math.abs(dx) + Math.abs(dy);
+      if (md > 12) continue;
+      const tl = (dx + dy) < 0;
+      const grain = (hash2D(x, y, 19) - 0.5) * 0.1;
+      let col;
+      if (md >= 11.0) {
+        col = bd;
+      } else if (md >= 9.6) {
+        // Sharp outer directional chamfer bevel
+        col = tl ? (dx < 0 && dy < 0 ? rimHi : rimLt) : (dx > 0 && dy > 0 ? rimLo : rimDk);
+      } else if (md >= 7.2) {
+        // Brushed outer armor collar
+        col = tl ? (grain > 0.02 ? rimLt : rimMid) : (grain < -0.02 ? rimDk : rimMid);
+      } else if (md >= 6.0) {
+        // Recessed machined groove
+        col = groove;
+      } else if (md >= 4.7) {
+        // Raised inner diamond plate bevel
+        col = tl ? capHi : capDk;
+      } else {
+        // Center machined cap
+        col = md <= 1.5 ? (tl ? studHi : capHi) : (tl ? capMid : (grain < 0 ? capDk : capMid));
+      }
+      // Four tiny corner anchor rivets inside the collar
+      if (Math.abs(Math.abs(dx) - 4.0) <= 0.6 && Math.abs(Math.abs(dy) - 4.0) <= 0.6) {
+        col = tl ? studHi : studDk;
+      }
+      setPx(d, HALF_DIAM, x, y, col);
     }
     ctx.putImageData(img, 0, 0); return c;
   }
@@ -2144,7 +2199,8 @@
     const icon = bakePixelGrid(HELMET_2D_ROWS, palKey, hum, false);
     const c = makeCanvas(CELL, CELL), ctx2 = c.getContext("2d");
     ctx2.imageSmoothingEnabled = false;
-    ctx2.drawImage(icon, 6, 6);
+    const off = Math.floor((CELL - icon.width) / 2);
+    ctx2.drawImage(icon, off, off);
     return c;
   }
 
@@ -2185,24 +2241,72 @@
     targetCtx.restore();
   }
 
+  // Sharpened Armored Perimeter Border Walls (2D frame matching the 24x24 Machined Half-Spaces)
   function bakeBoardFrame() {
     const pad = 2;
     const inner = GRID_SIZE * CELL + HALF_DIAM;
     const fw = inner + pad * 2;
     const c = makeCanvas(fw, fw), ctx = c.getContext("2d"), img = ctx.createImageData(fw, fw), d = img.data;
     const cBlack = hexToRgb("#06070a");
-    const cWall = hexToRgb("#32343a");
+    const cRimHi = hexToRgb("#646c7a");
+    const cWallLt = hexToRgb("#454b57");
+    const cWall = hexToRgb("#353942");
+    const cWallDk = hexToRgb("#252931");
+    const cRimLo = hexToRgb("#171a20");
+    const cGroove = hexToRgb("#111319");
+    const cRivetHi = hexToRgb("#8791a3");
+    const halfOff = HALF_DIAM / 2 - 0.5; // 11.5
+    const band = HALF_DIAM / 2 - 1;      // 11px deep perimeter wall band
+
     for (let fy = 0; fy < fw; fy++) {
       for (let fx = 0; fx < fw; fx++) {
         let col = cBlack;
         if (fx >= pad && fy >= pad && fx < fw - pad && fy < fw - pad) {
           const ix = fx - pad, iy = fy - pad;
-          const inWallBand = ix < 7 || iy < 7 || ix > inner - 8 || iy > inner - 8;
-          if (inWallBand) {
-            const hc = Math.max(0, Math.min(GRID_SIZE, Math.round((ix - 7.5) / CELL)));
-            const hr = Math.max(0, Math.min(GRID_SIZE, Math.round((iy - 7.5) / CELL)));
-            const md = Math.abs(ix - (hc * CELL + 7.5)) + Math.abs(iy - (hr * CELL + 7.5));
-            if (md > 9.0) col = cWall;
+          const isN = iy < band, isS = iy > inner - 1 - band;
+          const isW = ix < band, isE = ix > inner - 1 - band;
+          if (isN || isS || isW || isE) {
+            const hc = Math.max(0, Math.min(GRID_SIZE, Math.round((ix - halfOff) / CELL)));
+            const hr = Math.max(0, Math.min(GRID_SIZE, Math.round((iy - halfOff) / CELL)));
+            const md = Math.abs(ix - (hc * CELL + halfOff)) + Math.abs(iy - (hr * CELL + halfOff));
+            if (md > HALF_DIAM / 2 + 1.0) {
+              // Determine distance from outer edge & inner edge of this wall segment
+              const horiz = (isN || isS) && !(isW && !isN && !isS) && !(isE && !isN && !isS);
+              const dOut = isN ? iy : isS ? (inner - 1 - iy) : isW ? ix : (inner - 1 - ix);
+              const dIn = (band - 1) - dOut;
+              const along = horiz ? ((ix - halfOff) % CELL + CELL) % CELL : ((iy - halfOff) % CELL + CELL) % CELL;
+              const fromMid = Math.abs(along - CELL / 2);
+              const grain = (hash2D(ix, iy, 31) - 0.5) * 0.1;
+
+              if (md <= HALF_DIAM / 2 + 2.1) {
+                // Diagonal chamfer edge bordering the Half-Space diamond
+                col = (isN || isW) ? cWallLt : cRimLo;
+              } else if (dOut === 0) {
+                col = (isN || isW) ? cRimHi : cRimLo;
+              } else if (dOut === 1) {
+                col = (isN || isW) ? cWallLt : cWallDk;
+              } else if (dIn === 0) {
+                col = (isN || isW) ? cRimLo : cRimHi;
+              } else if (dIn === 1) {
+                col = (isN || isW) ? cWallDk : cWallLt;
+              } else if (dOut === 4 || dOut === 5) {
+                // Raised center structural rail along the border wall
+                col = dOut === 4 ? cWallLt : (grain > 0.02 ? cWallLt : cWall);
+              } else {
+                col = grain < -0.02 ? cWallDk : cWall;
+              }
+
+              // Crisp twin recessed expansion seams + corner rivets on each wall piece
+              if (dOut >= 2 && dIn >= 2) {
+                if (Math.abs(fromMid - 7.5) <= 0.55) {
+                  col = cGroove;
+                } else if (Math.abs(fromMid - 8.5) <= 0.5 && dOut >= 3 && dIn >= 3) {
+                  col = cWallLt;
+                } else if (Math.abs(fromMid - 11.5) <= 0.55 && Math.abs(dOut - 4.5) <= 0.6) {
+                  col = dOut < 4.5 ? cRivetHi : cGroove;
+                }
+              }
+            }
           }
         }
         setPx(d, fw, fx, fy, col);
@@ -2230,13 +2334,13 @@
     return best;
   }
 
-  // Faceted Stress Cells: 15-cell dark-gray Voronoi crack web for Cracked Concrete
+  // Faceted Stress Cells: 15-cell dark-gray Voronoi crack web for Cracked Concrete (48x48)
   const CRACKED_STRESS_CELLS = [
     [8.0, 5.0], [16.0, 4.5], [23.5, 6.0],
     [5.0, 12.5], [12.0, 11.5], [19.5, 11.0], [26.5, 13.5],
     [6.5, 20.0], [13.5, 18.0], [20.5, 19.0], [27.0, 21.0],
     [10.0, 26.5], [17.0, 25.5], [23.0, 27.0], [15.5, 14.5]
-  ];
+  ].map(([x, y]) => [x * 1.5, y * 1.5]);
 
   function voronoiCellInfo(x, y, pts) {
     let d1 = 999, d2 = 999, idx = 0;
@@ -2261,20 +2365,20 @@
 
       const od = octDist(x, y);
       if (crumbling) {
-        if (x <= 1 || y <= 1 || x >= CELL - 2 || y >= CELL - 2 || od >= 21.5) {
+        if (x <= 1 || y <= 1 || x >= CELL - 2 || y >= CELL - 2 || od >= 33.5) {
           setPx(d, CELL, x, y, sampleExpansionConcrete(x, y, -0.10));
           continue;
         }
         const info = voronoiCellInfo(x, y, CRACKED_STRESS_CELLS);
-        if (info.seam <= 1.25) {
-          setPx(d, CELL, x, y, info.seam <= 0.78 ? cVoid : cVoidEd);
+        if (info.seam <= 1.85) {
+          setPx(d, CELL, x, y, info.seam <= 1.15 ? cVoid : cVoidEd);
           continue;
         }
-        if (voronoiCellInfo(x - 1, y - 1, CRACKED_STRESS_CELLS).seam <= 1.05) {
+        if (voronoiCellInfo(x - 1, y - 1, CRACKED_STRESS_CELLS).seam <= 1.55) {
           setPx(d, CELL, x, y, cLipHi);
           continue;
         }
-        if (info.seam <= 1.75) {
+        if (info.seam <= 2.55) {
           setPx(d, CELL, x, y, cGrayCore);
           continue;
         }
@@ -2283,22 +2387,22 @@
         continue;
       }
 
-      if (x <= 2 || y <= 2 || x >= CELL - 3 || y >= CELL - 3 || od >= 20.5) {
+      if (x <= 3 || y <= 3 || x >= CELL - 4 || y >= CELL - 4 || od >= 31.5) {
         setPx(d, CELL, x, y, sampleExpansionConcrete(x, y, -0.02));
         continue;
       }
 
       const info = voronoiCellInfo(x, y, CRACKED_STRESS_CELLS);
-      if (info.seam <= 0.74) {
-        setPx(d, CELL, x, y, info.seam <= 0.38 ? cGrayCore : cGrayMid);
+      if (info.seam <= 1.05) {
+        setPx(d, CELL, x, y, info.seam <= 0.56 ? cGrayCore : cGrayMid);
         continue;
       }
-      if (voronoiCellInfo(x - 1, y - 1, CRACKED_STRESS_CELLS).seam <= 0.52) {
+      if (voronoiCellInfo(x - 1, y - 1, CRACKED_STRESS_CELLS).seam <= 0.78) {
         setPx(d, CELL, x, y, cLipSoft);
         continue;
       }
       // Darken concrete right around the cracks for a subtly sunken-in appearance
-      const sinkShift = info.seam <= 1.30 ? -0.17 : info.seam <= 1.80 ? -0.10 : 0;
+      const sinkShift = info.seam <= 1.95 ? -0.17 : info.seam <= 2.70 ? -0.10 : 0;
       const cellTint = (hash2D(info.idx, 7, 53) - 0.5) * 0.14;
       setPx(d, CELL, x, y, sampleExpansionConcrete(x, y, -0.02 + cellTint + sinkShift));
     }
@@ -2310,39 +2414,39 @@
     const cBorder = hexToRgb("#090b0f"), cGroove = hexToRgb("#1c2028");
     const cUnderDk = hexToRgb("#282e38"), cUnder = hexToRgb("#37404e");
     const cMid = hexToRgb("#9ba8bc"), cLight = hexToRgb("#c4cfde"), cHi = hexToRgb("#e2eaf4"), cSpec = hexToRgb("#f6faff");
-    const bolts = [[8.5, 8.0], [22.5, 8.0], [8.5, 23.0], [22.5, 23.0]];
+    const bolts = [[13.0, 12.0], [34.0, 12.0], [13.0, 35.0], [34.0, 35.0]];
 
     for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
       if (!isOctInside(x, y)) continue;
       if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
 
-      const dx = x - 15.5, dy = y - 15.5, od = octDist(x, y);
+      const dx = x - CELL_C, dy = y - CELL_C, od = octDist(x, y);
       const maxA = Math.max(Math.abs(dx), Math.abs(dy));
-      if (x === 1 || y === 1 || (od >= 21.5 && x + y < 31)) { setPx(d, CELL, x, y, cSpec); continue; }
-      if (x === CELL - 2 || y === CELL - 2 || (od >= 21.5 && x + y >= 31)) { setPx(d, CELL, x, y, cGroove); continue; }
+      if (isOctBevelTL(x, y)) { setPx(d, CELL, x, y, cSpec); continue; }
+      if (isOctBevelBR(x, y)) { setPx(d, CELL, x, y, cGroove); continue; }
 
-      // Twin-Slab Blast Door: two massive beveled bright-steel slabs locked over a dark recessed seam
+      // Twin-Slab Blast Door: two massive beveled bright-steel slabs locked over a dark recessed seam (48x48)
       let col = ((x ^ y) & 1) ? cUnderDk : cUnder;
-      const onCollar = od >= 19.8 || maxA >= 13.0;
-      const inTopSlab = y >= 3 && y <= 13 && x >= 3 && x <= 28 && od <= 19.4;
-      const inBotSlab = y >= 18 && y <= 28 && x >= 3 && x <= 28 && od <= 19.4;
-      const inClamp = Math.abs(dx) >= 4.0 && Math.abs(dx) <= 7.5 && Math.abs(dy) <= 3.0;
+      const onCollar = od >= 30.0 || maxA >= 19.6;
+      const inTopSlab = y >= 5 && y <= 20 && x >= 5 && x <= 42 && od <= 29.2;
+      const inBotSlab = y >= 27 && y <= 42 && x >= 5 && x <= 42 && od <= 29.2;
+      const inClamp = Math.abs(dx) >= 6.0 && Math.abs(dx) <= 11.2 && Math.abs(dy) <= 4.5;
 
-      if (onCollar) col = (x + y < 31) ? cLight : cMid;
+      if (onCollar) col = (x + y < CELL - 1) ? cLight : cMid;
       if (inTopSlab || inBotSlab) {
-        col = (Math.abs((x + y) - 24) <= 2 || Math.abs((x + y) - 38) <= 1.5) ? cSpec : cHi;
-        if (y === 3 || y === 18 || x === 3) col = cSpec;
-        else if (y === 13 || y === 28 || x === 28) col = cGroove;
-        else if (y === 12 || y === 27) col = cMid;
+        col = (Math.abs((x + y) - 36) <= 3 || Math.abs((x + y) - 57) <= 2.2) ? cSpec : cHi;
+        if (y === 5 || y === 27 || x === 5) col = cSpec;
+        else if (y === 20 || y === 42 || x === 42) col = cGroove;
+        else if (y === 19 || y === 41 || x === 41) col = cMid;
       }
       if (inClamp) {
-        if (Math.abs(dy) >= 2.2) col = dy < 0 ? cSpec : cGroove;
+        if (Math.abs(dy) >= 3.3) col = dy < 0 ? cSpec : cGroove;
         else col = cLight;
       }
       for (let i = 0; i < bolts.length; i++) {
         const bdx = x - bolts[i][0], bdy = y - bolts[i][1], br = Math.hypot(bdx, bdy);
-        if (br <= 2.1) {
-          col = br >= 1.5 ? (bdx + bdy < 0 ? cGroove : cSpec) : (bdx + bdy < -0.25 ? cSpec : cMid);
+        if (br <= 3.0) {
+          col = br >= 2.2 ? (bdx + bdy < 0 ? cGroove : cSpec) : (bdx + bdy < -0.4 ? cSpec : cMid);
         }
       }
       setPx(d, CELL, x, y, col);
@@ -2363,11 +2467,11 @@
     const cW = hexToRgb("#ffffff"), cHi = hexToRgb("#f1f6fb"), cMid = hexToRgb("#d7e3f0");
     const cSh = hexToRgb("#adc0d6"), cDeep = hexToRgb("#849cb8");
     const layers = [
-      [[5, 7, 7.2, 0.4, 0], [16, 5, 8.0, 0.5, 2], [27, 8, 7.0, 0.4, 4]],
-      [[2, 16, 7.6, 0.4, 1], [12, 14, 8.6, 0.5, 3], [22, 15, 8.0, 0.4, 5], [30, 17, 6.8, 0.3, 2]],
-      [[7, 25, 8.2, 0.3, 0.5], [18, 24, 8.8, 0.4, 2.5], [28, 26, 7.6, 0.3, 4.5]]
+      [[7.5, 10.5, 10.8, 0.6, 0], [24, 7.5, 12.0, 0.75, 2], [40.5, 12, 10.5, 0.6, 4]],
+      [[3, 24, 11.4, 0.6, 1], [18, 21, 12.9, 0.75, 3], [33, 22.5, 12.0, 0.6, 5], [45, 25.5, 10.2, 0.45, 2]],
+      [[10.5, 37.5, 12.3, 0.45, 0.5], [27, 36, 13.2, 0.6, 2.5], [42, 39, 11.4, 0.45, 4.5]]
     ];
-    const phase = (fi / CELL) * Math.PI * 2;
+    const phase = (fi / CLOUD_FRAMES) * Math.PI * 2;
     for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
       if (!isOctInside(x, y)) continue;
       if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
@@ -2391,19 +2495,19 @@
     ctx.putImageData(img, 0, 0); return c;
   }
 
-  // Frosted Skate Rink (Ice) & Scratched Thin Crust (Thin Ice)
+  // Frosted Skate Rink (Ice) & Scratched Thin Crust (Thin Ice, 48x48)
   const ICE_SKATE_SCRATCHES = [
     [5.0, 11.0, 19.0, 7.5],
     [10.0, 19.5, 26.0, 15.0],
     [7.0, 24.0, 20.0, 22.0],
     [13.0, 13.5, 24.5, 9.5]
-  ];
+  ].map((s) => s.map((v) => v * 1.5));
   const THIN_ICE_CELLS = [
     [8.5, 5.0], [17.0, 4.5], [24.0, 7.0],
     [5.5, 12.5], [13.0, 11.5], [21.0, 12.5], [27.0, 15.5],
     [6.5, 21.0], [14.0, 19.0], [21.5, 20.5],
     [10.5, 26.5], [18.0, 26.5], [24.0, 25.5]
-  ];
+  ].map(([x, y]) => [x * 1.5, y * 1.5]);
 
   function bakeIceBase(withCrack, crumbling = false) {
     const c = makeCanvas(CELL, CELL), ctx = c.getContext("2d"), img = ctx.createImageData(CELL, CELL), d = img.data;
@@ -2418,29 +2522,29 @@
       if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
 
       const od = octDist(x, y);
-      const tl1 = (x === 1 || y === 1 || (od >= 21.5 && x + y < 31));
-      const br1 = (x === CELL - 2 || y === CELL - 2 || (od >= 21.5 && x + y >= 31));
+      const tl1 = isOctBevelTL(x, y);
+      const br1 = isOctBevelBR(x, y);
 
       if (withCrack && crumbling) {
         if (tl1) { setPx(d, CELL, x, y, cIce2); continue; }
         if (br1) { setPx(d, CELL, x, y, cSea0); continue; }
         const inf = voronoiCellInfo(x, y, THIN_ICE_CELLS);
         let rgb;
-        if (inf.seam <= 1.35) {
-          if (inf.seam <= 0.82) {
-            const wv = Math.sin(x * 0.30 + y * 0.40) * 0.5 + Math.cos(x * 0.21 - y * 0.33) * 0.35;
+        if (inf.seam <= 2.0) {
+          if (inf.seam <= 1.2) {
+            const wv = Math.sin(x * 0.20 + y * 0.27) * 0.5 + Math.cos(x * 0.14 - y * 0.22) * 0.35;
             rgb = wv > 0.35 ? cSea2 : wv > -0.20 ? cSea1 : cSea0;
           } else {
             rgb = cWat1;
           }
-        } else if (voronoiCellInfo(x - 1, y - 1, THIN_ICE_CELLS).seam <= 1.10) {
+        } else if (voronoiCellInfo(x - 1, y - 1, THIN_ICE_CELLS).seam <= 1.6) {
           rgb = cWhite;
-        } else if (inf.seam <= 1.75) {
+        } else if (inf.seam <= 2.55) {
           rgb = cFrost;
         } else {
-          const r = Math.hypot(x - 15.5, y - 15.5);
+          const r = Math.hypot(x - CELL_C, y - CELL_C);
           const shardShift = (hash2D(inf.idx, 7, 53) - 0.5) * 0.18;
-          const sd = 0.46 - Math.max(0, 1 - r / 13.0) * 0.40 + shardShift + (smoothNoise2D(x, y, 6.0, 17) - 0.5) * 0.14;
+          const sd = 0.46 - Math.max(0, 1 - r / 19.5) * 0.40 + shardShift + (smoothNoise2D(x, y, 8.5, 17) - 0.5) * 0.14;
           rgb = sd < 0.18 ? cSea1 : sd < 0.32 ? cWat1 : sd < 0.46 ? cWat2 : sd < 0.58 ? cIce0 : cIce2;
         }
         setPx(d, CELL, x, y, rgb);
@@ -2448,39 +2552,36 @@
       }
 
       if (tl1) { setPx(d, CELL, x, y, cWhite); continue; }
-      if (br1) { setPx(d, CELL, x, y, withCrack ? cIce0 : cIce0); continue; }
-      const tl2 = (x === 2 || y === 2 || (od >= 20.5 && x + y < 31));
-      const br2 = (x === CELL - 3 || y === CELL - 3 || (od >= 20.5 && x + y >= 31));
-      if (tl2) { setPx(d, CELL, x, y, cFrost); continue; }
-      if (br2) { setPx(d, CELL, x, y, withCrack ? cIce1 : cIce1); continue; }
+      if (br1) { setPx(d, CELL, x, y, cIce0); continue; }
+      if (isOctBevelTL2(x, y)) { setPx(d, CELL, x, y, cFrost); continue; }
+      if (isOctBevelBR2(x, y)) { setPx(d, CELL, x, y, cIce1); continue; }
 
       if (withCrack) {
-        // Brighter, icier stable Thin Ice state so crumbling swap into dark ocean seams pops dramatically
-        const dx = x - 15.5, dy = y - 15.5, r = Math.hypot(dx, dy);
-        const cornerFrost = od >= 17.0 + (smoothNoise2D(x, y, 3.5, 29) - 0.5) * 2.4;
+        const dx = x - CELL_C, dy = y - CELL_C, r = Math.hypot(dx, dy);
+        const cornerFrost = od >= 26.2 + (smoothNoise2D(x, y, 5.2, 29) - 0.5) * 3.6;
         const inf = voronoiCellInfo(x, y, THIN_ICE_CELLS);
         let rgb;
-        if (inf.seam <= 0.64) rgb = inf.seam <= 0.32 ? cWat2 : cSheen;
-        else if (voronoiCellInfo(x - 1, y - 1, THIN_ICE_CELLS).seam <= 0.50) rgb = cWhite;
-        else if (cornerFrost) rgb = (x + y < 31) ? cSheen : cFrost;
-        else if (minSegmentsDist(x, y, ICE_SKATE_SCRATCHES) <= 0.44 && hash2D(x, y, 17) > 0.25) rgb = cFrost;
+        if (inf.seam <= 0.92) rgb = inf.seam <= 0.48 ? cWat2 : cSheen;
+        else if (voronoiCellInfo(x - 1, y - 1, THIN_ICE_CELLS).seam <= 0.72) rgb = cWhite;
+        else if (cornerFrost) rgb = (x + y < CELL - 1) ? cSheen : cFrost;
+        else if (minSegmentsDist(x, y, ICE_SKATE_SCRATCHES) <= 0.62 && hash2D(x, y, 17) > 0.25) rgb = cFrost;
         else {
-          const shade = 0.72 - Math.max(0, 1 - r / 13.5) * 0.34 + (smoothNoise2D(x, y, 6.0, 17) - 0.5) * 0.16;
+          const shade = 0.72 - Math.max(0, 1 - r / 20.2) * 0.34 + (smoothNoise2D(x, y, 8.5, 17) - 0.5) * 0.16;
           rgb = shade < 0.38 ? cIce0 : shade < 0.52 ? cIce1 : shade < 0.66 ? cIce2 : cIce3;
         }
         setPx(d, CELL, x, y, rgb);
       } else {
-        const cornerFrost = od >= 16.5 + (smoothNoise2D(x, y, 3.5, 29) - 0.5) * 2.6;
+        const cornerFrost = od >= 25.4 + (smoothNoise2D(x, y, 5.2, 29) - 0.5) * 3.8;
         let rgb;
         if (cornerFrost) {
-          rgb = (x + y < 31) ? cSheen : cFrost;
+          rgb = (x + y < CELL - 1) ? cSheen : cFrost;
         } else {
           const scratch = minSegmentsDist(x, y, ICE_SKATE_SCRATCHES);
-          if (scratch <= 0.45) rgb = cWhite;
-          else if (scratch <= 0.95 && hash2D(x, y, 13) > 0.4) rgb = cSheen;
+          if (scratch <= 0.65) rgb = cWhite;
+          else if (scratch <= 1.35 && hash2D(x, y, 13) > 0.4) rgb = cSheen;
           else {
-            const sheen = Math.abs((x - y) + 1.0) <= 3.5;
-            const v = 0.58 + (smoothNoise2D(x, y, 6.0, 17) - 0.5) * 0.18 + (sheen ? 0.18 : 0);
+            const sheen = Math.abs((x - y) + 1.5) <= 5.2;
+            const v = 0.58 + (smoothNoise2D(x, y, 8.5, 17) - 0.5) * 0.18 + (sheen ? 0.18 : 0);
             rgb = v > 0.78 ? cFrost : v > 0.58 ? cIce3 : v > 0.42 ? cIce2 : cIce1;
           }
         }
@@ -2499,28 +2600,28 @@
     for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
       if (!isOctInside(x, y)) continue;
       if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
-      const od = Math.abs(x - 15.5) + Math.abs(y - 15.5);
-      // North & South indigo-blue lacquered frame bands (no east/west side frames)
-      if (y <= 4 || y >= 27) {
+      // North & South indigo-blue lacquered frame bands (no east/west side frames, 48x48)
+      if (y <= 6 || y >= 41) {
         let col = ((x ^ y) & 2) ? blueMd : blueDk;
-        if (y === 1 || (od >= 21.5 && x + y < 31)) col = blueHi;
-        else if (y === 30 || (od >= 21.5 && x + y >= 31)) col = blueDeep;
-        if (y === 4 || y === 27) col = blueLip;
-        if ((x === 9 || x === 22) && (y === 2 || y === 29)) col = brass;
+        if (isOctBevelTL(x, y)) col = blueHi;
+        else if (isOctBevelBR(x, y)) col = blueDeep;
+        if (y === 6 || y === 41) col = blueLip;
+        const isPin = ((x >= 13 && x <= 14) || (x >= 33 && x <= 34)) && ((y >= 3 && y <= 4) || (y >= 43 && y <= 44));
+        if (isPin) col = brass;
         setPx(d, CELL, x, y, col); continue;
       }
       // Woven golden-straw bamboo tatami mat spanning open east-to-west
       const rib = (y & 1) ? 0.10 : -0.09;
-      const stitch = (((x + ((y & 1) ? 2 : 0)) % 4) === 0) ? -0.10 : 0.03;
-      const mottle = (smoothNoise2D(x, y, 6.5, 88) - 0.5) * 0.18;
+      const stitch = (((x + ((y & 1) ? 3 : 0)) % 6) === 0) ? -0.10 : 0.03;
+      const mottle = (smoothNoise2D(x, y, 9.5, 88) - 0.5) * 0.18;
       const grain = (hash2D(x >> 1, y, 141) - 0.5) * 0.12;
-      const light = ((15.5 - x) + (15.5 - y)) * 0.0045;
+      const light = ((CELL_C - x) + (CELL_C - y)) * 0.003;
       const t = Math.max(0, Math.min(1, 0.54 + rib + stitch + mottle + grain + light));
       let col = straw[Math.min(straw.length - 1, Math.floor(t * straw.length))];
-      if (x === 1 || (od >= 21.5 && x + y < 31)) col = lerpRgb(col, hexToRgb("#fff5cc"), 0.40);
-      else if (x === 30 || (od >= 21.5 && x + y >= 31)) col = lerpRgb(col, hexToRgb("#473715"), 0.48);
-      if (y === 5) col = lerpRgb(col, hexToRgb("#2e200e"), 0.36);
-      else if (y === 26) col = lerpRgb(col, hexToRgb("#fff2bd"), 0.22);
+      if (isOctBevelTL(x, y)) col = lerpRgb(col, hexToRgb("#fff5cc"), 0.40);
+      else if (isOctBevelBR(x, y)) col = lerpRgb(col, hexToRgb("#473715"), 0.48);
+      if (y === 7) col = lerpRgb(col, hexToRgb("#2e200e"), 0.36);
+      else if (y === 40) col = lerpRgb(col, hexToRgb("#fff2bd"), 0.22);
       setPx(d, CELL, x, y, col);
     }
     ctx.putImageData(img, 0, 0); return c;
@@ -2533,16 +2634,16 @@
     for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
       if (!isOctInside(x, y)) continue;
       if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
-      const dx = x - 15.5, dy = y - 15.5, od = octDist(x, y);
-      const isOuterRing = x <= 2 || y <= 2 || x >= CELL - 3 || y >= CELL - 3 || od >= 20.5;
+      const dx = x - CELL_C, dy = y - CELL_C, od = octDist(x, y);
+      const isOuterRing = x <= 3 || y <= 3 || x >= CELL - 4 || y >= CELL - 4 || od >= 31.2;
       let rgb = cMid;
       if (isOuterRing) {
-        const notch = ((Math.floor(x / 3) + Math.floor(y / 3)) & 1) === 0;
+        const notch = ((Math.floor(x / 4) + Math.floor(y / 4)) & 1) === 0;
         rgb = notch ? cNotch : cDk;
       } else {
-        if (x === 3 || y === 3 || (od >= 19.2 && x + y < 31)) rgb = cHi;
-        else if (x === CELL - 4 || y === CELL - 4 || (od >= 19.2 && x + y >= 31)) rgb = cDk;
-        if (Math.max(Math.abs(dx), Math.abs(dy)) <= 6.2 && Math.abs(Math.abs(dx) - Math.abs(dy)) <= 1.3) {
+        if (x === 4 || y === 4 || (od >= 29.4 && x + y < CELL - 1)) rgb = cHi;
+        else if (x === CELL - 5 || y === CELL - 5 || (od >= 29.4 && x + y >= CELL - 1)) rgb = cDk;
+        if (Math.max(Math.abs(dx), Math.abs(dy)) <= 9.3 && Math.abs(Math.abs(dx) - Math.abs(dy)) <= 1.9) {
           rgb = cWhite;
         }
       }
@@ -2561,14 +2662,13 @@
     for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
       if (!isOctInside(x, y)) continue;
       if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
-      const od = octDist(x, y);
       // Reversed bevel (shadow top/left, light catch bottom/right) for a sunken-in pit look
       let baseCol = cFloor;
-      if (x === 1 || y === 1 || (od >= 21.5 && x + y < 31)) baseCol = cFloorLo;
-      else if (x === CELL - 2 || y === CELL - 2 || (od >= 21.5 && x + y >= 31)) baseCol = cFloorHi;
-      else if (x === 2 || y === 2 || (od >= 20.4 && x + y < 31)) baseCol = cFloorShade;
+      if (isOctBevelTL(x, y)) baseCol = cFloorLo;
+      else if (isOctBevelBR(x, y)) baseCol = cFloorHi;
+      else if (isOctBevelTL2(x, y)) baseCol = cFloorShade;
 
-      // Full-space seamless rolling cloud sheet (exact 32px periodic tiling)
+      // Full-space seamless rolling cloud sheet (exact CELL periodic tiling)
       const phx = (x / CELL) * Math.PI * 2;
       const phy = (y / CELL) * Math.PI * 2;
       const w1 = Math.sin(phx - ang + Math.sin(phy + ang) * 0.65) * 0.5 + 0.5;
@@ -2581,23 +2681,101 @@
     ctx.putImageData(img, 0, 0); return c;
   }
 
+  // Set 3 Option #2 (48x48): Two Asymmetric Jagged Basalt Slabs in Bright Gray Volcanic Ash + Subtle Glowing Red Cracks
   function bakeAshTile() {
     const c = makeCanvas(CELL, CELL), ctx = c.getContext("2d"), img = ctx.createImageData(CELL, CELL), d = img.data;
-    const cBorder = hexToRgb("#0a0b0e"), cBase = hexToRgb("#9da1a8"), cHi = hexToRgb("#bcc0c7"), cDk = hexToRgb("#777b82");
-    const cSpeckDk = hexToRgb("#4d5057"), cSpeckLt = hexToRgb("#d6dae0");
-    const chunks = [[8, 9, 2.2], [20, 7, 1.9], [14, 16, 2.5], [24, 18, 2.1], [9, 23, 2.0], [18, 25, 1.8]];
+    const cBorder = hexToRgb("#08090c");
+    const ashPal = ["#747780", "#898c96", "#9fa2ac", "#b4b7c0", "#c9ccd4", "#dcdee4"].map(hexToRgb);
+    const ashEdge = hexToRgb("#eaecf0");
+    const ashDrop = hexToRgb("#595c64");
+    const charPal = ["#141317", "#1d1c21", "#28272d", "#35333b", "#44424b"].map(hexToRgb);
+    const crkDim = hexToRgb("#6b110d"), crkMid = hexToRgb("#c21f17"), crkHot = hexToRgb("#ff472b");
+    const pick = (pal, t) => pal[Math.max(0, Math.min(pal.length - 1, Math.floor(t * pal.length)))];
+    const inPoly = (x, y, poly) => {
+      let inside = false;
+      for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const xi = poly[i][0], yi = poly[i][1], xj = poly[j][0], yj = poly[j][1];
+        if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) inside = !inside;
+      }
+      return inside;
+    };
+
+    const polyA = [[2, 16], [4, 9], [9, 4], [16, 4], [18, 9], [14, 12], [17, 16], [12, 18], [9, 15], [5, 18]].map(([x, y]) => [x * 1.5, y * 1.5]);
+    const polyB = [[17, 28], [19, 21], [24, 18], [29, 15], [30, 22], [26, 28]].map(([x, y]) => [x * 1.5, y * 1.5]);
+    const mask = new Uint8Array(CELL * CELL);
+    for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
+      if (!isOctInside(x, y) || isOctBorder(x, y)) continue;
+      const jx = x + (smoothNoise2D(x, y, 3.4, 41) - 0.5) * 3.0;
+      const jy = y + (smoothNoise2D(x, y, 3.4, 53) - 0.5) * 3.0;
+      if (inPoly(jx, jy, polyA) || inPoly(jx, jy, polyB)) mask[y * CELL + x] = 1;
+    }
+
+    const seed = 23, ca = Math.cos(-0.5), sa = Math.sin(-0.5);
     for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
       if (!isOctInside(x, y)) continue;
       if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
-      const od = octDist(x, y), n = hash2D(x, y, 67);
-      let rgb = n < 0.14 ? cDk : n > 0.88 ? cSpeckLt : n > 0.72 ? cHi : cBase;
-      if (x === 1 || y === 1 || (od >= 21.5 && x + y < 31)) rgb = cHi;
-      else if (x === CELL - 2 || y === CELL - 2 || (od >= 21.5 && x + y >= 31)) rgb = cDk;
-      for (let i = 0; i < chunks.length; i++) {
-        const dist = Math.hypot((x - chunks[i][0]) * 0.85, y - chunks[i][1]);
-        if (dist < chunks[i][2]) rgb = (x - chunks[i][0] + y - chunks[i][1]) < -0.5 ? cDk : cSpeckDk;
+      if (mask[y * CELL + x]) {
+        const shadowTop = (y > 1 && isOctInside(x, y - 1) && !isOctBorder(x, y - 1) && !mask[(y - 1) * CELL + x]) ||
+                          (x > 1 && isOctInside(x - 1, y) && !isOctBorder(x - 1, y) && !mask[y * CELL + (x - 1)]);
+        const rough = (smoothNoise2D(x, y, 4.4, seed + 17) - 0.5) * 0.52;
+        const pit = hash2D(x, y, seed + 46) < 0.14 ? -0.26 : (hash2D(x, y, seed + 58) > 0.90 ? 0.20 : 0);
+        const lt = ((CELL_C - x) + (CELL_C - y)) * 0.0054;
+        let col = shadowTop ? charPal[0] : pick(charPal, 0.46 + rough + pit + lt);
+        if (isOctBevelTL(x, y)) col = charPal[3];
+        else if (isOctBevelBR(x, y)) col = charPal[0];
+        setPx(d, CELL, x, y, col);
+        continue;
       }
-      setPx(d, CELL, x, y, rgb);
+      const du = x * ca + y * sa;
+      const drift = Math.sin(du * 0.19 + smoothNoise2D(x, y, 8.2, seed + 5) * 2.1) * 0.15;
+      const mottle = (smoothNoise2D(x, y, 7.0, seed + 11) - 0.5) * 0.24;
+      const grain = (hash2D(x, y, seed + 63) - 0.5) * 0.15;
+      const speck = hash2D(x, y, seed + 91) < 0.04 ? -0.22 : (hash2D(x, y, seed + 97) > 0.94 ? 0.20 : 0);
+      const lt = ((CELL_C - x) + (CELL_C - y)) * 0.0034;
+      let col = pick(ashPal, 0.56 + drift + mottle + grain + speck + lt);
+      const nearCharBR = (y < CELL - 2 && mask[(y + 1) * CELL + x]) || (x < CELL - 2 && mask[y * CELL + (x + 1)]);
+      const nearCharTL = (y > 1 && mask[(y - 1) * CELL + x]) || (x > 1 && mask[y * CELL + (x - 1)]);
+      if (nearCharBR) col = ashEdge;
+      else if (nearCharTL) col = ashDrop;
+      if (isOctBevelTL(x, y)) col = ashPal[5];
+      else if (isOctBevelBR(x, y)) col = ashPal[0];
+      setPx(d, CELL, x, y, col);
+    }
+
+    // Subtle glowing crimson cracks tucked inside the two exposed basalt slabs
+    const crackPaths = [
+      { pts: [[12, 15], [16, 17], [19, 20], [21, 22]], hot: true },
+      { pts: [[16, 17], [19, 12]], hot: false },
+      { pts: [[31, 36], [36, 33], [39, 30]], hot: true }
+    ];
+    const setCrackPx = (cx, cy, col, onlyIfNotHot) => {
+      if (cx <= 1 || cy <= 1 || cx >= CELL - 2 || cy >= CELL - 2) return;
+      if (!isOctInside(cx, cy) || isOctBorder(cx, cy) || !mask[cy * CELL + cx]) return;
+      if (onlyIfNotHot) {
+        const i = (cy * CELL + cx) * 4;
+        if (d[i] === crkHot[0] || d[i] === crkMid[0]) return;
+      }
+      setPx(d, CELL, cx, cy, col);
+    };
+    for (let pi = 0; pi < crackPaths.length; pi++) {
+      const path = crackPaths[pi];
+      for (let s = 0; s < path.pts.length - 1; s++) {
+        const x0 = path.pts[s][0], y0 = path.pts[s][1], x1 = path.pts[s + 1][0], y1 = path.pts[s + 1][1];
+        const steps = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), 1);
+        for (let t = 0; t <= steps; t++) {
+          const cx = Math.round(x0 + (x1 - x0) * (t / steps));
+          const cy = Math.round(y0 + (y1 - y0) * (t / steps));
+          const frac = (s + t / steps) / Math.max(1, path.pts.length - 1);
+          const isTip = (s === 0 && t === 0) || (s === path.pts.length - 2 && t === steps);
+          const isCore = !isTip && Math.abs(frac - 0.45) < 0.28 && path.hot;
+          const col = isTip ? crkDim : isCore ? crkHot : crkMid;
+          if (isCore) {
+            setCrackPx(cx, cy + 1, crkDim, true);
+            setCrackPx(cx + 1, cy, crkDim, true);
+          }
+          setCrackPx(cx, cy, col, false);
+        }
+      }
     }
     ctx.putImageData(img, 0, 0); return c;
   }
@@ -2607,25 +2785,25 @@
     const cBorder = hexToRgb("#0c0a06"), s0 = hexToRgb("#9c7c3c"), s1 = hexToRgb("#ba9952"), s2 = hexToRgb("#d8ba72");
     const s3 = hexToRgb("#ecd494"), s4 = hexToRgb("#f8e8ba"), sAir = hexToRgb("#fff4d4");
     const ang = (fi / SAND_FRAMES) * Math.PI * 2;
-    const front = (fi / SAND_FRAMES) * 44 - 6;
+    const front = (fi / SAND_FRAMES) * 66 - 9;
 
     for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
       if (!isOctInside(x, y)) continue;
       if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
-      // Two broad, sweeping golden desert dunes
-      const curve = x + Math.sin(y * 0.20) * 3.4;
-      const dune = Math.sin(curve * 0.38 - 0.6) * 0.68 + Math.cos(curve * 0.19 + y * 0.10) * 0.20;
+      // Two broad, sweeping golden desert dunes (48x48)
+      const curve = x + Math.sin(y * 0.133) * 5.1;
+      const dune = Math.sin(curve * 0.253 - 0.6) * 0.68 + Math.cos(curve * 0.127 + y * 0.067) * 0.20;
       const grit = (hash2D(x, y, 29) - 0.5) * 0.20;
-      const rim = (x === CELL - 2 || y === CELL - 2 || (octDist(x, y) >= 21.5 && x + y >= 31)) ? -0.34 : 0;
+      const rim = isOctBevelBR(x, y) ? -0.34 : 0;
       const v = dune + grit + rim;
       let col = v > 0.52 ? s4 : v > 0.16 ? s3 : v > -0.22 ? s2 : v > -0.56 ? s1 : s0;
 
       // Subtle periodic diagonal wind gust sweeping a whisper-thin sand haze across the dunes
       const diag = x * 0.85 + y * 0.35;
       const dist = Math.abs(diag - front);
-      if (dist < 4.5) {
-        const gust = Math.max(0, 1 - dist / 4.5);
-        const streak = Math.sin(y * 0.65 - x * 0.15 + ang) * 0.5 + 0.5;
+      if (dist < 6.5) {
+        const gust = Math.max(0, 1 - dist / 6.5);
+        const streak = Math.sin(y * 0.44 - x * 0.10 + ang) * 0.5 + 0.5;
         if (gust * streak > 0.58 && ((x + y) & 1) === 0) {
           col = [
             Math.round(col[0] + (sAir[0] - col[0]) * 0.45),
@@ -2638,9 +2816,9 @@
     }
 
     // A few tiny lifted sand grains riding the passing wind gust
-    for (let i = 0; i < 4; i++) {
-      const gx = Math.round(front - i * 1.4 + (i % 2) * 2);
-      const gy = 6 + i * 6 + Math.round(Math.sin(fi * 0.35 + i) * 1);
+    for (let i = 0; i < 5; i++) {
+      const gx = Math.round(front - i * 2.0 + (i % 2) * 3);
+      const gy = 8 + i * 8 + Math.round(Math.sin(fi * 0.35 + i) * 1.5);
       if (gx >= 2 && gx < CELL - 2 && gy >= 2 && gy < CELL - 2 && isOctInside(gx, gy) && !isOctBorder(gx, gy)) {
         setPx(d, CELL, gx, gy, sAir);
       }
@@ -2655,12 +2833,12 @@
     for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
       if (!isOctInside(x, y)) continue;
       if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
-      const od = octDist(x, y), sum = x + y;
+      const sum = x + y;
       let rgb = cBase;
-      if (x === 1 || y === 1 || (od >= 21.5 && sum < 31)) rgb = cLt;
-      else if (x === CELL - 2 || y === CELL - 2 || (od >= 21.5 && sum >= 31)) rgb = cEdge;
-      if (Math.abs(sum - 30.5) <= 1.4 || Math.abs(sum - 37.5) <= 0.85 || Math.abs(sum - 23.0) <= 0.75) rgb = cWhite;
-      else if (Math.abs(sum - 30.5) <= 2.3) rgb = cLt;
+      if (isOctBevelTL(x, y)) rgb = cLt;
+      else if (isOctBevelBR(x, y)) rgb = cEdge;
+      if (Math.abs(sum - 46.0) <= 2.1 || Math.abs(sum - 56.5) <= 1.25 || Math.abs(sum - 34.5) <= 1.1) rgb = cWhite;
+      else if (Math.abs(sum - 46.0) <= 3.4) rgb = cLt;
       setPx(d, CELL, x, y, rgb);
     }
     ctx.putImageData(img, 0, 0); return c;
@@ -2675,40 +2853,40 @@
     for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) {
       if (!isOctInside(x, y)) continue;
       if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
-      const dx = x - 15.5, dy = y - 15.5, r = Math.hypot(dx, dy);
-      let rgb = r > 12.6 ? cHousing : cPit;
-      if (r <= 3.1) {
-        rgb = dx + dy < -0.5 ? cBladeHi : cBladeDk;
-      } else if (r <= 12.2) {
+      const dx = x - CELL_C, dy = y - CELL_C, r = Math.hypot(dx, dy);
+      let rgb = r > 18.9 ? cHousing : cPit;
+      if (r <= 4.6) {
+        rgb = dx + dy < -0.7 ? cBladeHi : cBladeDk;
+      } else if (r <= 18.3) {
         const ang = Math.atan2(dy, dx) + rot;
         const sector = ((ang % (Math.PI / 2)) + Math.PI / 2) % (Math.PI / 2);
-        const bladeSpan = 0.72 + (r / 12.2) * 0.25;
+        const bladeSpan = 0.72 + (r / 18.3) * 0.25;
         if (sector < bladeSpan) {
           rgb = sector < 0.22 ? cBladeHi : sector > bladeSpan - 0.18 ? cBladeDk : cBlade;
         }
       }
       // Criss-cross wire safety grate on top
-      if (x % 4 === 0 || y % 4 === 0) {
-        rgb = ((x + y) % 8 === 0) ? cGrateHi : cGrate;
+      if (x % 6 === 0 || y % 6 === 0) {
+        rgb = ((x + y) % 12 === 0) ? cGrateHi : cGrate;
       }
       setPx(d, CELL, x, y, rgb);
     }
     ctx.putImageData(img, 0, 0); return c;
   }
 
-  // Counter-Flow Diamond Dark Tile: brushed dark gunmetal + central diamond ring + counter-flowing pink/purple PCB traces
+  // Counter-Flow Diamond Dark Tile (48x48): brushed dark gunmetal + central diamond ring + counter-flowing pink/purple PCB traces
   const DARK_TRACES_A = [
     [13, 2, 13, 6], [13, 6, 15.5, 8.5],
     [18, 29, 18, 25], [18, 25, 15.5, 22.5],
     [2, 18, 6, 18], [6, 18, 8.5, 15.5],
     [29, 13, 25, 13], [25, 13, 22.5, 15.5]
-  ];
+  ].map((s) => s.map((v) => v * 1.5));
   const DARK_TRACES_B = [
     [18, 2, 18, 5], [18, 5, 22, 9],
     [13, 29, 13, 26], [13, 26, 9, 22],
     [2, 13, 5, 13], [5, 13, 9, 9],
     [29, 18, 26, 18], [26, 18, 22, 22]
-  ];
+  ].map((s) => s.map((v) => v * 1.5));
 
   function lerpRgb(a, b, t) {
     return [
@@ -2736,26 +2914,26 @@
       if (!isOctInside(x, y)) continue;
       if (isOctBorder(x, y)) { setPx(d, CELL, x, y, cBorder); continue; }
 
-      const od = octDist(x, y), r = Math.hypot(x - 15.5, y - 15.5);
+      const od = octDist(x, y), r = Math.hypot(x - CELL_C, y - CELL_C);
       // Brushed dark gunmetal with crisp bevel
       let col;
-      if (x === 1 || y === 1 || (od >= 21.5 && x + y < 31)) col = cObsHi;
-      else if (x === CELL - 2 || y === CELL - 2 || (od >= 21.5 && x + y >= 31)) col = cGroove;
+      if (isOctBevelTL(x, y)) col = cObsHi;
+      else if (isOctBevelBR(x, y)) col = cGroove;
       else col = ((x - y) & 3) === 0 ? cObsMid : ((x - y) & 1) ? cObs : cObsDk;
 
-      const pIn  = 0.5 + 0.5 * Math.sin(r * 0.44 + ang * 2);
-      const pOut = 0.5 + 0.5 * Math.sin(r * 0.44 - ang * 2);
+      const pIn  = 0.5 + 0.5 * Math.sin(r * 0.295 + ang * 2);
+      const pOut = 0.5 + 0.5 * Math.sin(r * 0.295 - ang * 2);
       const dA = minSegmentsDist(x, y, DARK_TRACES_A);
       const dB = minSegmentsDist(x, y, DARK_TRACES_B);
 
-      if (dA <= 0.55) col = pIn > 0.76 ? neonHotA : neonA;
-      else if (dB <= 0.55) col = pOut > 0.76 ? neonHotB : neonB;
-      else if (dA <= 1.2) col = neonDimA;
-      else if (dB <= 1.2) col = neonDimB;
+      if (dA <= 0.80) col = pIn > 0.76 ? neonHotA : neonA;
+      else if (dB <= 0.80) col = pOut > 0.76 ? neonHotB : neonB;
+      else if (dA <= 1.75) col = neonDimA;
+      else if (dB <= 1.75) col = neonDimB;
 
-      if (Math.abs(od - 7.5) <= 0.68) col = pOut > 0.8 ? neonHotA : neonA;
-      else if (Math.abs(od - 7.5) <= 1.5 && od > 7.5) col = neonDimA;
-      else if (od < 6.8) col = od < 2.2 ? neonHotB : (od < 3.4 ? neonDimB : cObsDk);
+      if (Math.abs(od - 11.25) <= 0.95) col = pOut > 0.8 ? neonHotA : neonA;
+      else if (Math.abs(od - 11.25) <= 2.2 && od > 11.25) col = neonDimA;
+      else if (od < 10.2) col = od < 3.3 ? neonHotB : (od < 5.0 ? neonDimB : cObsDk);
 
       setPx(d, CELL, x, y, col);
     }
@@ -2965,7 +3143,7 @@
     const shove = shared && state.animate
       ? (CLASH_SHOVE_TL[Math.floor(state.tick / CLASH_SHOVE_BEAT) % CLASH_SHOVE_TL.length] - 0.5)
       : 0;
-    const offsetX = shared ? (unitId === "p1" ? -8.2 : 8.2) + shove : 0;
+    const offsetX = shared ? (unitId === "p1" ? -10.5 : 10.5) + shove : 0;
     return {
       x: ORIGIN_X + u.col * CELL + offsetX,
       y: ORIGIN_Y + u.row * CELL,
@@ -6375,20 +6553,18 @@
           canvas.style.height = `${cssSize}px`;
         }
       } else {
-        const maxCss = Math.min(availW, Math.max(LOGICAL_W * 2, availH), LOGICAL_W * 3);
-        const physScale = Math.max(1, Math.min(8, Math.floor((maxCss * dpr) / LOGICAL_W)));
-        const cssW = (LOGICAL_W * physScale) / dpr;
-        const cssH = (LOGICAL_H * physScale) / dpr;
-        if (canvasScale !== physScale || lastCanvasDpr !== dpr || lastCanvasMode !== "2d" || canvas.width !== LOGICAL_W * physScale) {
+        const cssSize = Math.max(360, Math.min(Math.floor(availW), Math.floor(availH), 624));
+        const physScale = Math.max(2, Math.min(6, Math.round((cssSize * dpr) / LOGICAL_W)));
+        if (canvasScale !== physScale || lastCanvasDpr !== dpr || lastCanvasMode !== "2d" || canvasCssW !== cssSize || canvas.width !== LOGICAL_W * physScale) {
           canvasScale = physScale;
           lastCanvasDpr = dpr;
           lastCanvasMode = "2d";
-          canvasCssW = cssW;
-          canvasCssH = cssH;
+          canvasCssW = cssSize;
+          canvasCssH = cssSize;
           canvas.width = LOGICAL_W * physScale;
           canvas.height = LOGICAL_H * physScale;
-          canvas.style.width = `${cssW}px`;
-          canvas.style.height = `${cssH}px`;
+          canvas.style.width = `${cssSize}px`;
+          canvas.style.height = `${cssSize}px`;
         }
       }
     } else {
@@ -6422,7 +6598,7 @@
   const TILE_SIDE_PAL = {
     concrete: ["#696d75", "#575b63", "#444850"],
     cracked:  ["#5e626a", "#4c5058", "#3b3e46"],
-    ash:      ["#6d7179", "#595d65", "#464950"],
+    ash:      ["#62656e", "#484b52", "#2d2f35"],
     metal:    ["#8896aa", "#647082", "#404a58"],
     ice:      ["#6bb8f0", "#4694d4", "#296ca8"],
     thin_ice: ["#5ea8e0", "#3a7eb8", "#205587"],
@@ -6443,18 +6619,18 @@
   };
 
   function tileHeight3D(t) {
-    if (t === "void") return 5.5;
-    if (t === "ocean") return 8.4;
-    if (t === "mist" || t === "lava") return 8.8;
-    return 10.5;
+    if (t === "void") return 15.75;
+    if (t === "ocean") return 12.6;
+    if (t === "mist" || t === "lava") return 13.2;
+    return 15.75;
   }
 
   function makeProjector3D(viewMode, projMode, cw, ch) {
     const isSE = viewMode === "se";
     const isPersp = projMode === "persp";
-    const camDist = isSE ? 430 : 390;
-    const spanW = isSE ? 264 : 206;
-    const spanH = isSE ? 206 : 164;
+    const camDist = isSE ? 645 : 585;
+    const spanW = isSE ? 396 : 309;
+    const spanH = isSE ? 309 : 246;
     const scale = Math.min((cw - 44) / spanW, (ch - 44) / spanH);
     const cx = cw * 0.5;
     const cy = ch * (isSE ? 0.515 : 0.538);
@@ -6463,11 +6639,11 @@
       const u = isSE ? (wx - wy) * S45 : wx;
       const v = isSE ? (wx + wy) * S45 : wy;
       const zDepth = v * S45 + wz * S45;
-      const k = isPersp ? (camDist / Math.max(90, camDist - zDepth)) * scale : scale;
+      const k = isPersp ? (camDist / Math.max(135, camDist - zDepth)) * scale : scale;
       return { x: cx + u * k, y: cy + (v * S45 - wz * S45) * k, k, v };
     }
 
-    function unproject(sx, sy, targetZ = 10.5) {
+    function unproject(sx, sy, targetZ = 15.75) {
       const dx = sx - cx, dy = sy - cy;
       let u, v;
       if (!isPersp) {
@@ -6602,41 +6778,40 @@
     const proj = makeProjector3D(state.viewMode, state.projMode, cw, ch);
     lastProj3D = proj;
 
-    const zBase = 2.0, zChassis = 5.5, zHalf = 10.5, zBorder = 10.5;
-    const B = 88;
-    const baseVerts = [[-B, -B], [B, -B], [B, B], [-B, B]];
+    const zBase = 3.0, zHalf = 15.75, zBorder = 15.75;
+    const B = 132;
 
-    // Tight dark underside plinth directly beneath the battlefield (no hovering box)
-    drawExtrudedSides3D(proj, baseVerts, zBase, zChassis, (nx, ny) => (nx > 0.5 ? "#0b0d12" : "#11141b"), "#040508");
-    fillPoly3D(baseVerts.map(([x, y]) => proj.project(x, y, zChassis)), "#050609");
-
-    // Painter-sorted individual Border Wall segments, Half Spaces & Tiles
+    // Painter-sorted individual Border Wall segments, Half Spaces & Tiles (no solid underside sheet so Void spaces open transparently onto the Matrix backdrop!)
     const items = [];
     const tileWx = (c) => (c - (GRID_SIZE - 1) / 2) * CELL;
     const tileWy = (r) => (r - (GRID_SIZE - 1) / 2) * CELL;
 
-    // 20 individual trapezoidal border wall pieces tucked snugly between the outer Half Spaces
+    // 20 individual sharpened trapezoidal border wall pieces tucked snugly between the outer Half Spaces (48-unit grid)
     for (let i = 0; i < GRID_SIZE; i++) {
       const cx = tileWx(i), cy = tileWy(i);
       // North edge piece (between North Half Spaces, flush against row 0)
       items.push({
-        kind: "border", wx: cx, wy: -83.8, depth: (proj.isSE ? (cx - 83.8) : -83.8) - 0.05,
-        verts: [[cx - 15.0, -87.4], [cx + 15.0, -87.4], [cx + 8.2, -80.4], [cx - 8.2, -80.4]]
+        kind: "border", edge: "n", wx: cx, wy: -125.7, depth: (proj.isSE ? (cx - 125.7) : -125.7) - 0.05,
+        verts: [[cx - 22.5, -131.1], [cx + 22.5, -131.1], [cx + 12.3, -120.6], [cx - 12.3, -120.6]],
+        rail:  [[cx - 19.2, -128.4], [cx + 19.2, -128.4], [cx + 14.5, -123.5], [cx - 14.5, -123.5]]
       });
       // South edge piece (between South Half Spaces, flush against row 4)
       items.push({
-        kind: "border", wx: cx, wy: 83.8, depth: (proj.isSE ? (cx + 83.8) : 83.8) + 0.05,
-        verts: [[cx - 8.2, 80.4], [cx + 8.2, 80.4], [cx + 15.0, 87.4], [cx - 15.0, 87.4]]
+        kind: "border", edge: "s", wx: cx, wy: 125.7, depth: (proj.isSE ? (cx + 125.7) : 125.7) + 0.05,
+        verts: [[cx - 12.3, 120.6], [cx + 12.3, 120.6], [cx + 22.5, 131.1], [cx - 22.5, 131.1]],
+        rail:  [[cx - 14.5, 123.5], [cx + 14.5, 123.5], [cx + 19.2, 128.4], [cx - 19.2, 128.4]]
       });
       // West edge piece (between West Half Spaces, flush against col 0)
       items.push({
-        kind: "border", wx: -83.8, wy: cy, depth: (proj.isSE ? (-83.8 + cy) : cy) - 0.05,
-        verts: [[-87.4, cy - 15.0], [-80.4, cy - 8.2], [-80.4, cy + 8.2], [-87.4, cy + 15.0]]
+        kind: "border", edge: "w", wx: -125.7, wy: cy, depth: (proj.isSE ? (-125.7 + cy) : cy) - 0.05,
+        verts: [[-131.1, cy - 22.5], [-120.6, cy - 12.3], [-120.6, cy + 12.3], [-131.1, cy + 22.5]],
+        rail:  [[-128.4, cy - 19.2], [-123.5, cy - 14.5], [-123.5, cy + 14.5], [-128.4, cy + 19.2]]
       });
       // East edge piece (between East Half Spaces, flush against col 4)
       items.push({
-        kind: "border", wx: 83.8, wy: cy, depth: (proj.isSE ? (83.8 + cy) : cy) + 0.05,
-        verts: [[80.4, cy - 8.2], [87.4, cy - 15.0], [87.4, cy + 15.0], [80.4, cy + 8.2]]
+        kind: "border", edge: "e", wx: 125.7, wy: cy, depth: (proj.isSE ? (125.7 + cy) : cy) + 0.05,
+        verts: [[120.6, cy - 12.3], [131.1, cy - 22.5], [131.1, cy + 22.5], [120.6, cy + 12.3]],
+        rail:  [[123.5, cy - 14.5], [128.4, cy - 19.2], [128.4, cy + 19.2], [123.5, cy + 14.5]]
       });
     }
 
@@ -6663,27 +6838,48 @@
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
       if (it.kind === "border") {
-        drawExtrudedSides3D(proj, it.verts, zChassis, zBorder, (nx, ny) => {
+        drawExtrudedSides3D(proj, it.verts, zBase, zBorder, (nx, ny) => {
           const l = -nx * 0.45 + ny * 0.55;
-          return l > 0.35 ? "#2c2f36" : l > 0.05 ? "#22252b" : "#181a1f";
+          return l > 0.35 ? "#393e48" : l > 0.05 ? "#282c34" : "#191c22";
         }, "#07090d");
-        fillPoly3D(it.verts.map(([x, y]) => proj.project(x, y, zBorder)), "#32343a", "#080a0e", 1.0);
+        const topPts = it.verts.map(([x, y]) => proj.project(x, y, zBorder));
+        fillPoly3D(topPts, "#333740", "#07090d", 1.1);
+        // Raised machined center rail + crisp bevel highlight
+        const railPts = it.rail.map(([x, y]) => proj.project(x, y, zBorder + 0.45));
+        fillPoly3D(railPts, "#464c58", "#656d7d", 0.9);
+        // Twin recessed expansion seams + metallic rivets along the wall piece
+        const horiz = it.edge === "n" || it.edge === "s";
+        [-8.0, 8.0].forEach((off) => {
+          const a = horiz ? proj.project(it.wx + off, it.wy - 3.6, zBorder + 0.5) : proj.project(it.wx - 3.6, it.wy + off, zBorder + 0.5);
+          const b = horiz ? proj.project(it.wx + off, it.wy + 3.6, zBorder + 0.5) : proj.project(it.wx + 3.6, it.wy + off, zBorder + 0.5);
+          ctx.save();
+          ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+          ctx.strokeStyle = "#12151b"; ctx.lineWidth = 1.2; ctx.stroke();
+          ctx.restore();
+        });
+        [-12.2, 12.2].forEach((off) => {
+          const rp = horiz ? proj.project(it.wx + off, it.wy, zBorder + 0.55) : proj.project(it.wx, it.wy + off, zBorder + 0.55);
+          ctx.save();
+          ctx.fillStyle = "#8a94a6";
+          ctx.beginPath(); ctx.arc(rp.x, rp.y, Math.max(1.1, rp.k * 1.1), 0, Math.PI * 2); ctx.fill();
+          ctx.restore();
+        });
       } else if (it.kind === "half") {
         if (isHalfSpaceVoid(it.hr, it.hc)) continue;
-        const hR = 8;
+        const hR = 12.15;
         const dVerts = [
           [it.wx, it.wy - hR], [it.wx + hR, it.wy], [it.wx, it.wy + hR], [it.wx - hR, it.wy]
         ];
-        drawExtrudedSides3D(proj, dVerts, zChassis, zHalf, (nx) => (nx > 0 ? "#1b1d22" : "#2b2e35"), "#07090d");
+        drawExtrudedSides3D(proj, dVerts, zBase, zHalf, (nx) => (nx > 0 ? "#1b1d22" : "#30343d"), "#07090d");
         drawTexturedQuad3D(sprites.half, HALF_DIAM, HALF_DIAM, proj, it.wx - hR, it.wy - hR, it.wx + hR, it.wy + hR, zHalf, 2, dVerts);
       } else {
         const tType = tileAt(it.r, it.c);
         const k = tileKey(it.r, it.c);
         const zTop = tileHeight3D(tType);
-        const octV = octVerts3D(it.wx, it.wy, 15.6, 7.6);
+        const octV = octVerts3D(it.wx, it.wy, 24.0, 12.0);
         if (tType !== "void") {
           const pal = TILE_SIDE_PAL[tType] || TILE_SIDE_PAL.concrete;
-          drawExtrudedSides3D(proj, octV, zChassis, zTop, (nx, ny) => {
+          drawExtrudedSides3D(proj, octV, zBase, zTop, (nx, ny) => {
             const l = -nx * 0.45 + ny * 0.55;
             return l > 0.35 ? pal[0] : l > 0.05 ? pal[1] : pal[2];
           }, "#090b0f");
@@ -6693,14 +6889,12 @@
             : crumbling && tType === "thin_ice"
               ? sprites.thinIceCrumbling
               : getTileSprite(tType, idx);
-          drawTexturedQuad3D(tileSp, CELL, CELL, proj, it.wx - 16, it.wy - 16, it.wx + 16, it.wy + 16, zTop, 3, octV);
-        } else {
-          // Sunken Void abyss pit
-          fillPoly3D(octV.map(([x, y]) => proj.project(x, y, zChassis + 0.05)), "#020305", "#0c0f15", 0.8);
+          drawTexturedQuad3D(tileSp, CELL, CELL, proj, it.wx - 24, it.wy - 24, it.wx + 24, it.wy + 24, zTop, 3, octV);
         }
+        // Void spaces draw no slab or fill — opening a transparent hole straight through to the Matrix background!
 
         // Per-tile highlights mapped onto the tile's top plane
-        const hPts = octVerts3D(it.wx, it.wy, 14.6, 7.2).map(([x, y]) => proj.project(x, y, zTop + 0.15));
+        const hPts = octVerts3D(it.wx, it.wy, 22.0, 11.0).map(([x, y]) => proj.project(x, y, zTop + 0.2));
         const crEntry = state.crumbleTimers.get(k);
         if (crEntry) {
           fillPoly3D(hPts, null, crEntry.roundsLeft === 1 ? `rgba(255, 78, 92, ${cPulse.toFixed(2)})` : `rgba(255, 196, 64, ${cPulse.toFixed(2)})`, 1.6);
@@ -6741,7 +6935,7 @@
 
     // Crumbling countdown badges (2R / 1R)
     state.crumbleTimers.forEach((entry) => {
-      const p = proj.project(tileWx(entry.col), tileWy(entry.row) + 9, tileHeight3D(tileAt(entry.row, entry.col)) + 1.5);
+      const p = proj.project(tileWx(entry.col), tileWy(entry.row) + 13.5, tileHeight3D(tileAt(entry.row, entry.col)) + 2.0);
       ctx.save();
       ctx.font = "bold 10px ui-monospace, SFMono-Regular, Consolas, monospace";
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
@@ -6753,16 +6947,11 @@
     });
 
     // Magnet Choice beams
-    if (state.pushChoice) {
-      if (!hit || !canControlSide(state.pushChoice.pusherId)) return;
-      executeSolarPalmPush(hit.row, hit.col);
-      return;
-    }
     if (state.magnetChoice) {
       const mc = state.magnetChoice, u = state.units[mc.unitId];
-      const uP = proj.project(tileWx(u.col), tileWy(u.row), tileHeight3D(tileAt(u.row, u.col)) + 6);
+      const uP = proj.project(tileWx(u.col), tileWy(u.row), tileHeight3D(tileAt(u.row, u.col)) + 9);
       mc.options.forEach((mag) => {
-        const mP = proj.project(tileWx(mag.col), tileWy(mag.row), tileHeight3D("magnet") + 4);
+        const mP = proj.project(tileWx(mag.col), tileWy(mag.row), tileHeight3D("magnet") + 6);
         ctx.save();
         ctx.beginPath(); ctx.moveTo(uP.x, uP.y); ctx.lineTo(mP.x, mP.y);
         ctx.strokeStyle = "rgba(120, 195, 255, 0.88)";
@@ -6780,7 +6969,7 @@
         ctx.beginPath();
         for (let i = 0; i < entry.path.length; i++) {
           const pt = entry.path[i];
-          const sp = proj.project(tileWx(pt.col), tileWy(pt.row), tileHeight3D(tileAt(pt.row, pt.col)) + 2.5);
+          const sp = proj.project(tileWx(pt.col), tileWy(pt.row), tileHeight3D(tileAt(pt.row, pt.col)) + 3.5);
           if (i === 0) ctx.moveTo(sp.x, sp.y); else ctx.lineTo(sp.x, sp.y);
         }
         ctx.strokeStyle = "rgba(255, 228, 128, 0.95)";
@@ -6788,16 +6977,16 @@
         ctx.setLineDash([]); ctx.fillStyle = "rgba(255, 228, 128, 0.95)";
         for (let i = 1; i < entry.path.length; i++) {
           const pt = entry.path[i];
-          const sp = proj.project(tileWx(pt.col), tileWy(pt.row), tileHeight3D(tileAt(pt.row, pt.col)) + 2.5);
+          const sp = proj.project(tileWx(pt.col), tileWy(pt.row), tileHeight3D(tileAt(pt.row, pt.col)) + 3.5);
           ctx.beginPath(); ctx.arc(sp.x, sp.y, i === entry.path.length - 1 ? 3.8 : 2.5, 0, Math.PI * 2); ctx.fill();
         }
         ctx.restore();
 
         const destZ = tileHeight3D(tileAt(state.hoveredTile.row, state.hoveredTile.col));
-        const destP = proj.project(tileWx(state.hoveredTile.col), tileWy(state.hoveredTile.row), destZ + 3);
+        const destP = proj.project(tileWx(state.hoveredTile.col), tileWy(state.hoveredTile.row), destZ + 4.5);
         const nearMags = findCardinalMagnets(state.hoveredTile.row, state.hoveredTile.col);
         nearMags.forEach((nm) => {
-          const mp = proj.project(tileWx(nm.col), tileWy(nm.row), tileHeight3D("magnet") + 3);
+          const mp = proj.project(tileWx(nm.col), tileWy(nm.row), tileHeight3D("magnet") + 4.5);
           ctx.save(); ctx.beginPath(); ctx.moveTo(destP.x, destP.y); ctx.lineTo(mp.x, mp.y);
           ctx.strokeStyle = "rgba(255, 110, 140, 0.88)"; ctx.lineWidth = 2.2; ctx.setLineDash([4, 3]); ctx.stroke(); ctx.restore();
         });
@@ -6807,13 +6996,13 @@
           const pPrev = entry.path[entry.path.length - 2], pEnd = entry.path[entry.path.length - 1];
           const sr = pEnd.row + Math.sign(pEnd.row - pPrev.row), sc = pEnd.col + Math.sign(pEnd.col - pPrev.col);
           if (sr >= 0 && sr < GRID_SIZE && sc >= 0 && sc < GRID_SIZE) {
-            const sp2 = proj.project(tileWx(sc), tileWy(sr), tileHeight3D(tileAt(sr, sc)) + 3);
+            const sp2 = proj.project(tileWx(sc), tileWy(sr), tileHeight3D(tileAt(sr, sc)) + 4.5);
             ctx.save(); ctx.beginPath(); ctx.moveTo(destP.x, destP.y); ctx.lineTo(sp2.x, sp2.y);
             ctx.strokeStyle = "rgba(125, 226, 255, 0.92)"; ctx.lineWidth = 2.4; ctx.setLineDash([4, 3]); ctx.stroke(); ctx.restore();
           }
         }
 
-        const badgeP = proj.project(tileWx(state.hoveredTile.col), tileWy(state.hoveredTile.row), destZ + 14);
+        const badgeP = proj.project(tileWx(state.hoveredTile.col), tileWy(state.hoveredTile.row), destZ + 21);
         const costText = `${formatMp(entry.costHalf)} MP`;
         ctx.save();
         ctx.font = "bold 10px ui-monospace, SFMono-Regular, Consolas, monospace";
@@ -6833,8 +7022,8 @@
       const sb = state.shotBeam;
       const frac = 1 - sb.framesLeft / sb.maxFrames;
       const alpha = Math.max(0, sb.framesLeft / sb.maxFrames);
-      const p0 = proj.project(tileWx(sb.fromCol), tileWy(sb.fromRow), 18);
-      const p1 = proj.project(tileWx(sb.toCol), tileWy(sb.toRow), 18);
+      const p0 = proj.project(tileWx(sb.fromCol), tileWy(sb.fromRow), 27);
+      const p1 = proj.project(tileWx(sb.toCol), tileWy(sb.toRow), 27);
       const curX = p0.x + (p1.x - p0.x) * Math.min(1, frac * 1.65);
       const curY = p0.y + (p1.y - p0.y) * Math.min(1, frac * 1.65);
       ctx.save();
@@ -6853,8 +7042,8 @@
     if (state.magnetBeam) {
       const b = state.magnetBeam;
       const pulse = 0.65 + 0.35 * Math.sin(state.tick * 0.45);
-      const p0 = proj.project(tileWx(b.fromCol), tileWy(b.fromRow), 16);
-      const p1 = proj.project(tileWx(b.toCol), tileWy(b.toRow), 16);
+      const p0 = proj.project(tileWx(b.fromCol), tileWy(b.fromRow), 24);
+      const p1 = proj.project(tileWx(b.toCol), tileWy(b.toRow), 24);
       ctx.save();
       ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y);
       ctx.strokeStyle = `rgba(110, 175, 255, ${pulse})`; ctx.lineWidth = 4.5; ctx.stroke();
@@ -6866,7 +7055,7 @@
     if (state.spawnEditMode !== null) {
       [["p1", "#8affb8"], ["p2", "#ffa3ad"]].forEach(([uid, col]) => {
         const sp = state.spawns[uid];
-        const p = proj.project(tileWx(sp.col), tileWy(sp.row) - 9, tileHeight3D(tileAt(sp.row, sp.col)) + 4);
+        const p = proj.project(tileWx(sp.col), tileWy(sp.row) - 13.5, tileHeight3D(tileAt(sp.row, sp.col)) + 6);
         ctx.save();
         ctx.font = "bold 10px ui-monospace, SFMono-Regular, Consolas, monospace";
         ctx.textAlign = "center"; ctx.textBaseline = "middle";
@@ -6883,8 +7072,8 @@
     if (shared) {
       const u = state.units.p1;
       const zFloor = tileHeight3D(tileAt(u.row, u.col));
-      const ground = proj.project(tileWx(u.col), tileWy(u.row), zFloor + 0.25);
-      const pxScale = ground.k * 0.8333;
+      const ground = proj.project(tileWx(u.col), tileWy(u.row), zFloor + 0.35);
+      const pxScale = ground.k * 0.90;
       const w = CHAR_W * pxScale, h = CHAR_H * pxScale;
       const shove = state.animate
         ? (CLASH_SHOVE_TL[Math.floor(state.tick / CLASH_SHOVE_BEAT) % CLASH_SHOVE_TL.length] - 0.5)
@@ -6978,8 +7167,8 @@
       for (let i = 0; i < unitRenderList.length; i++) {
         const ur = unitRenderList[i];
         const palKey = ur.uid === "p1" ? P1_PAL_KEY : P2_PAL_KEY;
-        const ground = proj.project(ur.wx, ur.wy, ur.zFloor + 0.25);
-        const pxScale = ground.k * 0.8333;
+        const ground = proj.project(ur.wx, ur.wy, ur.zFloor + 0.35);
+        const pxScale = ground.k * 0.90;
         const fy = ground.y + 1.2 * pxScale;
 
         // Screen-space facing toward movement target (when moving) or opponent (when idle)
@@ -7055,11 +7244,11 @@
       const fx = state.hitFx;
       const prog = 1 - fx.framesLeft / fx.maxFrames;
       const baseZ = tileHeight3D(tileAt(fx.row, fx.col));
-      const p = proj.project(tileWx(fx.col), tileWy(fx.row), baseZ + 12);
+      const p = proj.project(tileWx(fx.col), tileWy(fx.row), baseZ + 18);
       if (prog < 0.45) {
         const a = 1 - prog / 0.45;
         ctx.save();
-        ctx.beginPath(); ctx.arc(p.x, p.y, (4 + prog * 26) * p.k, 0, Math.PI * 2);
+        ctx.beginPath(); ctx.arc(p.x, p.y, (6 + prog * 36) * p.k, 0, Math.PI * 2);
         const fillCol = fx.fxType === "counter" ? `rgba(74,255,170,${(0.55 * a).toFixed(2)})`
           : fx.fxType === "dodge" ? `rgba(56,189,248,${(0.5 * a).toFixed(2)})`
           : fx.fxType === "block" ? `rgba(203,213,225,${(0.5 * a).toFixed(2)})`
@@ -7098,15 +7287,15 @@
       ctx.fillStyle = isP2 ? "#ffa8b2" : "#9effc2";
       ctx.shadowColor = "rgba(0,0,0,0.9)"; ctx.shadowBlur = 4;
       for (let c = 0; c < GRID_SIZE; c++) {
-        const p = proj.project(tileWx(c), -B - 13, 10.5);
+        const p = proj.project(tileWx(c), -B - 19, 15.75);
         ctx.fillText(COLS[c], p.x, p.y);
       }
       for (let r = 0; r < GRID_SIZE; r++) {
-        const p = proj.project(-B - 14, tileWy(r), 10.5);
+        const p = proj.project(-B - 20, tileWy(r), 15.75);
         ctx.fillText(ROWS[r], p.x, p.y);
       }
       if (proj.isSE) {
-        const pe5 = proj.project(B + 14, B + 14, zBase);
+        const pe5 = proj.project(B + 20, B + 20, zBase);
         ctx.font = "bold 10px ui-monospace, SFMono-Regular, Consolas, monospace";
         ctx.fillText("SE (E5)", pe5.x, Math.min(ch - 10, pe5.y + 8));
       }
@@ -7140,8 +7329,8 @@
       else ctx.lineTo(px, py);
     }
     ctx.strokeStyle = strokeColor;
-    ctx.lineWidth = 2;
-    ctx.setLineDash([3, 2.5]);
+    ctx.lineWidth = 2.8;
+    ctx.setLineDash([4.5, 3.5]);
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     ctx.stroke();
@@ -7152,7 +7341,7 @@
       const px = ORIGIN_X + path[i].col * CELL + CELL / 2;
       const py = ORIGIN_Y + path[i].row * CELL + CELL / 2;
       ctx.beginPath();
-      ctx.arc(px, py, i === path.length - 1 ? 2.6 : 1.7, 0, Math.PI * 2);
+      ctx.arc(px, py, i === path.length - 1 ? 3.8 : 2.5, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
@@ -7185,7 +7374,7 @@
 
     if (state.showCoords) {
       ctx.fillStyle = isP2 ? "#ffa8b2" : "#9effc2";
-      ctx.font = "bold 9.5px ui-monospace, SFMono-Regular, Consolas, monospace";
+      ctx.font = "bold 13px ui-monospace, SFMono-Regular, Consolas, monospace";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       const lblPos = (BOARD_PAD - 2) / 2;
@@ -7195,15 +7384,46 @@
 
     ctx.drawImage(sprites.boardFrame, ORIGIN_X - HALF_OVERHANG - 2, ORIGIN_Y - HALF_OVERHANG - 2);
 
+    // Punch out Void tile octagons and Void half-space diamonds so the live Matrix background shows right through!
+    ctx.save();
+    ctx.globalCompositeOperation = "destination-out";
+    ctx.fillStyle = "#000000";
+    for (let r = 0; r < GRID_SIZE; r++) {
+      for (let c = 0; c < GRID_SIZE; c++) {
+        if (tileAt(r, c) !== "void") continue;
+        drawOctagonPath(ctx, ORIGIN_X + c * CELL + CELL / 2, ORIGIN_Y + r * CELL + CELL / 2, CELL / 2 + 0.4, OCT_CUT);
+        ctx.fill();
+      }
+    }
     for (let hr = 0; hr <= GRID_SIZE; hr++) {
       for (let hc = 0; hc <= GRID_SIZE; hc++) {
-        ctx.drawImage(isHalfSpaceVoid(hr, hc) ? sprites.voidHalf : sprites.half, ORIGIN_X + hc * CELL - HALF_DIAM / 2, ORIGIN_Y + hr * CELL - HALF_DIAM / 2);
+        if (!isHalfSpaceVoid(hr, hc)) continue;
+        const hx = ORIGIN_X + hc * CELL;
+        const hy = ORIGIN_Y + hr * CELL;
+        const r = HALF_DIAM / 2 + 0.4;
+        ctx.beginPath();
+        ctx.moveTo(hx, hy - r);
+        ctx.lineTo(hx + r, hy);
+        ctx.lineTo(hx, hy + r);
+        ctx.lineTo(hx - r, hy);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+
+    for (let hr = 0; hr <= GRID_SIZE; hr++) {
+      for (let hc = 0; hc <= GRID_SIZE; hc++) {
+        if (!isHalfSpaceVoid(hr, hc)) {
+          ctx.drawImage(sprites.half, ORIGIN_X + hc * CELL - HALF_DIAM / 2, ORIGIN_Y + hr * CELL - HALF_DIAM / 2);
+        }
       }
     }
 
     for (let r = 0; r < GRID_SIZE; r++) {
       for (let c = 0; c < GRID_SIZE; c++) {
         const tType = tileAt(r, c);
+        if (tType === "void") continue;
         const crumbling = state.crumbleTimers.has(tileKey(r, c));
         const tileSp = crumbling && tType === "cracked"
           ? sprites.crackedCrumbling
@@ -7220,20 +7440,20 @@
       state.crumbleTimers.forEach((entry) => {
         const cx = ORIGIN_X + entry.col * CELL + CELL / 2;
         const cy = ORIGIN_Y + entry.row * CELL + CELL / 2;
-        drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.4, 7.8);
-        ctx.lineWidth = 1.4;
+        drawOctagonPath(ctx, cx, cy, CELL / 2 - 2.0, OCT_CUT - 0.5);
+        ctx.lineWidth = 2.0;
         ctx.strokeStyle = entry.roundsLeft === 1
           ? `rgba(255, 78, 92, ${cPulse.toFixed(2)})`
           : `rgba(255, 196, 64, ${cPulse.toFixed(2)})`;
         ctx.stroke();
 
         ctx.save();
-        ctx.font = "bold 7px ui-monospace, SFMono-Regular, Consolas, monospace";
+        ctx.font = "bold 9.5px ui-monospace, SFMono-Regular, Consolas, monospace";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        const bx = cx, by = ORIGIN_Y + entry.row * CELL + 26.5;
+        const bx = cx, by = ORIGIN_Y + entry.row * CELL + CELL - 7.5;
         ctx.fillStyle = "rgba(8, 8, 12, 0.88)";
-        ctx.fillRect(bx - 7, by - 4, 14, 7.5);
+        ctx.fillRect(bx - 10, by - 5.5, 20, 10.5);
         ctx.fillStyle = entry.roundsLeft === 1 ? "#ff6b7a" : "#ffd570";
         ctx.fillText(`${entry.roundsLeft}R`, bx, by);
         ctx.restore();
@@ -7246,10 +7466,10 @@
         for (let c = 0; c < GRID_SIZE; c++) {
           const cx = ORIGIN_X + c * CELL + CELL / 2;
           const cy = ORIGIN_Y + r * CELL + CELL / 2;
-          drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.2, 7.8);
+          drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.8, OCT_CUT - 0.4);
           ctx.fillStyle = "rgba(255, 213, 112, 0.14)";
           ctx.fill();
-          ctx.lineWidth = 1.1;
+          ctx.lineWidth = 1.6;
           ctx.strokeStyle = "rgba(255, 213, 112, 0.72)";
           ctx.stroke();
         }
@@ -7257,20 +7477,20 @@
       if (state.hoveredTile) {
         const cx = ORIGIN_X + state.hoveredTile.col * CELL + CELL / 2;
         const cy = ORIGIN_Y + state.hoveredTile.row * CELL + CELL / 2;
-        drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.0, 7.8);
+        drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.5, OCT_CUT - 0.4);
         ctx.fillStyle = "rgba(255, 224, 112, 0.34)";
         ctx.fill();
-        ctx.lineWidth = 1.8;
+        ctx.lineWidth = 2.4;
         ctx.strokeStyle = "#ffe070";
         ctx.stroke();
       }
     } else if (state.mapEditorOpen && !isAnyModalOpen() && state.hoveredTile) {
       const cx = ORIGIN_X + state.hoveredTile.col * CELL + CELL / 2;
       const cy = ORIGIN_Y + state.hoveredTile.row * CELL + CELL / 2;
-      drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.0, 7.8);
+      drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.5, OCT_CUT - 0.4);
       ctx.fillStyle = "rgba(255, 213, 112, 0.22)";
       ctx.fill();
-      ctx.lineWidth = 1.8;
+      ctx.lineWidth = 2.4;
       ctx.strokeStyle = "#ffe070";
       ctx.stroke();
     } else if (state.quickStepActive && !state.busy && !state.winnerId) {
@@ -7278,10 +7498,10 @@
       getCardinalNeighbors(au.row, au.col).forEach((n) => {
         const cx = ORIGIN_X + n.col * CELL + CELL / 2;
         const cy = ORIGIN_Y + n.row * CELL + CELL / 2;
-        drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.2, 7.8);
+        drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.8, OCT_CUT - 0.4);
         ctx.fillStyle = "rgba(34, 211, 238, 0.24)";
         ctx.fill();
-        ctx.lineWidth = 1.6;
+        ctx.lineWidth = 2.2;
         ctx.strokeStyle = "#67e8f9";
         ctx.stroke();
       });
@@ -7295,10 +7515,10 @@
         const ocx = ORIGIN_X + o.col * CELL + CELL / 2;
         const ocy = ORIGIN_Y + o.row * CELL + CELL / 2;
         const isHov = state.hoveredTile && state.hoveredTile.row === o.row && state.hoveredTile.col === o.col;
-        drawOctagonPath(ctx, ocx, ocy, CELL / 2 - 1.1, 7.8);
+        drawOctagonPath(ctx, ocx, ocy, CELL / 2 - 1.6, OCT_CUT - 0.4);
         ctx.fillStyle = isHov ? "rgba(251, 146, 60, 0.45)" : `rgba(251, 146, 60, ${(0.22 * pulse).toFixed(2)})`;
         ctx.fill();
-        ctx.lineWidth = isHov ? 2.0 : 1.4;
+        ctx.lineWidth = isHov ? 2.8 : 2.0;
         ctx.strokeStyle = isHov ? "#fff7ed" : "#fb923c";
         ctx.stroke();
         if (isHov) {
@@ -7307,8 +7527,8 @@
           ctx.moveTo(tcx, tcy);
           ctx.lineTo(ocx, ocy);
           ctx.strokeStyle = "#fed7aa";
-          ctx.lineWidth = 2.0;
-          ctx.setLineDash([2.5, 2]);
+          ctx.lineWidth = 2.8;
+          ctx.setLineDash([4, 3]);
           ctx.stroke();
           ctx.restore();
         }
@@ -7328,15 +7548,15 @@
         ctx.moveTo(ucx, ucy);
         ctx.lineTo(mcx, mcy);
         ctx.strokeStyle = isHov ? "#ffe070" : `rgba(110, 185, 255, ${pulse.toFixed(2)})`;
-        ctx.lineWidth = isHov ? 2.4 : 1.7;
-        ctx.setLineDash([2.5, 2]);
+        ctx.lineWidth = isHov ? 3.2 : 2.4;
+        ctx.setLineDash([4, 3]);
         ctx.stroke();
         ctx.restore();
 
-        drawOctagonPath(ctx, mcx, mcy, CELL / 2 - 1.0, 7.8);
+        drawOctagonPath(ctx, mcx, mcy, CELL / 2 - 1.5, OCT_CUT - 0.4);
         ctx.fillStyle = isHov ? "rgba(255, 224, 112, 0.36)" : `rgba(255, 95, 130, ${(0.22 * pulse).toFixed(2)})`;
         ctx.fill();
-        ctx.lineWidth = isHov ? 2.0 : 1.5;
+        ctx.lineWidth = isHov ? 2.8 : 2.2;
         ctx.strokeStyle = isHov ? "#ffe070" : "#ff6b8b";
         ctx.stroke();
       });
@@ -7344,10 +7564,10 @@
       state.reachable.forEach((entry) => {
         const cx = ORIGIN_X + entry.col * CELL + CELL / 2;
         const cy = ORIGIN_Y + entry.row * CELL + CELL / 2;
-        drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.2, 7.8);
+        drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.8, OCT_CUT - 0.4);
         ctx.fillStyle = isP2 ? "rgba(255, 68, 88, 0.18)" : "rgba(56, 255, 138, 0.16)";
         ctx.fill();
-        ctx.lineWidth = 1.1;
+        ctx.lineWidth = 1.6;
         ctx.strokeStyle = isP2 ? "rgba(255, 96, 114, 0.75)" : "rgba(74, 255, 148, 0.72)";
         ctx.stroke();
       });
@@ -7361,10 +7581,10 @@
       const cy = ORIGIN_Y + state.hoveredTile.row * CELL + CELL / 2;
 
       if (entry) {
-        drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.0, 7.8);
+        drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.5, OCT_CUT - 0.4);
         ctx.fillStyle = "rgba(255, 224, 112, 0.24)";
         ctx.fill();
-        ctx.lineWidth = 1.6;
+        ctx.lineWidth = 2.4;
         ctx.strokeStyle = "#ffe070";
         ctx.stroke();
 
@@ -7375,10 +7595,10 @@
           ctx.save();
           ctx.beginPath();
           ctx.moveTo(cx, cy);
-          ctx.lineTo(ORIGIN_X + nearMag.col * CELL + 16, ORIGIN_Y + nearMag.row * CELL + 16);
+          ctx.lineTo(ORIGIN_X + nearMag.col * CELL + CELL / 2, ORIGIN_Y + nearMag.row * CELL + CELL / 2);
           ctx.strokeStyle = "rgba(255, 110, 140, 0.85)";
-          ctx.lineWidth = 1.5;
-          ctx.setLineDash([2, 2]);
+          ctx.lineWidth = 2.2;
+          ctx.setLineDash([3, 3]);
           ctx.stroke();
           ctx.restore();
         });
@@ -7396,27 +7616,27 @@
             ctx.save();
             ctx.beginPath();
             ctx.moveTo(cx, cy);
-            ctx.lineTo(ORIGIN_X + sc * CELL + 16, ORIGIN_Y + sr * CELL + 16);
+            ctx.lineTo(ORIGIN_X + sc * CELL + CELL / 2, ORIGIN_Y + sr * CELL + CELL / 2);
             ctx.strokeStyle = "rgba(125, 226, 255, 0.9)";
-            ctx.lineWidth = 1.6;
-            ctx.setLineDash([2.5, 2]);
+            ctx.lineWidth = 2.4;
+            ctx.setLineDash([4, 3]);
             ctx.stroke();
             ctx.restore();
           }
         }
 
         const costText = `${formatMp(entry.costHalf)}`;
-        ctx.font = "bold 8px ui-monospace, SFMono-Regular, Consolas, monospace";
-        const tw = ctx.measureText(costText).width + 6;
+        ctx.font = "bold 11px ui-monospace, SFMono-Regular, Consolas, monospace";
+        const tw = ctx.measureText(costText).width + 8;
         ctx.fillStyle = "rgba(10, 10, 12, 0.9)";
-        ctx.fillRect(cx - tw / 2, cy - 13.5, tw, 9.5);
+        ctx.fillRect(cx - tw / 2, cy - 19, tw, 13);
         ctx.fillStyle = "#ffe08a";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(costText, cx, cy - 8.5);
+        ctx.fillText(costText, cx, cy - 12.5);
       } else if (tileAt(state.hoveredTile.row, state.hoveredTile.col) !== "void") {
-        drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.0, 7.8);
-        ctx.lineWidth = 1.1;
+        drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.5, OCT_CUT - 0.4);
+        ctx.lineWidth = 1.6;
         ctx.strokeStyle = isP2 ? "rgba(255, 200, 206, 0.48)" : "rgba(220, 255, 232, 0.45)";
         ctx.stroke();
       }
@@ -7427,8 +7647,8 @@
       const sb = state.shotBeam;
       const frac = 1 - sb.framesLeft / sb.maxFrames;
       const alpha = Math.max(0, sb.framesLeft / sb.maxFrames);
-      const x0 = ORIGIN_X + sb.fromCol * CELL + 16, y0 = ORIGIN_Y + sb.fromRow * CELL + 16;
-      const x1 = ORIGIN_X + sb.toCol * CELL + 16, y1 = ORIGIN_Y + sb.toRow * CELL + 16;
+      const x0 = ORIGIN_X + sb.fromCol * CELL + CELL / 2, y0 = ORIGIN_Y + sb.fromRow * CELL + CELL / 2;
+      const x1 = ORIGIN_X + sb.toCol * CELL + CELL / 2, y1 = ORIGIN_Y + sb.toRow * CELL + CELL / 2;
       const cx = x0 + (x1 - x0) * Math.min(1, frac * 1.65);
       const cy = y0 + (y1 - y0) * Math.min(1, frac * 1.65);
       ctx.save();
@@ -7437,11 +7657,11 @@
       ctx.moveTo(x0, y0);
       ctx.lineTo(cx, cy);
       ctx.strokeStyle = sb.color || "#fb923c";
-      ctx.lineWidth = 3.2;
+      ctx.lineWidth = 4.4;
       ctx.lineCap = "round";
       ctx.stroke();
       ctx.beginPath();
-      ctx.arc(cx, cy, 3.6, 0, Math.PI * 2);
+      ctx.arc(cx, cy, 5.0, 0, Math.PI * 2);
       ctx.fillStyle = "#ffffff";
       ctx.fill();
       ctx.restore();
@@ -7455,14 +7675,14 @@
       const pulse = 0.65 + 0.35 * Math.sin(state.tick * 0.45);
       ctx.save();
       ctx.beginPath();
-      ctx.moveTo(ORIGIN_X + b.fromCol * CELL + 16, ORIGIN_Y + b.fromRow * CELL + 16);
-      ctx.lineTo(ORIGIN_X + b.toCol * CELL + 16, ORIGIN_Y + b.toRow * CELL + 16);
+      ctx.moveTo(ORIGIN_X + b.fromCol * CELL + CELL / 2, ORIGIN_Y + b.fromRow * CELL + CELL / 2);
+      ctx.lineTo(ORIGIN_X + b.toCol * CELL + CELL / 2, ORIGIN_Y + b.toRow * CELL + CELL / 2);
       ctx.strokeStyle = `rgba(110, 175, 255, ${pulse})`;
-      ctx.lineWidth = 3.2;
+      ctx.lineWidth = 4.4;
       ctx.stroke();
       ctx.strokeStyle = `rgba(255, 95, 110, ${pulse})`;
-      ctx.lineWidth = 1.4;
-      ctx.setLineDash([3, 2]);
+      ctx.lineWidth = 2.0;
+      ctx.setLineDash([4.5, 3]);
       ctx.stroke();
       ctx.restore();
     }
@@ -7472,13 +7692,13 @@
       [["p1", "#8affb8"], ["p2", "#ffa3ad"]].forEach(([uid, col]) => {
         const sp = state.spawns[uid];
         const sx = ORIGIN_X + sp.col * CELL + CELL / 2;
-        const sy = ORIGIN_Y + sp.row * CELL + 5.5;
+        const sy = ORIGIN_Y + sp.row * CELL + 8.0;
         ctx.save();
-        ctx.font = "bold 6.5px ui-monospace, SFMono-Regular, Consolas, monospace";
+        ctx.font = "bold 9px ui-monospace, SFMono-Regular, Consolas, monospace";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillStyle = "rgba(6, 8, 10, 0.85)";
-        ctx.fillRect(sx - 6.5, sy - 3.8, 13, 7.4);
+        ctx.fillRect(sx - 9, sy - 5, 18, 10);
         ctx.fillStyle = col;
         ctx.fillText(uid === "p1" ? "S1" : "S2", sx, sy);
         ctx.restore();
@@ -7491,8 +7711,8 @@
       ["p1", "p2"].forEach((uid) => {
         const pos = getUnitDrawPos(uid);
         ctx.beginPath();
-        ctx.arc(pos.x + 16, pos.y + 16, pos.shared ? 9.8 : 11.4, 0, Math.PI * 2);
-        ctx.lineWidth = 1.9;
+        ctx.arc(pos.x + CELL / 2, pos.y + CELL / 2, pos.shared ? 11.5 : 13.8, 0, Math.PI * 2);
+        ctx.lineWidth = 2.4;
         ctx.strokeStyle = `rgba(255, 224, 112, ${pulse.toFixed(2)})`;
         ctx.stroke();
       });
@@ -7500,8 +7720,8 @@
       const activePos = getUnitDrawPos(state.activeSide);
       const pulse = 0.55 + 0.35 * Math.sin(state.tick * 0.12);
       ctx.beginPath();
-      ctx.arc(activePos.x + 16, activePos.y + 16, activePos.shared ? 9.4 : 11.0, 0, Math.PI * 2);
-      ctx.lineWidth = 1.4;
+      ctx.arc(activePos.x + CELL / 2, activePos.y + CELL / 2, activePos.shared ? 11.0 : 13.2, 0, Math.PI * 2);
+      ctx.lineWidth = 2.0;
       ctx.strokeStyle = isP2 ? `rgba(255, 100, 118, ${pulse})` : `rgba(74, 255, 148, ${pulse})`;
       ctx.stroke();
     }
@@ -7515,7 +7735,7 @@
       ctx.save();
       ctx.fillStyle = "rgba(0, 0, 0, 0.42)";
       ctx.beginPath();
-      ctx.ellipse(pos.x + 16, pos.y + 24.5, 7.6, 2.8, 0, 0, Math.PI * 2);
+      ctx.ellipse(pos.x + CELL / 2, pos.y + CELL / 2 + 9.5, 9.0, 3.2, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
 
@@ -7523,10 +7743,10 @@
         const shPulse = 0.65 + 0.3 * Math.sin(state.tick * 0.14);
         ctx.save();
         ctx.beginPath();
-        ctx.arc(pos.x + 16, pos.y + 16, pos.shared ? 9.2 : 10.6, 0, Math.PI * 2);
+        ctx.arc(pos.x + CELL / 2, pos.y + CELL / 2, pos.shared ? 11.0 : 12.8, 0, Math.PI * 2);
         ctx.fillStyle = `rgba(148, 163, 184, ${(0.22 * shPulse).toFixed(2)})`;
         ctx.fill();
-        ctx.lineWidth = 1.6;
+        ctx.lineWidth = 2.0;
         ctx.strokeStyle = `rgba(226, 232, 240, ${shPulse.toFixed(2)})`;
         ctx.stroke();
         ctx.restore();
@@ -7539,24 +7759,24 @@
     ctx.drawImage(sprites.p1HelmetFrames[hIdx1], Math.round(p1Pos.x), Math.round(p1Pos.y));
 
     if (p1Pos.shared) {
-      const seamX = (p1Pos.x + p2Pos.x) * 0.5 + 16;
-      const seamY = p1Pos.y + 16;
+      const seamX = (p1Pos.x + p2Pos.x) * 0.5 + CELL / 2;
+      const seamY = p1Pos.y + CELL / 2;
       const sparkStep = state.animate ? Math.floor(state.tick / 5) : 0;
-      drawClashSparks(ctx, seamX, seamY, 1.05, P1_PAL_KEY, P2_PAL_KEY, sparkStep);
+      drawClashSparks(ctx, seamX, seamY, 1.35, P1_PAL_KEY, P2_PAL_KEY, sparkStep);
     }
 
     // Strike / Counter / Dodge / Block VFX
     if (state.hitFx) {
       const fx = state.hitFx;
       const prog = 1 - fx.framesLeft / fx.maxFrames;
-      const cx = ORIGIN_X + fx.col * CELL + 16;
-      const cy = ORIGIN_Y + fx.row * CELL + 16;
+      const cx = ORIGIN_X + fx.col * CELL + CELL / 2;
+      const cy = ORIGIN_Y + fx.row * CELL + CELL / 2;
 
       if (prog < 0.45) {
         const a = 1 - prog / 0.45;
         ctx.save();
         ctx.beginPath();
-        ctx.arc(cx, cy, 4 + prog * 26, 0, Math.PI * 2);
+        ctx.arc(cx, cy, 6 + prog * 34, 0, Math.PI * 2);
         const fillCol = fx.fxType === "counter"
           ? `rgba(74, 255, 170, ${(0.55 * a).toFixed(2)})`
           : fx.fxType === "dodge"
@@ -7582,20 +7802,20 @@
         ctx.fillStyle = fillCol;
         ctx.fill();
         ctx.strokeStyle = strokeCol;
-        ctx.lineWidth = 1.8;
+        ctx.lineWidth = 2.4;
         ctx.stroke();
         ctx.restore();
       }
 
-      const floatY = cy - 8 - prog * 14;
+      const floatY = cy - 12 - prog * 20;
       const textAlpha = prog > 0.7 ? Math.max(0, 1 - (prog - 0.7) / 0.3) : 1;
       const label = fx.text || `-${fx.dmg}`;
       ctx.save();
-      ctx.font = "bold 9px ui-monospace, SFMono-Regular, Consolas, monospace";
+      ctx.font = "bold 12.5px ui-monospace, SFMono-Regular, Consolas, monospace";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillStyle = `rgba(10, 6, 0, ${(0.9 * textAlpha).toFixed(2)})`;
-      ctx.fillText(label, cx + 0.8, floatY + 0.8);
+      ctx.fillText(label, cx + 1.1, floatY + 1.1);
       ctx.fillStyle = fx.fxType === "counter"
         ? `rgba(120, 255, 196, ${textAlpha.toFixed(2)})`
         : fx.fxType === "dodge"
@@ -7622,7 +7842,7 @@
     const sx = clientX - rect.left;
     const sy = clientY - rect.top;
     if (state.viewMode !== "2d" && lastProj3D) {
-      const { wx, wy } = lastProj3D.unproject(sx, sy, 10.5);
+      const { wx, wy } = lastProj3D.unproject(sx, sy, 15.75);
       return { bx: wx + (GRID_SIZE * CELL) / 2, by: wy + (GRID_SIZE * CELL) / 2, sx, sy };
     }
     return {
@@ -7639,7 +7859,7 @@
     if (row < 0 || row >= GRID_SIZE || col < 0 || col >= GRID_SIZE) return null;
     const lx = bx - col * CELL;
     const ly = by - row * CELL;
-    return Math.abs(lx - 16) + Math.abs(ly - 16) <= 23.5 ? { row, col, lx, ly } : null;
+    return Math.abs(lx - CELL / 2) + Math.abs(ly - CELL / 2) <= 35.5 ? { row, col, lx, ly } : null;
   }
 
   function hitTestUnitIcon(bx, by, sx, sy) {
@@ -7658,9 +7878,9 @@
     let bestDist = Infinity;
     ["p1", "p2"].forEach((uid) => {
       const pos = getUnitDrawPos(uid);
-      const cx = pos.x - ORIGIN_X + 16;
-      const cy = pos.y - ORIGIN_Y + 16;
-      const radius = pos.shared ? 8.0 : 9.5;
+      const cx = pos.x - ORIGIN_X + CELL / 2;
+      const cy = pos.y - ORIGIN_Y + CELL / 2;
+      const radius = pos.shared ? 11.5 : 14.0;
       const d = Math.hypot(bx - cx, by - cy);
       if (d <= radius && d < bestDist) {
         bestDist = d;
@@ -7675,7 +7895,7 @@
     const hr = Math.round(by / CELL);
     if (hr < 0 || hr > GRID_SIZE || hc < 0 || hc > GRID_SIZE) return null;
     const dist = Math.abs(bx - hc * CELL) + Math.abs(by - hr * CELL);
-    if (dist <= 8.2) {
+    if (dist <= HALF_DIAM / 2 + 0.5) {
       return { hr, hc, isVoid: isHalfSpaceVoid(hr, hc) };
     }
     return null;
@@ -7702,14 +7922,14 @@
     const baseBg = getTileSprite("concrete", ZERO_IDX);
 
     if (key === "half") {
-      const pad = el.width * 0.16;
+      const pad = el.width * 0.14;
       sctx.drawImage(sprites.half, pad, pad, el.width - pad * 2, el.height - pad * 2);
     } else if (key === "p1") {
       sctx.drawImage(baseBg, 0, 0, el.width, el.height);
-      sctx.drawImage(sprites.p1, 0, 0, el.width, el.height);
+      sctx.drawImage(sprites.p1, 10, 10, 28, 28, 2, 2, el.width - 4, el.height - 4);
     } else if (key === "p2") {
       sctx.drawImage(baseBg, 0, 0, el.width, el.height);
-      sctx.drawImage(sprites.p2, 0, 0, el.width, el.height);
+      sctx.drawImage(sprites.p2, 10, 10, 28, 28, 2, 2, el.width - 4, el.height - 4);
     } else {
       sctx.drawImage(getTileSprite(key, ZERO_IDX), 0, 0, el.width, el.height);
     }
@@ -8082,11 +8302,11 @@
       sctx.clearRect(0, 0, swEl.width, swEl.height);
       sctx.drawImage(getTileSprite(tType, ZERO_IDX), 0, 0, swEl.width, swEl.height);
       if (occ.length === 2) {
-        sctx.drawImage(sprites.p1, -swEl.width * 0.24, 0, swEl.width, swEl.height);
-        sctx.drawImage(sprites.p2, swEl.width * 0.24, 0, swEl.width, swEl.height);
+        sctx.drawImage(sprites.p1, 12, 12, 24, 24, -swEl.width * 0.14, 3, swEl.width * 0.72, swEl.height * 0.72);
+        sctx.drawImage(sprites.p2, 12, 12, 24, 24, swEl.width * 0.42, 3, swEl.width * 0.72, swEl.height * 0.72);
         drawClashSparks(sctx, swEl.width * 0.5, swEl.height * 0.5, Math.max(1.5, swEl.width / 24), P1_PAL_KEY, P2_PAL_KEY, 0);
       } else if (occ.length === 1) {
-        sctx.drawImage(occ[0].id === "p1" ? sprites.p1 : sprites.p2, 0, 0, swEl.width, swEl.height);
+        sctx.drawImage(occ[0].id === "p1" ? sprites.p1 : sprites.p2, 10, 10, 28, 28, 2, 2, swEl.width - 4, swEl.height - 4);
       }
     }
 
