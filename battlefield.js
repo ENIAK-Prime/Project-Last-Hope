@@ -1200,6 +1200,7 @@
     inspectedTile: { row: 1, col: 0 },
     touchPendingMove: null, // { row, col } for 2-tap move confirmation on touch devices only
     touchEntityTooltipId: null, // unitId toggled open via tap on touch devices
+    mobileSpacePopup: null, // { row, col } currently shown in mobile single-tap space readout popup
     reachable: new Map(),
     activePathAnim: null,
     magnetBeam: null,
@@ -1224,7 +1225,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v90";
+  const BUILD_VERSION = "v91";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
@@ -1300,6 +1301,7 @@
   const gameScreenEl = document.getElementById("game-screen");
   const tooltipEl = document.getElementById("entity-tooltip");
   const cursorTooltipEl = document.getElementById("cursor-tooltip");
+  const mobileSpacePopupEl = document.getElementById("mobile-space-popup");
   const deckOverlayEl = document.getElementById("deck-overlay");
   const reactOverlayEl = document.getElementById("react-overlay");
   const reactModalEl = document.getElementById("react-modal");
@@ -4426,9 +4428,11 @@
     const endingUnit = state.units[endingId];
     if (!forceEnd && mustDownloadToEndTurn(endingUnit)) return;
     if (!forceEnd && isGuest()) {
+      hideMobileSpacePopup(false);
       sendGuestAction("END_TURN", {});
       return;
     }
+    hideMobileSpacePopup(false);
     markMatchStarted();
 
     // Lock in any staged card downloads now that the turn is ending
@@ -6281,6 +6285,7 @@
       phase: "choose"
     };
     hideEntityTooltip();
+    hideMobileSpacePopup(false);
     renderPendingAttackModal();
     refreshReachable();
     syncUI();
@@ -8436,6 +8441,7 @@
     state.modalMode = mode;
     hideEntityTooltip();
     hideCursorTooltip();
+    hideMobileSpacePopup(false);
     hideModalCardInspect();
     renderCardModal();
     deckOverlayEl.classList.add("open");
@@ -9733,6 +9739,7 @@
     exitAdminBoardModes();
     state.statsEditorUnitId = unitId;
     hideEntityTooltip();
+    hideMobileSpacePopup(false);
     hideCursorTooltip();
     renderStatsModal();
     statsOverlayEl.classList.add("open");
@@ -10601,6 +10608,7 @@
     closeStatsModal();
     hideEntityTooltip();
     hideCursorTooltip();
+    hideMobileSpacePopup(false);
     const p1Name = isOnline() ? net.playerNames.p1 : "Player 1";
     const p2Name = isOnline() ? net.playerNames.p2 : "Player 2";
     const p1Class = isOnline() ? (net.playerClasses.p1 || "memory") : (state.selectedClasses.p1 || "tester");
@@ -11091,18 +11099,20 @@
       }
     }
 
-    // Crumbling countdown badges (2R / 1R)
-    state.crumbleTimers.forEach((entry) => {
-      const p = proj.project(tileWx(entry.col), tileWy(entry.row) + 13.5, tileHeight3D(tileAt(entry.row, entry.col)) + 2.0);
-      ctx.save();
-      ctx.font = "bold 10px ui-monospace, SFMono-Regular, Consolas, monospace";
-      ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillStyle = "rgba(8, 8, 12, 0.88)";
-      ctx.fillRect(p.x - 11, p.y - 7, 22, 13);
-      ctx.fillStyle = entry.roundsLeft === 1 ? "#ff6b7a" : "#ffd570";
-      ctx.fillText(`${entry.roundsLeft}R`, p.x, p.y);
-      ctx.restore();
-    });
+    // Crumbling countdown badges (2R / 1R) — hidden on mobile (shown in tap space readout popup)
+    if (!isMobileViewport()) {
+      state.crumbleTimers.forEach((entry) => {
+        const p = proj.project(tileWx(entry.col), tileWy(entry.row) + 13.5, tileHeight3D(tileAt(entry.row, entry.col)) + 2.0);
+        ctx.save();
+        ctx.font = "bold 10px ui-monospace, SFMono-Regular, Consolas, monospace";
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillStyle = "rgba(8, 8, 12, 0.88)";
+        ctx.fillRect(p.x - 11, p.y - 7, 22, 13);
+        ctx.fillStyle = entry.roundsLeft === 1 ? "#ff6b7a" : "#ffd570";
+        ctx.fillText(`${entry.roundsLeft}R`, p.x, p.y);
+        ctx.restore();
+      });
+    }
 
     // Magnet Choice beams
     if (state.magnetChoice) {
@@ -11305,24 +11315,26 @@
       fillPoly3D([tNW, tNE, tSE, tSW], null, edgeStroke, 1.1);
       ctx.restore();
 
-      // Compact HP pill hovering right above the Tile Stone (lift slightly higher if sharing Fog space with a unit)
-      const sharedWithUnit = intangible && unitsAt(obj.row, obj.col).length > 0;
-      const hpAnchor = proj.project(wx, wy, z1 + (sharedWithUnit ? 12.5 : 3.5));
-      const hpStr = intangible ? `INTANG · ${obj.hp}` : `${obj.hp} HP`;
-      ctx.save();
-      ctx.font = "bold 9px ui-monospace, SFMono-Regular, Consolas, monospace";
-      ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      const bw = Math.max(36, hpStr.length * 6.0 + 10);
-      ctx.fillStyle = intangible ? "rgba(7, 16, 28, 0.78)" : "rgba(7, 10, 15, 0.86)";
-      ctx.fillRect(hpAnchor.x - bw / 2, hpAnchor.y - 7, bw, 13);
-      ctx.strokeStyle = intangible
-        ? "rgba(186, 230, 253, 0.85)"
-        : obj.reinforcedBonus ? "rgba(251, 191, 36, 0.8)" : "rgba(148, 163, 184, 0.72)";
-      ctx.lineWidth = 1;
-      ctx.strokeRect(hpAnchor.x - bw / 2, hpAnchor.y - 7, bw, 13);
-      ctx.fillStyle = intangible ? "#bae6fd" : isDmg ? "#fca5a5" : obj.reinforcedBonus ? "#fde68a" : "#e2e8f0";
-      ctx.fillText(hpStr, hpAnchor.x, hpAnchor.y);
-      ctx.restore();
+      // Compact HP & Status pill hovering right above the Tile Stone (hidden on mobile; shown in tap space readout popup)
+      if (!isMobileViewport()) {
+        const sharedWithUnit = intangible && unitsAt(obj.row, obj.col).length > 0;
+        const hpAnchor = proj.project(wx, wy, z1 + (sharedWithUnit ? 12.5 : 3.5));
+        const hpStr = intangible ? `INTANG · ${obj.hp}` : `${obj.hp} HP`;
+        ctx.save();
+        ctx.font = "bold 9px ui-monospace, SFMono-Regular, Consolas, monospace";
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        const bw = Math.max(36, hpStr.length * 6.0 + 10);
+        ctx.fillStyle = intangible ? "rgba(7, 16, 28, 0.78)" : "rgba(7, 10, 15, 0.86)";
+        ctx.fillRect(hpAnchor.x - bw / 2, hpAnchor.y - 7, bw, 13);
+        ctx.strokeStyle = intangible
+          ? "rgba(186, 230, 253, 0.85)"
+          : obj.reinforcedBonus ? "rgba(251, 191, 36, 0.8)" : "rgba(148, 163, 184, 0.72)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(hpAnchor.x - bw / 2, hpAnchor.y - 7, bw, 13);
+        ctx.fillStyle = intangible ? "#bae6fd" : isDmg ? "#fca5a5" : obj.reinforcedBonus ? "#fde68a" : "#e2e8f0";
+        ctx.fillText(hpStr, hpAnchor.x, hpAnchor.y);
+        ctx.restore();
+      }
     }
 
     // Build depth-sorted draw queue combining Tile Stones and Cyber-Fighters!
@@ -11744,16 +11756,18 @@
           : `rgba(255, 196, 64, ${cPulse.toFixed(2)})`;
         ctx.stroke();
 
-        ctx.save();
-        ctx.font = "bold 9.5px ui-monospace, SFMono-Regular, Consolas, monospace";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        const bx = cx, by = ORIGIN_Y + entry.row * CELL + CELL - 7.5;
-        ctx.fillStyle = "rgba(8, 8, 12, 0.88)";
-        ctx.fillRect(bx - 10, by - 5.5, 20, 10.5);
-        ctx.fillStyle = entry.roundsLeft === 1 ? "#ff6b7a" : "#ffd570";
-        ctx.fillText(`${entry.roundsLeft}R`, bx, by);
-        ctx.restore();
+        if (!isMobileViewport()) {
+          ctx.save();
+          ctx.font = "bold 9.5px ui-monospace, SFMono-Regular, Consolas, monospace";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          const bx = cx, by = ORIGIN_Y + entry.row * CELL + CELL - 7.5;
+          ctx.fillStyle = "rgba(8, 8, 12, 0.88)";
+          ctx.fillRect(bx - 10, by - 5.5, 20, 10.5);
+          ctx.fillStyle = entry.roundsLeft === 1 ? "#ff6b7a" : "#ffd570";
+          ctx.fillText(`${entry.roundsLeft}R`, bx, by);
+          ctx.restore();
+        }
       });
     }
 
@@ -12159,17 +12173,19 @@
       }
       ctx.restore();
 
-      // Compact HP readout along bottom of stone
-      const cx = ox + TILE_STONE_SZ / 2;
-      const by = oy + TILE_STONE_SZ - 4;
-      ctx.save();
-      ctx.font = "bold 7px ui-monospace, SFMono-Regular, Consolas, monospace";
-      ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillStyle = intangible ? "rgba(7, 16, 28, 0.78)" : "rgba(6, 9, 14, 0.86)";
-      ctx.fillRect(cx - 12, by - 4.5, 24, 9);
-      ctx.fillStyle = intangible ? "#bae6fd" : isDmg ? "#fca5a5" : obj.reinforcedBonus ? "#fde68a" : "#e2e8f0";
-      ctx.fillText(String(obj.hp), cx, by);
-      ctx.restore();
+      // Compact HP readout along bottom of stone (hidden on mobile; shown in tap space readout popup)
+      if (!isMobileViewport()) {
+        const cx = ox + TILE_STONE_SZ / 2;
+        const by = oy + TILE_STONE_SZ - 4;
+        ctx.save();
+        ctx.font = "bold 7px ui-monospace, SFMono-Regular, Consolas, monospace";
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillStyle = intangible ? "rgba(7, 16, 28, 0.78)" : "rgba(6, 9, 14, 0.86)";
+        ctx.fillRect(cx - 12, by - 4.5, 24, 9);
+        ctx.fillStyle = intangible ? "#bae6fd" : isDmg ? "#fca5a5" : obj.reinforcedBonus ? "#fde68a" : "#e2e8f0";
+        ctx.fillText(String(obj.hp), cx, by);
+        ctx.restore();
+      }
     });
 
     // Draw P1 & P2 Full-Size Front-Facing Helmet Icons (clash head-to-head with sparks when sharing a space!)
@@ -12994,6 +13010,130 @@
     tooltipEl.setAttribute("aria-hidden", "true");
   }
 
+  function hideMobileSpacePopup(clearPendingMove = false) {
+    state.mobileSpacePopup = null;
+    if (clearPendingMove) {
+      state.touchPendingMove = null;
+      state.hoveredTile = null;
+    }
+    if (!mobileSpacePopupEl) return;
+    mobileSpacePopupEl.classList.remove("visible");
+    mobileSpacePopupEl.setAttribute("aria-hidden", "true");
+    mobileSpacePopupEl.innerHTML = "";
+  }
+
+  function showMobileSpacePopup(row, col, tapClientY = null) {
+    if (!mobileSpacePopupEl) return;
+    hideEntityTooltip();
+    hideCursorTooltip();
+    state.mobileSpacePopup = { row, col };
+
+    const k = tileKey(row, col);
+    const tType = tileAt(row, col);
+    const tMeta = TILE_META[tType] || TILE_META.concrete;
+    const tDesc = TILE_DESCRIPTIONS[tType] || "";
+    const crEntry = state.crumbleTimers.get(k);
+    const reachEntry = state.reachable.get(k);
+    const isMovePreview = Boolean(state.touchPendingMove && state.touchPendingMove.row === row && state.touchPendingMove.col === col && reachEntry);
+
+    const obj = objectAt(row, col);
+    const charsHere = unitsAt(row, col);
+
+    const sections = [];
+    if (crEntry) {
+      sections.push(`<div class="msp-badges"><span class="msp-badge ${crEntry.roundsLeft === 1 ? "danger" : "warn"}">CRUMBLING: Collapses in ${crEntry.roundsLeft} round${crEntry.roundsLeft === 1 ? "" : "s"}</span></div>`);
+    }
+
+    if (obj) {
+      const intang = isObjectIntangible(obj);
+      const hpPct = Math.max(0, Math.min(100, (obj.hp / Math.max(1, obj.maxHp)) * 100));
+      const mimicLbl = (TILE_META[obj.mimicTile || "concrete"] && TILE_META[obj.mimicTile || "concrete"].label) || "Concrete Tile";
+      const objBadges = [];
+      objBadges.push(intang
+        ? `<span class="msp-badge fog">INTANGIBLE (Fog Space)</span>`
+        : `<span class="msp-badge warn">MASSIVE · Blocks Move &amp; LOS</span>`);
+      if (obj.reinforcedBonus) objBadges.push(`<span class="msp-badge warn">+100 Reinforced HP</span>`);
+      objBadges.push(`<span class="msp-badge">Mimics ${mimicLbl}</span>`);
+      sections.push(`
+        <div class="msp-card stone${intang ? " intangible" : ""}">
+          <div class="msp-card-top">
+            <span class="msp-card-name">${obj.name || "Tile Stone"}</span>
+            <span class="msp-card-sub">Structure</span>
+          </div>
+          <div class="msp-bar-row"><span>HP</span><strong>${obj.hp} / ${obj.maxHp}</strong></div>
+          <div class="msp-hp-bar"><div class="msp-hp-fill" style="width:${hpPct}%"></div></div>
+          <div class="msp-badges">${objBadges.join("")}</div>
+        </div>
+      `);
+    }
+
+    charsHere.forEach((u) => {
+      const cls = getUnitClass(u);
+      const hideOppClass = isOnline() && !areOnlineClassesReady() && u.id !== net.localSide;
+      const roleText = hideOppClass ? `${u.role} · ???` : `${u.role} · ${cls.name}`;
+      const hpPct = Math.max(0, Math.min(100, (u.hp / Math.max(1, u.maxHp)) * 100));
+      const effMbl = effectiveStat(u, "mbl");
+      const effDef = effectiveDefenseBuff(u);
+      const uBadges = [];
+      if (effDef > 0) {
+        uBadges.push(u.defenseBuffType === "temp_block"
+          ? `<span class="msp-badge warn">TEMP BLOCK: +${effDef} DEF (vanishes on move/atk)</span>`
+          : `<span class="msp-badge">BARRIER: +${effDef} DEF</span>`);
+      }
+      if (u.stunned) uBadges.push(`<span class="msp-badge danger">STUNNED: Next Turn Skipped</span>`);
+      if (u.mblPenalty > 0) uBadges.push(`<span class="msp-badge fog">${(u.mblPenaltySource || "OCEAN").toUpperCase()} SLOW: -1 MBL</span>`);
+      if (!hideOppClass && isEntityHeavy(u)) uBadges.push(`<span class="msp-badge heavy">HEAVY · Stops Pushed Stones</span>`);
+      sections.push(`
+        <div class="msp-card ${u.id}">
+          <div class="msp-card-top">
+            <span class="msp-card-name">${u.name}</span>
+            <span class="msp-card-sub">${roleText}</span>
+          </div>
+          <div class="msp-bar-row"><span>HP</span><strong>${u.hp} / ${u.maxHp}</strong></div>
+          <div class="msp-hp-bar"><div class="msp-hp-fill" style="width:${hpPct}%"></div></div>
+          <div class="msp-stat-line">
+            <span>MP ${formatMp(u.mpHalf)}/9 (+${formatMp(entityMpGainHalf(u))}/t)</span>
+            <span>STR ${u.stats.tgh} · MBL ${effMbl} · TAC ${u.stats.tac}</span>
+          </div>
+          ${uBadges.length ? `<div class="msp-badges">${uBadges.join("")}</div>` : ""}
+        </div>
+      `);
+    });
+
+    mobileSpacePopupEl.innerHTML = `
+      <button type="button" id="btn-close-space-popup" class="msp-close" aria-label="Close space readout">✕</button>
+      <div class="msp-head">
+        <div class="msp-title-row">
+          <span class="msp-title">${tMeta.label}</span>
+          <span class="msp-coord">${coordLabel(row, col)}</span>
+          ${isMovePreview ? `<span class="msp-move-pill">Tap again to move (${formatMp(reachEntry.costHalf)} MP)</span>` : ""}
+        </div>
+        ${tDesc ? `<div class="msp-tile-desc">${tDesc}</div>` : ""}
+      </div>
+      ${sections.join("")}
+    `;
+
+    const closeBtn = mobileSpacePopupEl.querySelector("#btn-close-space-popup");
+    if (closeBtn) {
+      closeBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        hideMobileSpacePopup(true);
+        syncUI();
+      });
+    }
+
+    // Place opposite the tapped vertical half so the inspected tile stays visible!
+    if (tapClientY !== null && tapClientY > window.innerHeight * 0.5) {
+      mobileSpacePopupEl.style.top = "12px";
+      mobileSpacePopupEl.style.bottom = "auto";
+    } else {
+      mobileSpacePopupEl.style.bottom = "12px";
+      mobileSpacePopupEl.style.top = "auto";
+    }
+    mobileSpacePopupEl.classList.add("visible");
+    mobileSpacePopupEl.setAttribute("aria-hidden", "false");
+  }
+
   // ---------------------------------------------------------------------------
   // Cursor-following Card Inspection & Empty-Hand tooltip
   // ---------------------------------------------------------------------------
@@ -13282,27 +13422,27 @@
       return;
     }
     if (!hit) {
-      if (isTouch) {
-        state.touchPendingMove = null;
-        state.hoveredTile = null;
+      if (isTouch || isMobileViewport()) {
+        hideMobileSpacePopup(true);
         hideEntityTooltip();
         syncUI();
       }
       return;
     }
+    const mobileMode = isTouch || isMobileViewport();
     state.inspectedTile = hit;
     const isReachable = state.reachable.has(tileKey(hit.row, hit.col));
     if (isReachable) {
-      if (isTouch) {
+      if (mobileMode) {
         hideEntityTooltip();
         const pm = state.touchPendingMove;
         if (pm && pm.row === hit.row && pm.col === hit.col) {
-          state.touchPendingMove = null;
-          state.hoveredTile = null;
+          hideMobileSpacePopup(true);
           moveActiveUnitTo(hit.row, hit.col);
         } else {
           state.touchPendingMove = { row: hit.row, col: hit.col };
           state.hoveredTile = { row: hit.row, col: hit.col };
+          showMobileSpacePopup(hit.row, hit.col, e.clientY);
           syncUI();
         }
         return;
@@ -13310,19 +13450,14 @@
       moveActiveUnitTo(hit.row, hit.col);
       return;
     }
-    if (isTouch) {
+    if (mobileMode) {
       state.touchPendingMove = null;
       state.hoveredTile = null;
-      const tappedEntity = hitTestUnitIcon(bx, by, sx, sy);
-      if (tappedEntity) {
-        if (state.touchEntityTooltipId === tappedEntity.id) {
-          hideEntityTooltip();
-        } else {
-          state.touchEntityTooltipId = tappedEntity.id;
-          updateEntityTooltip(tappedEntity, e.clientX, e.clientY);
-        }
+      const curPop = state.mobileSpacePopup;
+      if (curPop && curPop.row === hit.row && curPop.col === hit.col) {
+        hideMobileSpacePopup(false);
       } else {
-        hideEntityTooltip();
+        showMobileSpacePopup(hit.row, hit.col, e.clientY);
       }
     }
     syncUI();
@@ -13347,6 +13482,7 @@
     });
     cardEl.addEventListener("click", (e) => {
       if (lastPointerType !== "touch" && !isMobileViewport()) return;
+      hideMobileSpacePopup(false);
       if (state.touchEntityTooltipId === uid) {
         hideEntityTooltip();
       } else {
@@ -13367,7 +13503,10 @@
     displayDrawerEl.setAttribute("aria-hidden", open ? "false" : "true");
     btnDisplayOptionsEl.classList.toggle("open", !!open);
     btnDisplayOptionsEl.setAttribute("aria-expanded", open ? "true" : "false");
-    if (open) hideEntityTooltip();
+    if (open) {
+      hideEntityTooltip();
+      hideMobileSpacePopup(false);
+    }
   };
   if (btnDisplayOptionsEl) {
     btnDisplayOptionsEl.addEventListener("click", () => {
@@ -13382,6 +13521,7 @@
   // Mobile Admin Console toggle: replaces Player Console while open (hidden on desktop > 900px)
   if (adminConsoleEl && mobileAdminToggleEl) {
     const syncMobileAdminSwap = (collapsed) => {
+      if (!collapsed) hideMobileSpacePopup(false);
       if (gameScreenEl) gameScreenEl.classList.toggle("mobile-admin-open", isMobileViewport() && !collapsed);
       mobileAdminToggleEl.textContent = collapsed ? "Show ▾" : "Player Console ▴";
       mobileAdminToggleEl.setAttribute("aria-expanded", collapsed ? "false" : "true");
