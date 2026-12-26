@@ -1224,7 +1224,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v88";
+  const BUILD_VERSION = "v89";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
@@ -4947,6 +4947,23 @@
         });
         return;
       }
+      if (opts && opts.offerPushAfterPull && !state.winnerId && !state.pendingAttack && pusher && objectById(stone.id)) {
+        const canFollowPush = getMeleeStrikeInfoForObject(pusher, stone, BATTLE_CARDS.solar_palm).canHit;
+        const pushOpts = canFollowPush ? getTileStonePushOptions(stone) : [];
+        if (pushOpts.length > 0) {
+          state.pushChoice = {
+            pushKind: "tile_stone",
+            pusherId: pusher.id,
+            stoneId: stone.id,
+            options: pushOpts,
+            followIntoTile: null
+          };
+          if (inspectPt) state.inspectedTile = inspectPt;
+          refreshReachable();
+          syncUI();
+          return;
+        }
+      }
       if (inspectPt) state.inspectedTile = inspectPt;
       refreshReachable();
       syncUI();
@@ -5340,7 +5357,7 @@
       if (objMode === "pull") {
         const pullInfo = getPalmPullInfoForObject(activeUnit, obj);
         if (!pullInfo) { refreshReachable(); syncUI(); return; }
-        resolveTileStoneSlide(activeUnit, obj, pullInfo.landRow, pullInfo.landCol, "pulled");
+        resolveTileStoneSlide(activeUnit, obj, pullInfo.landRow, pullInfo.landCol, "pulled", { offerPushAfterPull: true });
         return;
       }
       const strike = getMeleeStrikeInfoForObject(activeUnit, obj, card);
