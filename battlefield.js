@@ -994,7 +994,8 @@
   function loadPersistedBattlefield() {
     const fallback = {
       grid: DEFAULT_GRID.map((r) => [...r]),
-      spawns: { p1: { row: 1, col: 0 }, p2: { row: 3, col: 4 } }
+      spawns: { p1: { row: 1, col: 0 }, p2: { row: 3, col: 4 } },
+      baseObjects: []
     };
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
@@ -1003,11 +1004,33 @@
       const validGrid = Array.isArray(parsed.grid) && parsed.grid.length === GRID_SIZE &&
         parsed.grid.every((row) => Array.isArray(row) && row.length === GRID_SIZE && row.every((k) => Boolean(TILE_META[k]) && k !== "half"));
       const validSpawn = (s) => s && Number.isInteger(s.row) && Number.isInteger(s.col) && s.row >= 0 && s.row < GRID_SIZE && s.col >= 0 && s.col < GRID_SIZE;
+      const grid = validGrid ? parsed.grid.map((r) => [...r]) : fallback.grid;
+      const seenObj = new Set();
+      const baseObjects = [];
+      if (Array.isArray(parsed.baseObjects)) {
+        parsed.baseObjects.forEach((o) => {
+          if (!o || o.kind !== "tile_stone") return;
+          if (!Number.isInteger(o.row) || !Number.isInteger(o.col) || o.row < 0 || o.row >= GRID_SIZE || o.col < 0 || o.col >= GRID_SIZE) return;
+          const k = `${o.row},${o.col}`;
+          if (seenObj.has(k)) return;
+          const rawCell = grid[o.row][o.col];
+          const actualCell = rawCell === "cracked_crumbling" ? "cracked" : rawCell === "thin_ice_crumbling" ? "thin_ice" : rawCell;
+          if (actualCell === "void" || actualCell === "cloud") return;
+          seenObj.add(k);
+          const mimicTile = (o.mimicTile && TILE_META[o.mimicTile] && o.mimicTile !== "half" && o.mimicTile !== "void" && o.mimicTile !== "cloud")
+            ? o.mimicTile
+            : actualCell;
+          const reinforcedBonus = mimicTile === "metal" || actualCell === "metal";
+          const hp = Number.isFinite(o.hp) && o.hp > 0 ? Math.round(o.hp) : (200 + (reinforcedBonus ? 100 : 0));
+          baseObjects.push({ kind: "tile_stone", row: o.row, col: o.col, mimicTile, reinforcedBonus, hp });
+        });
+      }
       return {
-        grid: validGrid ? parsed.grid.map((r) => [...r]) : fallback.grid,
+        grid,
         spawns: (parsed.spawns && validSpawn(parsed.spawns.p1) && validSpawn(parsed.spawns.p2))
           ? { p1: { row: parsed.spawns.p1.row, col: parsed.spawns.p1.col }, p2: { row: parsed.spawns.p2.row, col: parsed.spawns.p2.col } }
-          : fallback.spawns
+          : fallback.spawns,
+        baseObjects
       };
     } catch (e) {
       return fallback;
@@ -1018,7 +1041,8 @@
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify({
         grid: state.baseGrid,
-        spawns: state.spawns
+        spawns: state.spawns,
+        baseObjects: state.baseObjects
       }));
     } catch (e) {
       // ignore storage quota/privacy restrictions
@@ -1056,6 +1080,7 @@
     battlefieldName: "The Battlefield",
     baseGrid: initialSaved.grid.map((row) => [...row]),
     grid: initialSaved.grid.map((row) => [...row]),
+    baseObjects: initialSaved.baseObjects.map((o) => ({ ...o })),
     spawns: {
       p1: { ...initialSaved.spawns.p1 },
       p2: { ...initialSaved.spawns.p2 }
@@ -1144,7 +1169,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v79";
+  const BUILD_VERSION = "v80";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
@@ -9537,7 +9562,9 @@
     const existing = objectAt(hit.row, hit.col);
     if (existing) {
       state.objects = state.objects.filter((o) => o.id !== existing.id);
-      pushLog(`[Admin] Removed ${existing.name} from ${coordLabel(hit.row, hit.col)}.`);
+      state.baseObjects = state.baseObjects.filter((o) => !(o.row === hit.row && o.col === hit.col));
+      savePersistedBattlefield();
+      pushLog(`[Admin] Removed ${existing.name} from ${coordLabel(hit.row, hit.col)} (saved to Map Editor).`);
       state.inspectedTile = { row: hit.row, col: hit.col };
       refreshReachable();
       syncUI();
@@ -9568,9 +9595,19 @@
         reinforcedBonus: onMetal,
         mimicTile: tType
       });
+      state.baseObjects = state.baseObjects.filter((o) => !(o.row === hit.row && o.col === hit.col));
+      state.baseObjects.push({
+        kind: "tile_stone",
+        row: hit.row,
+        col: hit.col,
+        mimicTile: tType,
+        reinforcedBonus: onMetal,
+        hp
+      });
+      savePersistedBattlefield();
       const mimicName = (TILE_META[tType] && TILE_META[tType].label) || "Concrete Tile";
       state.hitFx = { row: hit.row, col: hit.col, text: tType === "mist" ? `INTANG ${hp}HP` : `STONE ${hp}HP`, fxType: "block", framesLeft: 36, maxFrames: 36 };
-      pushLog(`[Admin] Placed Tile Stone (${mimicName}) at ${coordLabel(hit.row, hit.col)} (${hp} HP${onMetal ? " · +100 Reinforced!" : ""}${tType === "mist" ? " · INTANGIBLE" : ""}).`);
+      pushLog(`[Admin] Placed Tile Stone (${mimicName}) at ${coordLabel(hit.row, hit.col)} (${hp} HP${onMetal ? " · +100 Reinforced!" : ""}${tType === "mist" ? " · INTANGIBLE" : ""}) — saved to Map Editor.`);
       state.inspectedTile = { row: hit.row, col: hit.col };
       refreshReachable();
       syncUI();
@@ -9629,6 +9666,26 @@
       });
     } else {
       state.crumbleTimers.delete(k);
+    }
+    // Keep saved Map Editor Tile Stones consistent if the underlying tile is repainted
+    if (actualTile === "void" || actualTile === "cloud") {
+      state.baseObjects = state.baseObjects.filter((o) => !(o.row === row && o.col === col));
+      state.objects = state.objects.filter((o) => !(o.row === row && o.col === col));
+    } else {
+      const savedObj = state.baseObjects.find((o) => o.row === row && o.col === col);
+      if (savedObj && savedObj.kind === "tile_stone") {
+        const onMetal = actualTile === "metal";
+        savedObj.mimicTile = actualTile;
+        savedObj.reinforcedBonus = onMetal;
+        savedObj.hp = 200 + (onMetal ? 100 : 0);
+        const liveObj = objectAt(row, col);
+        if (liveObj && liveObj.kind === "tile_stone" && liveObj.hp === liveObj.maxHp) {
+          liveObj.mimicTile = actualTile;
+          liveObj.reinforcedBonus = onMetal;
+          liveObj.hp = savedObj.hp;
+          liveObj.maxHp = savedObj.hp;
+        }
+      }
     }
     savePersistedBattlefield();
     state.inspectedTile = { row, col };
@@ -9696,6 +9753,29 @@
     state.tileStonePlaceActive = false;
     state.tileStonePlaceSrc = null;
     state.objects = [];
+    state.baseObjects.forEach((bo) => {
+      if (!bo || bo.kind !== "tile_stone") return;
+      const tType = tileAt(bo.row, bo.col);
+      if (tType === "void" || tType === "cloud") return;
+      const onMetal = tType === "metal" || !!bo.reinforcedBonus;
+      const mimicTile = (bo.mimicTile && TILE_META[bo.mimicTile] && bo.mimicTile !== "half" && bo.mimicTile !== "void" && bo.mimicTile !== "cloud")
+        ? bo.mimicTile
+        : tType;
+      const hp = 200 + (onMetal ? 100 : 0);
+      state.objects.push({
+        id: `obj_${++state.objSeq}`,
+        kind: "tile_stone",
+        name: "Tile Stone",
+        ownerId: startSide,
+        row: bo.row,
+        col: bo.col,
+        hp,
+        maxHp: hp,
+        massive: true,
+        reinforcedBonus: onMetal,
+        mimicTile
+      });
+    });
     state.objectAnim = null;
     state.shotBeam = null;
     state.retrievalSource = null;
@@ -9767,8 +9847,8 @@
     const rect = parent ? parent.getBoundingClientRect() : { width: 660, height: 600 };
     const mobile = isMobileViewport();
     const effectiveW = mobile ? Math.min(rect.width || window.innerWidth, window.innerWidth - 16) : rect.width;
-    const availW = Math.max(240, effectiveW - (mobile ? 18 : 24));
-    const availH = Math.max(240, rect.height - 52);
+    const availW = Math.max(240, effectiveW - (mobile ? 18 : 36));
+    const availH = Math.max(240, rect.height - 62);
     const dpr = window.devicePixelRatio || 1;
 
     if (state.viewMode === "2d") {
@@ -9802,12 +9882,13 @@
         }
       }
     } else {
+      const isSEView = state.viewMode === "se";
       const cw = mobile
         ? Math.max(260, Math.min(Math.floor(availW), 540))
-        : Math.max(320, Math.min(Math.floor(availW), 760));
+        : Math.max(320, Math.min(Math.floor(availW), isSEView ? 820 : 760));
       const ch = mobile
         ? Math.max(240, Math.min(Math.round(cw * 0.86), 440))
-        : Math.max(320, Math.min(Math.floor(availH), 570));
+        : Math.max(320, Math.min(Math.floor(availH), isSEView ? 650 : 570));
       const bw = Math.round(cw * dpr);
       const bh = Math.round(ch * dpr);
       const modeTag = state.viewMode + (mobile ? "-m" : "");
@@ -9863,11 +9944,13 @@
     const isSE = viewMode === "se";
     const isPersp = projMode === "persp";
     const camDist = isSE ? 645 : 585;
-    const spanW = isSE ? 396 : 309;
-    const spanH = isSE ? 309 : 246;
-    const scale = Math.min((cw - 44) / spanW, (ch - 44) / spanH);
+    const spanW = isSE ? (isPersp ? 378 : 374) : 309;
+    const spanH = isSE ? (isPersp ? 290 : 270) : 246;
+    const padX = isSE ? 12 : 44;
+    const padY = isSE ? 14 : 44;
+    const scale = Math.min((cw - padX) / spanW, (ch - padY) / spanH);
     const cx = cw * 0.5;
-    const cy = ch * (isSE ? 0.515 : 0.538);
+    const cy = ch * (isSE ? (isPersp ? 0.455 : 0.515) : 0.538);
 
     function project(wx, wy, wz = 0) {
       const u = isSE ? (wx - wy) * S45 : wx;
@@ -10428,7 +10511,10 @@
     }
 
     // Build depth-sorted draw queue combining Tile Stones and Cyber-Fighters!
-    const snapPxScale = (rawK) => Math.max(1, Math.round(rawK * 0.90 * dpr)) / dpr;
+    // In Ortho mode, lock to crisp integer pixel multiples; in 3D Persp mode, scale smoothly with depth (snapped to whole device pixels for w/h/pos so sprites never jitter or drop suddenly across the E1–A5 line).
+    const snapPxScale = (rawK) => proj.isPersp
+      ? Math.max(0.75, rawK * 0.90)
+      : Math.max(1, Math.round(rawK * 0.90 * dpr)) / dpr;
     const snapDev = (v) => Math.round(v * dpr) / dpr;
     const shared = areSharingSpace() && !state.activePathAnim;
     lastUnitScreen = { p1: null, p2: null };
@@ -10463,7 +10549,7 @@
         }
       const ground = proj.project(clashWx, clashWy, zFloor + 0.35);
       const pxScale = snapPxScale(ground.k);
-      const w = CHAR_W * pxScale, h = CHAR_H * pxScale;
+      const w = snapDev(CHAR_W * pxScale), h = snapDev(CHAR_H * pxScale);
       const shove = state.animate
         ? CLASH_SHOVE_TL[Math.floor(state.tick / CLASH_SHOVE_BEAT) % CLASH_SHOVE_TL.length]
         : 0;
@@ -10622,7 +10708,7 @@
         const fIdx = state.animate ? CHAR_IDLE_TL[Math.floor(((state.tick + fOffset) % CHAR_IDLE_TOTAL) / CHAR_IDLE_BEAT)] : 0;
         const fSet = sprites.fighters[ur.uid];
         const spImg = (useBack ? fSet.back[fIdx] : fSet.front[fIdx])[flipX ? "l" : "r"];
-        const w = CHAR_W * pxScale, h = CHAR_H * pxScale;
+        const w = snapDev(CHAR_W * pxScale), h = snapDev(CHAR_H * pxScale);
         const dx = snapDev(ground.x - (CHAR_W * 0.52) * pxScale);
         const dy = snapDev(fy - 39.0 * pxScale);
 
@@ -12582,6 +12668,7 @@
       battlefieldName: state.battlefieldName,
       grid: state.grid.map((r) => [...r]),
       baseGrid: state.baseGrid.map((r) => [...r]),
+      baseObjects: state.baseObjects.map((o) => ({ ...o })),
       spawns: {
         p1: { ...state.spawns.p1 },
         p2: { ...state.spawns.p2 }
@@ -12657,6 +12744,7 @@
     state.battlefieldName = snap.battlefieldName || state.battlefieldName;
     state.grid = snap.grid.map((r) => [...r]);
     state.baseGrid = snap.baseGrid.map((r) => [...r]);
+    state.baseObjects = Array.isArray(snap.baseObjects) ? snap.baseObjects.map((o) => ({ ...o })) : [];
     state.spawns = { p1: { ...snap.spawns.p1 }, p2: { ...snap.spawns.p2 } };
     state.customStats = { p1: { ...snap.customStats.p1 }, p2: { ...snap.customStats.p2 } };
     state.roundCount = snap.roundCount;
