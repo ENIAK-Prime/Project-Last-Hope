@@ -1225,7 +1225,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v91";
+  const BUILD_VERSION = "v92";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
@@ -1302,6 +1302,9 @@
   const tooltipEl = document.getElementById("entity-tooltip");
   const cursorTooltipEl = document.getElementById("cursor-tooltip");
   const mobileSpacePopupEl = document.getElementById("mobile-space-popup");
+  const mobileInspectSvgEl = document.getElementById("mobile-inspect-svg");
+  let mobileInspectSeq = 0;
+  let mobileInspectTimers = [];
   const deckOverlayEl = document.getElementById("deck-overlay");
   const reactOverlayEl = document.getElementById("react-overlay");
   const reactModalEl = document.getElementById("react-modal");
@@ -13010,11 +13013,91 @@
     tooltipEl.setAttribute("aria-hidden", "true");
   }
 
+  function clearMobileInspectTimers() {
+    mobileInspectTimers.forEach((id) => clearTimeout(id));
+    mobileInspectTimers = [];
+  }
+
+  function getTileScreenCenter(row, col) {
+    const rect = canvas.getBoundingClientRect();
+    if (state.viewMode !== "2d" && lastProj3D) {
+      const p = lastProj3D.project(tileWx(col), tileWy(row), tileHeight3D(tileAt(row, col)) + 0.5);
+      return { x: rect.left + p.x, y: rect.top + p.y };
+    }
+    const cx = ORIGIN_X + col * CELL + CELL / 2;
+    const cy = ORIGIN_Y + row * CELL + CELL / 2;
+    return {
+      x: rect.left + (cx / LOGICAL_W) * rect.width,
+      y: rect.top + (cy / LOGICAL_H) * rect.height
+    };
+  }
+
+  function renderMobileInspectLine(row, col, animateExtend = false) {
+    if (!mobileInspectSvgEl || !mobileSpacePopupEl || !state.mobileSpacePopup) return;
+    const tilePt = getTileScreenCenter(row, col);
+    const popRect = mobileSpacePopupEl.getBoundingClientRect();
+    if (popRect.width <= 0 || popRect.height <= 0) return;
+
+    const sx = Math.round(tilePt.x * 10) / 10;
+    const sy = Math.round(tilePt.y * 10) / 10;
+    const ex = Math.round(Math.max(popRect.left + 22, Math.min(popRect.right - 22, sx)) * 10) / 10;
+    const ey = Math.round(popRect.bottom * 10) / 10;
+
+    // Clean upward scanner beam (straight vertical if aligned, crisp circuit-trace elbow if offset)
+    let pathD = `M ${sx} ${sy} L ${ex} ${ey}`;
+    if (Math.abs(ex - sx) > 4 && sy > ey + 24) {
+      const bendY = Math.round((ey + Math.max(14, (sy - ey) * 0.25)) * 10) / 10;
+      pathD = `M ${sx} ${sy} L ${sx} ${bendY} L ${ex} ${ey}`;
+    }
+
+    mobileInspectSvgEl.innerHTML = `
+      <circle cx="${sx}" cy="${sy}" r="8" fill="rgba(74, 222, 128, 0.16)" stroke="#4ade80" stroke-width="1.5" />
+      <circle cx="${sx}" cy="${sy}" r="3.2" fill="#86efac" />
+      <path class="msp-line-glow" d="${pathD}" fill="none" stroke="rgba(34, 197, 94, 0.34)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" />
+      <path class="msp-line-core" d="${pathD}" fill="none" stroke="#4ade80" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" />
+      <circle class="msp-line-plug" cx="${ex}" cy="${ey}" r="3.2" fill="#4ade80" />
+    `;
+    mobileInspectSvgEl.classList.add("visible");
+    mobileInspectSvgEl.setAttribute("aria-hidden", "false");
+
+    if (animateExtend && state.animate) {
+      const core = mobileInspectSvgEl.querySelector(".msp-line-core");
+      const glow = mobileInspectSvgEl.querySelector(".msp-line-glow");
+      const plug = mobileInspectSvgEl.querySelector(".msp-line-plug");
+      if (core && glow && typeof core.getTotalLength === "function") {
+        const len = Math.max(1, core.getTotalLength());
+        [core, glow].forEach((el) => {
+          el.style.strokeDasharray = `${len}`;
+          el.style.strokeDashoffset = `${len}`;
+          el.style.transition = "none";
+        });
+        if (plug) {
+          plug.style.opacity = "0";
+          plug.style.transition = "opacity 90ms ease-out 180ms";
+        }
+        // Trigger layout so CSS transition animates smoothly from tile upward to popup
+        core.getBoundingClientRect();
+        [core, glow].forEach((el) => {
+          el.style.transition = "stroke-dashoffset 220ms cubic-bezier(0.22, 1, 0.36, 1)";
+          el.style.strokeDashoffset = "0";
+        });
+        if (plug) plug.style.opacity = "1";
+      }
+    }
+  }
+
   function hideMobileSpacePopup(clearPendingMove = false) {
+    mobileInspectSeq++;
+    clearMobileInspectTimers();
     state.mobileSpacePopup = null;
     if (clearPendingMove) {
       state.touchPendingMove = null;
       state.hoveredTile = null;
+    }
+    if (mobileInspectSvgEl) {
+      mobileInspectSvgEl.classList.remove("visible");
+      mobileInspectSvgEl.setAttribute("aria-hidden", "true");
+      mobileInspectSvgEl.innerHTML = "";
     }
     if (!mobileSpacePopupEl) return;
     mobileSpacePopupEl.classList.remove("visible");
@@ -13022,12 +13105,7 @@
     mobileSpacePopupEl.innerHTML = "";
   }
 
-  function showMobileSpacePopup(row, col, tapClientY = null) {
-    if (!mobileSpacePopupEl) return;
-    hideEntityTooltip();
-    hideCursorTooltip();
-    state.mobileSpacePopup = { row, col };
-
+  function buildMobileSpaceReadoutHtml(row, col) {
     const k = tileKey(row, col);
     const tType = tileAt(row, col);
     const tMeta = TILE_META[tType] || TILE_META.concrete;
@@ -13041,7 +13119,7 @@
 
     const sections = [];
     if (crEntry) {
-      sections.push(`<div class="msp-badges"><span class="msp-badge ${crEntry.roundsLeft === 1 ? "danger" : "warn"}">CRUMBLING: Collapses in ${crEntry.roundsLeft} round${crEntry.roundsLeft === 1 ? "" : "s"}</span></div>`);
+      sections.push(`<div class="msp-badges msp-reveal"><span class="msp-badge ${crEntry.roundsLeft === 1 ? "danger" : "warn"}">CRUMBLING: Collapses in ${crEntry.roundsLeft} round${crEntry.roundsLeft === 1 ? "" : "s"}</span></div>`);
     }
 
     if (obj) {
@@ -13055,7 +13133,7 @@
       if (obj.reinforcedBonus) objBadges.push(`<span class="msp-badge warn">+100 Reinforced HP</span>`);
       objBadges.push(`<span class="msp-badge">Mimics ${mimicLbl}</span>`);
       sections.push(`
-        <div class="msp-card stone${intang ? " intangible" : ""}">
+        <div class="msp-card stone${intang ? " intangible" : ""} msp-reveal">
           <div class="msp-card-top">
             <span class="msp-card-name">${obj.name || "Tile Stone"}</span>
             <span class="msp-card-sub">Structure</span>
@@ -13084,7 +13162,7 @@
       if (u.mblPenalty > 0) uBadges.push(`<span class="msp-badge fog">${(u.mblPenaltySource || "OCEAN").toUpperCase()} SLOW: -1 MBL</span>`);
       if (!hideOppClass && isEntityHeavy(u)) uBadges.push(`<span class="msp-badge heavy">HEAVY · Stops Pushed Stones</span>`);
       sections.push(`
-        <div class="msp-card ${u.id}">
+        <div class="msp-card ${u.id} msp-reveal">
           <div class="msp-card-top">
             <span class="msp-card-name">${u.name}</span>
             <span class="msp-card-sub">${roleText}</span>
@@ -13100,9 +13178,9 @@
       `);
     });
 
-    mobileSpacePopupEl.innerHTML = `
+    return `
       <button type="button" id="btn-close-space-popup" class="msp-close" aria-label="Close space readout">✕</button>
-      <div class="msp-head">
+      <div class="msp-head msp-reveal">
         <div class="msp-title-row">
           <span class="msp-title">${tMeta.label}</span>
           <span class="msp-coord">${coordLabel(row, col)}</span>
@@ -13112,8 +13190,10 @@
       </div>
       ${sections.join("")}
     `;
+  }
 
-    const closeBtn = mobileSpacePopupEl.querySelector("#btn-close-space-popup");
+  function wireMobileSpacePopupClose() {
+    const closeBtn = mobileSpacePopupEl && mobileSpacePopupEl.querySelector("#btn-close-space-popup");
     if (closeBtn) {
       closeBtn.addEventListener("click", (ev) => {
         ev.stopPropagation();
@@ -13121,17 +13201,106 @@
         syncUI();
       });
     }
+  }
 
-    // Place opposite the tapped vertical half so the inspected tile stays visible!
-    if (tapClientY !== null && tapClientY > window.innerHeight * 0.5) {
-      mobileSpacePopupEl.style.top = "12px";
-      mobileSpacePopupEl.style.bottom = "auto";
-    } else {
-      mobileSpacePopupEl.style.bottom = "12px";
-      mobileSpacePopupEl.style.top = "auto";
-    }
+  function showMobileSpacePopup(row, col) {
+    if (!mobileSpacePopupEl) return;
+    hideEntityTooltip();
+    hideCursorTooltip();
+    clearMobileInspectTimers();
+    const mySeq = ++mobileInspectSeq;
+    state.mobileSpacePopup = { row, col };
+
+    // Always dock at the top of the screen so the green scanner line extends upward from the tile
+    mobileSpacePopupEl.style.top = "8px";
+    mobileSpacePopupEl.style.bottom = "auto";
     mobileSpacePopupEl.classList.add("visible");
     mobileSpacePopupEl.setAttribute("aria-hidden", "false");
+
+    const fullHtml = buildMobileSpaceReadoutHtml(row, col);
+
+    if (!state.animate) {
+      mobileSpacePopupEl.innerHTML = fullHtml;
+      wireMobileSpacePopupClose();
+      renderMobileInspectLine(row, col, false);
+      return;
+    }
+
+    // Phase 1: Green line extends upward from tile + green "Inspecting tile space..." scanner prompt
+    const scanMsg = "Inspecting tile space...";
+    mobileSpacePopupEl.innerHTML = `
+      <button type="button" id="btn-close-space-popup" class="msp-close" aria-label="Close space readout">✕</button>
+      <div class="msp-scanning">&gt; <span id="msp-scan-text"></span><span class="msp-caret"></span></div>
+    `;
+    wireMobileSpacePopupClose();
+    renderMobileInspectLine(row, col, true);
+
+    let scanIdx = 0;
+    function stepScanText() {
+      if (mySeq !== mobileInspectSeq) return;
+      const scanEl = document.getElementById("msp-scan-text");
+      if (!scanEl) return;
+      scanIdx = Math.min(scanMsg.length, scanIdx + 2);
+      scanEl.textContent = scanMsg.slice(0, scanIdx);
+      if (scanIdx < scanMsg.length) {
+        mobileInspectTimers.push(setTimeout(stepScanText, 18));
+      } else {
+        mobileInspectTimers.push(setTimeout(startReadoutTypewriter, 130));
+      }
+    }
+
+    // Phase 2: Stream the full readout info in real-time like a cyber-terminal readout
+    function startReadoutTypewriter() {
+      if (mySeq !== mobileInspectSeq) return;
+      mobileSpacePopupEl.innerHTML = fullHtml;
+      wireMobileSpacePopupClose();
+
+      const revealBlocks = Array.from(mobileSpacePopupEl.querySelectorAll(".msp-reveal"));
+      const items = [];
+      revealBlocks.forEach((blk, bIdx) => {
+        if (bIdx > 0) blk.classList.add("msp-typing-hidden");
+        const walker = document.createTreeWalker(blk, NodeFilter.SHOW_TEXT);
+        let n;
+        while ((n = walker.nextNode())) {
+          if (n.nodeValue && n.nodeValue.trim().length > 0) {
+            items.push({ node: n, full: n.nodeValue, blk });
+            n.nodeValue = "";
+          }
+        }
+      });
+
+      renderMobileInspectLine(row, col, false);
+
+      let itemIdx = 0;
+      let charIdx = 0;
+      function stepType() {
+        if (mySeq !== mobileInspectSeq) return;
+        if (itemIdx >= items.length) {
+          revealBlocks.forEach((b) => b.classList.remove("msp-typing-hidden"));
+          renderMobileInspectLine(row, col, false);
+          return;
+        }
+        const cur = items[itemIdx];
+        if (cur.blk.classList.contains("msp-typing-hidden")) {
+          cur.blk.classList.remove("msp-typing-hidden");
+          renderMobileInspectLine(row, col, false);
+        }
+        // Fast, punchy real-time typing (scales slightly for long descriptions so it feels snappy)
+        const stepSize = cur.full.length > 60 ? 6 : 3;
+        charIdx = Math.min(cur.full.length, charIdx + stepSize);
+        cur.node.nodeValue = cur.full.slice(0, charIdx);
+        if (charIdx >= cur.full.length) {
+          itemIdx++;
+          charIdx = 0;
+          renderMobileInspectLine(row, col, false);
+        }
+        mobileInspectTimers.push(setTimeout(stepType, 14));
+      }
+
+      stepType();
+    }
+
+    stepScanText();
   }
 
   // ---------------------------------------------------------------------------
@@ -15143,6 +15312,13 @@
     resizeBattlefieldCanvas();
   };
   window.addEventListener("resize", onViewportResize);
+  const syncMobileInspectLineOnScroll = () => {
+    if (state.mobileSpacePopup) {
+      renderMobileInspectLine(state.mobileSpacePopup.row, state.mobileSpacePopup.col, false);
+    }
+  };
+  window.addEventListener("scroll", syncMobileInspectLineOnScroll, { passive: true });
+  window.addEventListener("resize", syncMobileInspectLineOnScroll);
   if (typeof ResizeObserver !== "undefined" && canvas.parentElement) {
     new ResizeObserver(resizeBattlefieldCanvas).observe(canvas.parentElement);
   }

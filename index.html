@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Project Last Hope — 5×5 Battle Prototype</title>
-  <link rel="stylesheet" href="styles.css?v=91" />
+  <link rel="stylesheet" href="styles.css?v=92" />
 </head>
 <body>
   <div class="viewport-wrap">
@@ -374,12 +374,13 @@
       <!-- Cursor-following card detail / empty-hand tooltip -->
       <div id="cursor-tooltip" class="cursor-tooltip" role="tooltip" aria-hidden="true"></div>
 
-      <!-- Mobile single-tap space readout popup (tile + objects + characters) -->
+      <!-- Mobile single-tap space readout scanner line & popup (tile + objects + characters) -->
+      <svg id="mobile-inspect-svg" class="mobile-inspect-svg" aria-hidden="true"></svg>
       <div id="mobile-space-popup" class="mobile-space-popup" role="dialog" aria-label="Space Readout" aria-hidden="true"></div>
     </div>
   </div>
 
   <script async src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-  <script src="battlefield.js?v=91"></script>
+  <script src="battlefield.js?v=92"></script>
 </body>
 </html>
