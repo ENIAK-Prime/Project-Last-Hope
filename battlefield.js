@@ -91,7 +91,7 @@
       id: "standard",
       name: "Standard (MEMORY)",
       short: "Standard",
-      summary: "Balanced 30-card MEMORY starter deck (Solar Edge, Palm, Fangs, Arrow, Magnum, Tile Stone, Quick Step, Brace, & Utilities)."
+      summary: "All-rounder 30-card MEMORY starter deck blending Solar core cards with Shadow Scythe (BREACH), Vulcan Buster (SECURE), and Hawk Tracer (DETECT)."
     },
     secure: {
       id: "secure",
@@ -122,14 +122,17 @@
 
   const STARTER_DECKS = {
     standard: [
-      "solar_edge", "solar_edge", "solar_edge",
+      "solar_edge",
       "solar_palm", "solar_palm", "solar_palm",
       "solar_fangs", "solar_fangs", "solar_fangs",
-      "solar_arrow", "solar_arrow", "solar_arrow",
-      "solar_magnum", "solar_magnum", "solar_magnum",
+      "shadow_scythe", "shadow_scythe",
+      "solar_arrow", "solar_arrow",
+      "solar_magnum", "solar_magnum",
+      "vulcan_buster", "vulcan_buster",
+      "hawk_tracer", "hawk_tracer",
       "tile_stone", "tile_stone", "tile_stone",
-      "quick_step", "quick_step", "quick_step",
-      "brace_for_impact", "brace_for_impact", "brace_for_impact",
+      "quick_step", "quick_step",
+      "brace_for_impact", "brace_for_impact",
       "quick_draw", "quick_draw",
       "card_return", "card_return",
       "emergency_recall", "emergency_recall"
@@ -1203,7 +1206,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v83";
+  const BUILD_VERSION = "v84";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
