@@ -74,10 +74,10 @@
       name: "TESTER",
       role: "Local Sandbox",
       stats: { tgh: 3, mbl: 3, tac: 3 },
-      commands: ["solar_edge", "brace_for_impact", "quick_step"],
+      commands: ["quick_draw", "card_return", "emergency_recall"],
       modifiable: true,
       localOnly: true,
-      desc: "Local-only testing class. STR/MBL/TAC can be freely modified in the Admin Console (defaults to 3/3/3) with MEMORY's Commands."
+      desc: "Local-only testing class. STR/MBL/TAC and Starter Deck (including the TESTER-exclusive all-cards TEST deck) can be freely customized in the Admin Console. Commands: Quick Draw, Card Return, Emergency Recall."
     }
   };
 
@@ -85,7 +85,7 @@
   // Reaction defending stats: COUNTER -> TAC (with RAPID/GUARD/CATCH triangle + CRUSH), DODGE -> MBL, BLOCK -> STR
   const DECK_MAX_SIZE = 30;
   const HAND_MAX_SIZE = 5;
-  const STARTER_DECK_ORDER = ["standard", "secure", "detect", "breach"];
+  const STARTER_DECK_ORDER = ["standard", "secure", "detect", "breach", "tester"];
   const STARTER_DECK_META = {
     standard: {
       id: "standard",
@@ -110,6 +110,13 @@
       name: "BREACH Deck",
       short: "BREACH",
       summary: "Trades Solar Edge & Solar Arrow for Shadow Scythe (TELEPORT/PHASING) & Shadow Star (PHASING)."
+    },
+    tester: {
+      id: "tester",
+      name: "TESTER Deck (All Cards · ∞)",
+      short: "TESTER (All Cards)",
+      isTestDeck: true,
+      summary: "TESTER-only deck with 1 reusable copy of every card (17 total). Download any card multiple times up to your TAC limit; downloaded cards are TEST copies that vanish on use."
     }
   };
 
@@ -165,6 +172,15 @@
       "quick_draw", "quick_draw",
       "card_return", "card_return",
       "emergency_recall", "emergency_recall"
+    ],
+    tester: [
+      "solar_edge", "solar_palm", "solar_fangs",
+      "solar_arrow", "solar_magnum",
+      "vulcan_sledge", "vulcan_buster",
+      "hawk_knife", "hawk_tracer",
+      "shadow_scythe", "shadow_star",
+      "tile_stone", "quick_step", "brace_for_impact",
+      "quick_draw", "card_return", "emergency_recall"
     ]
   };
   const STARTING_DECK = STARTER_DECKS.standard;
@@ -663,7 +679,12 @@
     if (copyKind === "illusory") return "Illusory";
     if (copyKind === "melee_only") return "Melee-Only";
     if (copyKind === "shot_only") return "Shot-Only";
+    if (copyKind === "test") return "TEST";
     return "";
+  }
+
+  function isDerivedTempCopy(copyKind) {
+    return Boolean(copyKind && copyKind !== "test");
   }
 
   function copyTagPillHtml(copyKind) {
@@ -671,6 +692,7 @@
     if (copyKind === "practice") return `<span class="card-tag-pill tag-practice">PRACTICE · REACT ONLY</span>`;
     if (copyKind === "melee_only") return `<span class="card-tag-pill tag-melee-only">MELEE ONLY · VANISHES</span>`;
     if (copyKind === "shot_only") return `<span class="card-tag-pill tag-shot-only">SHOT ONLY · VANISHES</span>`;
+    if (copyKind === "test") return `<span class="card-tag-pill tag-test">TEST · VANISHES</span>`;
     return "";
   }
 
@@ -811,6 +833,14 @@
     });
   }
 
+  function isTestDeckUnit(unit) {
+    return Boolean(unit && unit.deckId === "tester" && unit.classId === "tester");
+  }
+
+  function getDeckMaxSize(unit) {
+    return isTestDeckUnit(unit) ? STARTER_DECKS.tester.length : DECK_MAX_SIZE;
+  }
+
   function getStarterDeckIdForClass(classId, unitId = null) {
     if (classId === "secure") return "secure";
     if (classId === "detect") return "detect";
@@ -821,6 +851,7 @@
           return state.selectedDecks[unitId];
         }
       } catch (_) {}
+      return "tester";
     }
     return "standard";
   }
@@ -1093,8 +1124,9 @@
     busy: false,
     modalMode: null, // null | "deck" | "hand" | "discard" | "quick_draw" | "card_return" | "emergency_recall"
     quickDrawHandIndex: null,
+    quickDrawCommandId: null,
     quickDrawFromRecall: null, // { source, discardIdx } when Quick Draw is played via Emergency Recall
-    retrievalSource: null, // { mode: "hand", handIdx } | { mode: "quick_draw", qdHandIdx, deckIdx }
+    retrievalSource: null, // { mode: "hand", handIdx } | { mode: "command", commandId } | { mode: "quick_draw", qdHandIdx, qdCommandId, deckIdx }
     returnSelectedIndices: [],
     statsEditorUnitId: null, // null | "p1" | "p2"
     mapEditorOpen: false,
@@ -1116,8 +1148,8 @@
       p2: "tester"
     },
     selectedDecks: {
-      p1: "standard",
-      p2: "standard"
+      p1: "tester",
+      p2: "tester"
     },
     mpSpentThisTurnHalf: 0,
     quickStepActive: false,
@@ -1125,6 +1157,7 @@
     quickStepCommandId: null,
     quickStepDeckIndex: null,
     quickStepQuickDrawHandIndex: null,
+    quickStepQuickDrawCommandId: null,
     quickStepRecallInfo: null, // { source, discardIdx, qdDeckIdx } when Quick Step is launched via Emergency Recall
     palmApproach: null,        // { sourceInfo, fromLabel, toLabel, distStr } when choosing Lunge vs Pull for Solar Palm
     attackTargetChoice: null,  // { cardId, src, enemyInfo, objTargets } when multiple targets (Opponent / Tile Stones) exist
@@ -1136,10 +1169,11 @@
     objSeq: 0,
     shotBeam: null,            // { _id, fromRow, fromCol, toRow, toCol, color, framesLeft, maxFrames }
     hasAttackedThisTurn: false, // locks normal Brace for Impact once an attack card is used this turn
+    hasBracedThisTurn: false,   // locks Actions after pre-emptive Brace so player can still queue Downloads before End Turn
     pendingAttack: null,
     units: {
-      p1: makeEntity("p1", "Player 1", "P1", 1, 0, { tgh: 3, mbl: 3, tac: 3 }, "tester", "standard"),
-      p2: makeEntity("p2", "Player 2", "P2", 3, 4, { tgh: 3, mbl: 3, tac: 3 }, "tester", "standard")
+      p1: makeEntity("p1", "Player 1", "P1", 1, 0, { tgh: 3, mbl: 3, tac: 3 }, "tester", "tester"),
+      p2: makeEntity("p2", "Player 2", "P2", 3, 4, { tgh: 3, mbl: 3, tac: 3 }, "tester", "tester")
     },
     hoveredTile: null,
     inspectedTile: { row: 1, col: 0 },
@@ -1169,7 +1203,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v80";
+  const BUILD_VERSION = "v83";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
@@ -4408,21 +4442,32 @@
 
     // Lock in any staged card downloads now that the turn is ending
     if (endingUnit.stagedDownloads.length > 0) {
-      const sorted = [...endingUnit.stagedDownloads].sort((a, b) => b - a);
+      const testDeck = isTestDeckUnit(endingUnit);
       const lockedNames = [];
-      sorted.forEach((idx) => {
-        if (idx >= 0 && idx < endingUnit.deck.length) {
-          const [cardId] = endingUnit.deck.splice(idx, 1);
-          endingUnit.downloading.push(cardId);
-          lockedNames.unshift(BATTLE_CARDS[cardId].name);
-        }
-      });
+      if (testDeck) {
+        endingUnit.stagedDownloads.forEach((idx) => {
+          if (idx >= 0 && idx < endingUnit.deck.length) {
+            const cardId = endingUnit.deck[idx];
+            endingUnit.downloading.push(cardId);
+            lockedNames.push(BATTLE_CARDS[cardId].name);
+          }
+        });
+      } else {
+        const sorted = [...endingUnit.stagedDownloads].sort((a, b) => b - a);
+        sorted.forEach((idx) => {
+          if (idx >= 0 && idx < endingUnit.deck.length) {
+            const [cardId] = endingUnit.deck.splice(idx, 1);
+            endingUnit.downloading.push(cardId);
+            lockedNames.unshift(BATTLE_CARDS[cardId].name);
+          }
+        });
+      }
       endingUnit.stagedDownloads = [];
       if (lockedNames.length > 0) {
         const cnt = lockedNames.length;
         pushLog({
           owner: endingId,
-          priv: `${endingUnit.name} locked in download: ${lockedNames.join(" & ")} (arrives next turn).`,
+          priv: `${endingUnit.name} locked in download: ${lockedNames.join(" & ")} (arrives next turn${testDeck ? " as TEST copies" : ""}).`,
           pub: `${endingUnit.name} locked in ${cnt} card download${cnt === 1 ? "" : "s"} (arrives next turn).`
         });
       }
@@ -4433,6 +4478,7 @@
     state.quickStepCommandId = null;
     state.quickStepDeckIndex = null;
     state.quickStepQuickDrawHandIndex = null;
+    state.quickStepQuickDrawCommandId = null;
     state.quickStepRecallInfo = null;
     state.tileStonePlaceActive = false;
     state.tileStonePlaceSrc = null;
@@ -4521,6 +4567,7 @@
 
         state.activeSide = nextId;
         state.hasAttackedThisTurn = false;
+        state.hasBracedThisTurn = false;
         state.mpSpentThisTurnHalf = 0;
         pruneExpiredCommands(state.units.p1);
         pruneExpiredCommands(state.units.p2);
@@ -4555,16 +4602,17 @@
         // Complete any locked-in card downloads into Hand (takes 1 turn to finish)
         if (nextUnit.downloading.length > 0) {
           const arrivedNames = [];
+          const testDeck = isTestDeckUnit(nextUnit);
           while (nextUnit.downloading.length > 0 && nextUnit.hand.length < HAND_MAX_SIZE) {
             const dlCardId = nextUnit.downloading.shift();
-            nextUnit.hand.push(dlCardId);
+            nextUnit.hand.push(testDeck ? { id: dlCardId, copyKind: "test" } : dlCardId);
             arrivedNames.push(BATTLE_CARDS[dlCardId].name);
           }
           if (arrivedNames.length > 0) {
             const cnt = arrivedNames.length;
             pushLog({
               owner: nextId,
-              priv: `${nextUnit.name} downloaded ${arrivedNames.join(" & ")} into Hand (${nextUnit.hand.length}/${HAND_MAX_SIZE})!`,
+              priv: `${nextUnit.name} downloaded ${arrivedNames.join(" & ")}${testDeck ? " (TEST copies)" : ""} into Hand (${nextUnit.hand.length}/${HAND_MAX_SIZE})!`,
               pub: `${nextUnit.name} downloaded ${cnt} card${cnt === 1 ? "" : "s"} into Hand (${nextUnit.hand.length}/${HAND_MAX_SIZE})!`
             });
           }
@@ -4581,14 +4629,45 @@
     });
   }
 
-  function toggleStageDownload(deckIndex) {
+  function toggleStageDownload(deckIndex, removeOnly = false) {
     if (state.busy || state.winnerId || state.pendingAttack || !isMyTurn()) return;
     if (isGuest()) {
-      sendGuestAction("STAGE_DL", { deckIndex });
+      sendGuestAction("STAGE_DL", { deckIndex, removeOnly });
       return;
     }
     const activeUnit = state.units[state.activeSide];
     if (deckIndex < 0 || deckIndex >= activeUnit.deck.length) return;
+
+    const testDeck = isTestDeckUnit(activeUnit);
+    if (testDeck) {
+      const lastPos = activeUnit.stagedDownloads.lastIndexOf(deckIndex);
+      if (removeOnly) {
+        if (lastPos !== -1) {
+          activeUnit.stagedDownloads.splice(lastPos, 1);
+          hideCursorTooltip();
+          renderCardModal();
+          syncUI();
+        }
+        return;
+      }
+      const atCap =
+        activeUnit.stagedDownloads.length >= activeUnit.dlBudget ||
+        activeUnit.hand.length + activeUnit.stagedDownloads.length >= HAND_MAX_SIZE;
+      if (atCap) {
+        if (lastPos !== -1) {
+          activeUnit.stagedDownloads.splice(lastPos, 1);
+          hideCursorTooltip();
+          renderCardModal();
+          syncUI();
+        }
+        return;
+      }
+      activeUnit.stagedDownloads.push(deckIndex);
+      hideCursorTooltip();
+      renderCardModal();
+      syncUI();
+      return;
+    }
 
     const existingPos = activeUnit.stagedDownloads.indexOf(deckIndex);
     if (existingPos !== -1) {
@@ -4598,6 +4677,7 @@
       syncUI();
       return;
     }
+    if (removeOnly) return;
 
     if (
       activeUnit.stagedDownloads.length >= activeUnit.dlBudget ||
@@ -4623,6 +4703,7 @@
 
   function discardFromDeck(unit, deckIndex) {
     if (deckIndex < 0 || deckIndex >= unit.deck.length) return null;
+    if (isTestDeckUnit(unit)) return unit.deck[deckIndex];
     const [cardId] = unit.deck.splice(deckIndex, 1);
     unit.stagedDownloads = unit.stagedDownloads
       .filter((i) => i !== deckIndex)
@@ -4677,10 +4758,13 @@
 
   function consumeRetrievalSource(unit, src) {
     if (!src) return;
-    if (src.mode === "hand") {
+    if (src.mode === "command") {
+      markCommandUsed(unit, src.commandId);
+    } else if (src.mode === "hand") {
       discardFromHand(unit, src.handIdx);
     } else if (src.mode === "quick_draw") {
-      discardFromHand(unit, src.qdHandIdx);
+      if (src.qdCommandId) markCommandUsed(unit, src.qdCommandId);
+      else discardFromHand(unit, src.qdHandIdx);
       discardFromDeck(unit, src.deckIdx);
     }
   }
@@ -5006,6 +5090,18 @@
     const pusher = state.units[pc.pusherId];
     state.pushChoice = null;
     state.touchPendingMove = null;
+    if (pc.pushKind === "jump_out") {
+      const fromLabel = coordLabel(pusher.row, pusher.col);
+      const toLabel = coordLabel(row, col);
+      animateUnitAlongPath(pusher.id, [{ row: pusher.row, col: pusher.col }, { row, col }], 0.16, () => {
+        state.hitFx = { row, col, text: "JUMP OUT!", fxType: "dodge", framesLeft: 40, maxFrames: 40 };
+        pushLog(`${pusher.name} jumped out ${fromLabel} → ${toLabel} with ${pc.cardName || "Solar Fangs"}!`);
+        state.inspectedTile = { row, col };
+        refreshReachable();
+        syncUI();
+      });
+      return;
+    }
     if (pc.pushKind === "tile_stone") {
       const stone = objectById(pc.stoneId);
       if (!stone) { refreshReachable(); syncUI(); return; }
@@ -5036,7 +5132,11 @@
     const targetName = pc.pushKind === "tile_stone" ? "the Tile Stone" : state.units[pc.targetId].name;
     state.pushChoice = null;
     state.touchPendingMove = null;
-    pushLog(`${pusher.name} chose not to push ${targetName}.`);
+    if (pc.pushKind === "jump_out") {
+      pushLog(`${pusher.name} chose to stay at ${coordLabel(pusher.row, pusher.col)} (skipped ${pc.cardName || "Solar Fangs"} Jump-Out).`);
+    } else {
+      pushLog(`${pusher.name} chose not to push ${targetName}.`);
+    }
     refreshReachable();
     syncUI();
   }
@@ -5152,6 +5252,9 @@
         recycleDiscardIndex(activeUnit, src.fromRecall.discardIdx);
         consumeRetrievalSource(activeUnit, src.fromRecall.source);
         discardFromDeck(activeUnit, src.deckIndex);
+      } else if (src.qdCommandId) {
+        markCommandUsed(activeUnit, src.qdCommandId);
+        discardFromDeck(activeUnit, src.deckIndex);
       } else {
         discardFromHand(activeUnit, src.qdHandIdx);
         discardFromDeck(activeUnit, src.deckIndex);
@@ -5162,12 +5265,20 @@
   function formatAttackSourcePrefix(src) {
     if (src.kind === "command") return "[Command] ";
     if (src.kind === "recall") {
-      const via = src.retrievalSource && src.retrievalSource.mode === "quick_draw" ? "Quick Draw → Emergency Recall" : "Emergency Recall";
-      return `sacrificed ${via} to `;
+      const via = src.retrievalSource && src.retrievalSource.mode === "command"
+        ? "Command: Emergency Recall"
+        : src.retrievalSource && src.retrievalSource.mode === "quick_draw"
+          ? "Quick Draw → Emergency Recall"
+          : "Emergency Recall";
+      return `used ${via} to `;
     }
     if (src.kind === "quick_draw") {
-      const via = src.fromRecall ? "Emergency Recall → Quick Draw" : "Quick Draw";
-      return `sacrificed ${via} to `;
+      const via = src.qdCommandId
+        ? "Command: Quick Draw"
+        : src.fromRecall
+          ? "Emergency Recall → Quick Draw"
+          : "Quick Draw";
+      return `used ${via} to `;
     }
     return "";
   }
@@ -5260,7 +5371,7 @@
     const asShot = isShotOnly ? true : isMeleeOnly ? false : (card.kind === "shot" || (card.kind === "melee" && card.throwable && !strike.canHit));
 
     let gainedFangsCopy = null;
-    if (card.throwable && !usedCopyKind && activeUnit.hand.length < HAND_MAX_SIZE) {
+    if (card.throwable && !isDerivedTempCopy(usedCopyKind) && activeUnit.hand.length < HAND_MAX_SIZE) {
       gainedFangsCopy = asShot ? "melee_only" : "shot_only";
       activeUnit.hand.push({ id: cardId, copyKind: gainedFangsCopy });
     }
@@ -5326,9 +5437,9 @@
     state.hasAttackedThisTurn = true;
     closeCardModal();
 
-    // Solar Fangs twin-dagger effect: using a real Throwable melee card grants a temporary complementary copy!
+    // Solar Fangs twin-dagger effect: using a real (or TEST) Throwable melee card grants a temporary complementary copy!
     let gainedFangsCopy = null;
-    if (card.throwable && !usedCopyKind && activeUnit.hand.length < HAND_MAX_SIZE) {
+    if (card.throwable && !isDerivedTempCopy(usedCopyKind) && activeUnit.hand.length < HAND_MAX_SIZE) {
       gainedFangsCopy = asShot ? "melee_only" : "shot_only";
       activeUnit.hand.push({ id: cardId, copyKind: gainedFangsCopy });
     }
@@ -5339,7 +5450,7 @@
 
     // Vulcan Sledge: grants a small 50 HP barrier if user doesn't have one (skipped on Melee-Only copy)
     let barrierNote = "";
-    if (card.grantBarrierHp && !usedCopyKind && card.kind === "melee" && effectiveDefenseBuff(activeUnit) <= 0) {
+    if (card.grantBarrierHp && !isDerivedTempCopy(usedCopyKind) && card.kind === "melee" && effectiveDefenseBuff(activeUnit) <= 0) {
       activeUnit.defenseBuff = card.grantBarrierHp;
       barrierNote = ` (+${card.grantBarrierHp} HP barrier!)`;
     }
@@ -5461,12 +5572,43 @@
   }
 
   function playCommandCard(cardId) {
-    if (state.busy || state.winnerId || state.pendingAttack || state.pushChoice || !isMyTurn() || !areOnlineClassesReady()) return;
+    if (state.busy || state.winnerId || state.pendingAttack || state.pushChoice || state.hasBracedThisTurn || !isMyTurn() || !areOnlineClassesReady()) return;
     const activeUnit = state.units[state.activeSide];
     if (isOnTileType(activeUnit, "void")) return;
     if (!getUnitCommands(activeUnit).includes(cardId) || isCommandUsed(activeUnit, cardId)) return;
     const card = BATTLE_CARDS[cardId];
     if (!card) return;
+
+    if (card.kind === "utility") {
+      const deckChoices = getDeckCardGroups(activeUnit, (cid) => cid !== "quick_draw");
+      if (deckChoices.length === 0) return;
+      state.quickDrawHandIndex = null;
+      state.quickDrawCommandId = cardId;
+      state.quickDrawFromRecall = null;
+      state.modalMode = "quick_draw";
+      hideCursorTooltip();
+      renderCardModal();
+      return;
+    }
+
+    if (card.id === "card_return") {
+      if (getEligibleReturnDiscardIndices(activeUnit).length === 0) return;
+      state.retrievalSource = { mode: "command", commandId: cardId };
+      state.returnSelectedIndices = [];
+      state.modalMode = "card_return";
+      hideCursorTooltip();
+      renderCardModal();
+      return;
+    }
+
+    if (card.id === "emergency_recall") {
+      if (getDiscardCardGroups(activeUnit, (cid) => !isRetrievalCard(cid)).length === 0) return;
+      state.retrievalSource = { mode: "command", commandId: cardId };
+      state.modalMode = "emergency_recall";
+      hideCursorTooltip();
+      renderCardModal();
+      return;
+    }
 
     if (card.kind === "movement") {
       if (getCardinalNeighbors(activeUnit.row, activeUnit.col).length === 0) return;
@@ -5476,6 +5618,7 @@
       state.quickStepCommandId = cardId;
       state.quickStepDeckIndex = null;
       state.quickStepQuickDrawHandIndex = null;
+      state.quickStepQuickDrawCommandId = null;
       state.quickStepRecallInfo = null;
       refreshReachable();
       syncUI();
@@ -5504,8 +5647,10 @@
         maxFrames: 44
       };
       const reinfNote = isOnTileType(activeUnit, "metal") ? " (+50 Reinforced!)" : "";
-      pushLog(`${activeUnit.name} used Command: ${card.name} (+${effBuff} DEF Buff${reinfNote}) and ended their turn.`);
-      endActiveTurn(true);
+      pushLog(`${activeUnit.name} used Command: ${card.name} (+${effBuff} DEF Buff${reinfNote}) — Actions locked for this turn (download cards if needed, then End Turn).`);
+      state.hasBracedThisTurn = true;
+      refreshReachable();
+      syncUI();
       return;
     }
 
@@ -5515,7 +5660,7 @@
   }
 
   function playHandCard(handIndex) {
-    if (state.busy || state.winnerId || state.pendingAttack || state.pushChoice || !isMyTurn() || !areOnlineClassesReady()) return;
+    if (state.busy || state.winnerId || state.pendingAttack || state.pushChoice || state.hasBracedThisTurn || !isMyTurn() || !areOnlineClassesReady()) return;
     const activeUnit = state.units[state.activeSide];
     if (isOnTileType(activeUnit, "void")) return;
     const entry = activeUnit.hand[handIndex];
@@ -5529,6 +5674,7 @@
       const deckChoices = getDeckCardGroups(activeUnit, (cid) => cid !== "quick_draw");
       if (deckChoices.length === 0) return;
       state.quickDrawHandIndex = handIndex;
+      state.quickDrawCommandId = null;
       state.quickDrawFromRecall = null;
       state.modalMode = "quick_draw";
       hideCursorTooltip();
@@ -5591,9 +5737,11 @@
         maxFrames: 44
       };
       const reinfNote = isOnTileType(activeUnit, "metal") ? " (+50 Reinforced!)" : "";
-      const vanNote = copyKind === "illusory" ? "Illusory Copy vanished" : "discarded";
-      pushLog(`${activeUnit.name} activated ${card.name} (+${effBuff} DEF Buff${reinfNote}, ${vanNote}) and ended their turn.`);
-      endActiveTurn(true);
+      const vanNote = copyKind ? `${copyKindLabel(copyKind)} Copy vanished` : "discarded";
+      pushLog(`${activeUnit.name} activated ${card.name} (+${effBuff} DEF Buff${reinfNote}, ${vanNote}) — Actions locked for this turn (download cards if needed, then End Turn).`);
+      state.hasBracedThisTurn = true;
+      refreshReachable();
+      syncUI();
       return;
     }
 
@@ -5642,8 +5790,12 @@
       framesLeft: 42,
       maxFrames: 42
     };
-    const viaStr = src.mode === "quick_draw" ? "Quick Draw → Card Return" : "Card Return";
-    pushLog(`${activeUnit.name} sacrificed ${viaStr} to return ${returnedNames.join(" & ")} from Discard back into Deck!`);
+    const viaStr = src.mode === "command"
+      ? "Command: Card Return"
+      : src.mode === "quick_draw"
+        ? (src.qdCommandId ? "Command: Quick Draw → Card Return" : "Quick Draw → Card Return")
+        : "Card Return";
+    pushLog(`${activeUnit.name} used ${viaStr} to return ${returnedNames.join(" & ")} from Discard back into Deck!`);
     refreshReachable();
     syncUI();
   }
@@ -5663,6 +5815,7 @@
       if (deckChoices.length === 0) return;
       state.quickDrawFromRecall = { source: src, discardIdx };
       state.quickDrawHandIndex = null;
+      state.quickDrawCommandId = null;
       state.modalMode = "quick_draw";
       hideCursorTooltip();
       renderCardModal();
@@ -5676,6 +5829,7 @@
       state.quickStepHandIndex = null;
       state.quickStepDeckIndex = null;
       state.quickStepQuickDrawHandIndex = null;
+      state.quickStepQuickDrawCommandId = null;
       state.quickStepRecallInfo = { source: src, discardIdx, qdDeckIdx: null };
       refreshReachable();
       syncUI();
@@ -5705,9 +5859,15 @@
         maxFrames: 44
       };
       const reinfNote = isOnTileType(activeUnit, "metal") ? " (+50 Reinforced!)" : "";
-      const viaStr = src.mode === "quick_draw" ? "Quick Draw → Emergency Recall" : "Emergency Recall";
-      pushLog(`${activeUnit.name} sacrificed ${viaStr} to recall ${card.name} (+${effBuff} DEF Buff${reinfNote}) and ended their turn.`);
-      endActiveTurn(true);
+      const viaStr = src.mode === "command"
+        ? "Command: Emergency Recall"
+        : src.mode === "quick_draw"
+          ? (src.qdCommandId ? "Command: Quick Draw → Emergency Recall" : "Quick Draw → Emergency Recall")
+          : "Emergency Recall";
+      pushLog(`${activeUnit.name} used ${viaStr} to recall ${card.name} (+${effBuff} DEF Buff${reinfNote}) — Actions locked for this turn (download cards if needed, then End Turn).`);
+      state.hasBracedThisTurn = true;
+      refreshReachable();
+      syncUI();
       return;
     }
 
@@ -5726,15 +5886,17 @@
     const activeUnit = state.units[state.activeSide];
     if (isOnTileType(activeUnit, "void")) return;
     const qdHandIdx = state.quickDrawHandIndex;
+    const qdCommandId = state.quickDrawCommandId;
     const fromRecall = state.quickDrawFromRecall;
-    if (!fromRecall && (qdHandIdx === null || handCardId(activeUnit.hand[qdHandIdx]) !== "quick_draw")) return;
+    if (!fromRecall && !qdCommandId && (qdHandIdx === null || handCardId(activeUnit.hand[qdHandIdx]) !== "quick_draw")) return;
+    if (qdCommandId && (!getUnitCommands(activeUnit).includes(qdCommandId) || isCommandUsed(activeUnit, qdCommandId))) return;
     const cardId = activeUnit.deck[deckIndex];
     const card = BATTLE_CARDS[cardId];
     if (!card || card.kind === "utility") return;
 
     if (card.id === "card_return") {
       if (getEligibleReturnDiscardIndices(activeUnit).length === 0) return;
-      state.retrievalSource = { mode: "quick_draw", qdHandIdx, deckIdx: deckIndex };
+      state.retrievalSource = { mode: "quick_draw", qdHandIdx, qdCommandId, deckIdx: deckIndex };
       state.returnSelectedIndices = [];
       state.modalMode = "card_return";
       hideCursorTooltip();
@@ -5744,7 +5906,7 @@
 
     if (card.id === "emergency_recall") {
       if (getDiscardCardGroups(activeUnit, (cid) => !isRetrievalCard(cid)).length === 0) return;
-      state.retrievalSource = { mode: "quick_draw", qdHandIdx, deckIdx: deckIndex };
+      state.retrievalSource = { mode: "quick_draw", qdHandIdx, qdCommandId, deckIdx: deckIndex };
       state.modalMode = "emergency_recall";
       hideCursorTooltip();
       renderCardModal();
@@ -5760,10 +5922,12 @@
       if (fromRecall) {
         state.quickStepDeckIndex = null;
         state.quickStepQuickDrawHandIndex = null;
+        state.quickStepQuickDrawCommandId = null;
         state.quickStepRecallInfo = { source: fromRecall.source, discardIdx: fromRecall.discardIdx, qdDeckIdx: deckIndex };
       } else {
         state.quickStepDeckIndex = deckIndex;
         state.quickStepQuickDrawHandIndex = qdHandIdx;
+        state.quickStepQuickDrawCommandId = qdCommandId;
         state.quickStepRecallInfo = null;
       }
       refreshReachable();
@@ -5774,7 +5938,7 @@
     if (card.kind === "defense") {
       if (state.hasAttackedThisTurn) return;
       if (isGuest()) {
-        sendGuestAction("QUICK_DRAW_PLAY", { qdHandIdx, fromRecall, deckIndex });
+        sendGuestAction("QUICK_DRAW_PLAY", { qdHandIdx, qdCommandId, fromRecall, deckIndex });
         closeCardModal();
         return;
       }
@@ -5782,6 +5946,9 @@
       if (fromRecall) {
         recycleDiscardIndex(activeUnit, fromRecall.discardIdx);
         consumeRetrievalSource(activeUnit, fromRecall.source);
+        discardFromDeck(activeUnit, deckIndex);
+      } else if (qdCommandId) {
+        markCommandUsed(activeUnit, qdCommandId);
         discardFromDeck(activeUnit, deckIndex);
       } else {
         discardFromHand(activeUnit, qdHandIdx);
@@ -5800,19 +5967,21 @@
         maxFrames: 44
       };
       const reinfNote = isOnTileType(activeUnit, "metal") ? " (+50 Reinforced!)" : "";
-      const viaStr = fromRecall ? "Emergency Recall → Quick Draw" : "Quick Draw";
-      pushLog(`${activeUnit.name} sacrificed ${viaStr} to activate ${card.name} from Deck (+${effBuff} DEF Buff${reinfNote}) and ended their turn.`);
-      endActiveTurn(true);
+      const viaStr = qdCommandId ? "Command: Quick Draw" : fromRecall ? "Emergency Recall → Quick Draw" : "Quick Draw";
+      pushLog(`${activeUnit.name} used ${viaStr} to activate ${card.name} from Deck (+${effBuff} DEF Buff${reinfNote}) — Actions locked for this turn (download cards if needed, then End Turn).`);
+      state.hasBracedThisTurn = true;
+      refreshReachable();
+      syncUI();
       return;
     }
 
     if (card.kind === "object") {
-      startTileStonePlacement({ kind: "quick_draw", qdHandIdx, fromRecall, deckIndex });
+      startTileStonePlacement({ kind: "quick_draw", qdHandIdx, qdCommandId, fromRecall, deckIndex });
       return;
     }
 
     if (card.kind === "melee" || card.kind === "shot") {
-      promptOrLaunchAttackCard(cardId, { kind: "quick_draw", qdHandIdx, fromRecall, deckIndex });
+      promptOrLaunchAttackCard(cardId, { kind: "quick_draw", qdHandIdx, qdCommandId, fromRecall, deckIndex });
     }
   }
 
@@ -5826,6 +5995,7 @@
       state.quickStepCommandId = null;
       state.quickStepDeckIndex = null;
       state.quickStepQuickDrawHandIndex = null;
+      state.quickStepQuickDrawCommandId = null;
       state.quickStepRecallInfo = null;
       refreshReachable();
       syncUI();
@@ -5840,6 +6010,7 @@
         commandId: state.quickStepCommandId,
         deckIdx: state.quickStepDeckIndex,
         qdHandIdx: state.quickStepQuickDrawHandIndex,
+        qdCommandId: state.quickStepQuickDrawCommandId,
         recallInfo: state.quickStepRecallInfo
       });
       state.quickStepActive = false;
@@ -5847,6 +6018,7 @@
       state.quickStepCommandId = null;
       state.quickStepDeckIndex = null;
       state.quickStepQuickDrawHandIndex = null;
+      state.quickStepQuickDrawCommandId = null;
       state.quickStepRecallInfo = null;
       refreshReachable();
       syncUI();
@@ -5859,7 +6031,8 @@
     const startedOnFog = isOnTileType(activeUnit, "mist");
     const recallInfo = state.quickStepRecallInfo;
     const commandId = state.quickStepCommandId;
-    const viaQuickDraw = state.quickStepDeckIndex !== null && state.quickStepQuickDrawHandIndex !== null;
+    const qdCommandId = state.quickStepQuickDrawCommandId;
+    const viaQuickDraw = state.quickStepDeckIndex !== null && (state.quickStepQuickDrawHandIndex !== null || qdCommandId !== null);
     const usedCopyKind = (!recallInfo && !viaQuickDraw && !commandId && state.quickStepHandIndex !== null)
       ? handCopyKind(activeUnit.hand[state.quickStepHandIndex])
       : null;
@@ -5872,7 +6045,12 @@
       consumeRetrievalSource(activeUnit, recallInfo.source);
       if (recallInfo.qdDeckIdx !== null) discardFromDeck(activeUnit, recallInfo.qdDeckIdx);
     } else if (viaQuickDraw) {
-      discardFromHand(activeUnit, state.quickStepQuickDrawHandIndex);
+      if (qdCommandId) {
+        if (!getUnitCommands(activeUnit).includes(qdCommandId) || isCommandUsed(activeUnit, qdCommandId)) return;
+        markCommandUsed(activeUnit, qdCommandId);
+      } else {
+        discardFromHand(activeUnit, state.quickStepQuickDrawHandIndex);
+      }
       discardFromDeck(activeUnit, state.quickStepDeckIndex);
     } else if (state.quickStepHandIndex !== null) {
       discardFromHand(activeUnit, state.quickStepHandIndex);
@@ -5882,25 +6060,26 @@
     state.quickStepCommandId = null;
     state.quickStepDeckIndex = null;
     state.quickStepQuickDrawHandIndex = null;
+    state.quickStepQuickDrawCommandId = null;
     state.quickStepRecallInfo = null;
 
-    // Fog Space: using a real Movement card (or Command Quick Step) as a normal action grants an Illusory Copy in Hand!
+    // Fog Space: using a real (or TEST) Movement card (or Command Quick Step) as a normal action grants an Illusory Copy in Hand!
     let gainedIllusory = false;
-    if (startedOnFog && !usedCopyKind && activeUnit.hand.length < HAND_MAX_SIZE) {
+    if (startedOnFog && !isDerivedTempCopy(usedCopyKind) && activeUnit.hand.length < HAND_MAX_SIZE) {
       activeUnit.hand.push({ id: "quick_step", copyKind: "illusory" });
       gainedIllusory = true;
     }
 
     animateUnitAlongPath(activeUnit.id, [{ row: activeUnit.row, col: activeUnit.col }, { row, col }], 0.16, () => {
       const fogNote = gainedIllusory ? " Fog Space created an Illusory Copy in Hand!" : "";
-      const vanNote = usedCopyKind === "illusory" ? "Illusory Copy vanished" : "discarded";
+      const vanNote = usedCopyKind ? `${copyKindLabel(usedCopyKind)} Copy vanished` : "discarded";
       pushLog(
         commandId
           ? `${activeUnit.name} used Command: Quick Step ${fromLabel} → ${toLabel} (0 MP).${fogNote}`
           : recallInfo
-            ? `${activeUnit.name} sacrificed Emergency Recall to use Quick Step: ${fromLabel} → ${toLabel} (0 MP).${fogNote}`
+            ? `${activeUnit.name} used Emergency Recall for Quick Step: ${fromLabel} → ${toLabel} (0 MP).${fogNote}`
             : viaQuickDraw
-              ? `${activeUnit.name} sacrificed Quick Draw to use Quick Step from Deck: ${fromLabel} → ${toLabel} (0 MP).${fogNote}`
+              ? `${activeUnit.name} used ${qdCommandId ? "Command: Quick Draw" : "Quick Draw"} for Quick Step from Deck: ${fromLabel} → ${toLabel} (0 MP).${fogNote}`
               : `${activeUnit.name} used Quick Step: ${fromLabel} → ${toLabel} (0 MP, ${vanNote}).${fogNote}`
       );
       if (gainedIllusory) {
@@ -5951,8 +6130,9 @@
     const defender = state.units[pa.defenderId];
     const atkCard = BATTLE_CARDS[pa.atkCardId];
     const isShot = !!pa.isShot;
+    const isLunge = !!pa.isLunge;
     closeReactionOverlay();
-    applyDamageHit(attacker, defender, atkCard, "attack", isShot);
+    applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge });
   }
 
   function formatIncomingBannerHtml(attacker, defender, atkCard, isShot) {
@@ -6259,21 +6439,24 @@
         let ctaText = cmdUsed ? cmdCtaUsed : `▶ REACT (${spendLbl})`;
 
         if (effReactKind === "COUNTER") {
-          const defDmg = calcCardDamage(defCard, defender, false);
           const isDeflectShot = isShot && defCard.deflect;
+          const defDmg = isDeflectShot ? atkDmg : calcCardDamage(defCard, defender, false);
           const advText = !calc.prbMode ? (calc.styleAdv > 0 ? " (+2)" : calc.styleAdv < 0 ? " (-2)" : "") : "";
           const matNote = !calc.prbMode && calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
           const rngNote = !calc.prbMode && calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
           const stunNote = defCard.counterStun ? ` · <strong>STUNS</strong>` : "";
+          const dmgPart = isDeflectShot
+            ? `Returns <strong>${defDmg} Shot DMG</strong> · <strong>Not consumed!</strong>`
+            : `<strong>${defDmg} ${defCard.statLabel}-based DMG</strong>`;
           detailLine = usableVsAtk
-            ? `${prbRuleText(calc.prb, calc)}<br/>${isDeflectShot ? "DEFLECT" : "COUNTER"} · <strong>${defDmg} ${defCard.statLabel}-based DMG</strong>${advText}${stunNote}${matNote}${rngNote}`
+            ? `${prbRuleText(calc.prb, calc)}<br/>${isDeflectShot ? "DEFLECT" : "COUNTER"} · ${dmgPart}${advText}${stunNote}${matNote}${rngNote}`
             : `Cannot counter a distant SHOT without the <strong>DEFLECT</strong> tag (must share same space).`;
           ctaText = cmdUsed
             ? cmdCtaUsed
             : !usableVsAtk
               ? "Needs DEFLECT or Same Space"
               : isDeflectShot
-                ? `▶ DEFLECT (${spendLbl})`
+                ? (isCmd ? "▶ DEFLECT (KEEPS CMD)" : "▶ DEFLECT (KEEPS CARD)")
                 : `▶ COUNTER (${spendLbl})`;
         } else if (effReactKind === "DODGE") {
           cardExtraCls += " card-dodge";
@@ -6306,7 +6489,7 @@
             const chip = Math.max(0, atkDmg - blk);
             const reinfNote = !calc.prbMode && calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
             const rngNote = !calc.prbMode && calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
-            const copyNote = defCard.blockCopyKind && !copyKind ? ` · Gains <strong>${copyKindLabel(defCard.blockCopyKind)}</strong> copy` : "";
+            const copyNote = defCard.blockCopyKind && !isDerivedTempCopy(copyKind) ? ` · Gains <strong>${copyKindLabel(defCard.blockCopyKind)}</strong> copy` : "";
             detailLine = `${prbRuleText(calc.prb, calc)}<br/>STR · Blocks <strong>${blk}</strong> DMG (${chip > 0 ? chip + " chip" : "0 chip"})${copyNote}${reinfNote}${rngNote}`;
             ctaText = cmdUsed ? cmdCtaUsed : `▶ BLOCK (${spendLbl})`;
           }
@@ -6350,6 +6533,68 @@
         const cmdGrid = document.createElement("div");
         cmdGrid.className = "actions-subgrid";
         reactCmdIds.forEach((cid) => {
+          const defCard = BATTLE_CARDS[cid];
+          const cmdUsed = isCommandUsed(defender, cid);
+          const cdLbl = commandCooldownLabel(defender, cid);
+          const cmdBadgeHtml = `<div class="card-tags-row"><span class="card-tag-pill ${cmdUsed ? "tag-command-used" : "tag-command"}">${cmdUsed ? cdLbl : "COMMAND"}</span></div>`;
+          const usedCls = " card-command" + (cmdUsed ? " card-command-used" : "");
+
+          if (defCard.kind === "utility") {
+            const deckReacts = getEligibleDeckReactionGroups(defender, true);
+            const totalAvail = deckReacts.reduce((sum, g) => sum + g.count, 0);
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "battle-card card-utility" + usedCls;
+            btn.disabled = cmdUsed || totalAvail === 0;
+            btn.innerHTML = `
+              ${cardTagsHtml(defCard)}
+              ${cmdBadgeHtml}
+              <span class="card-name">${defCard.name}</span>
+              <span class="prb-badge util">DECK REACT</span>
+              <span class="card-desc">Instantly react with any Reaction card still in your Deck (${totalAvail} left).</span>
+              <span class="card-cta" style="color:#e9d5ff">${cmdUsed ? (cdLbl === "USED LAST TURN" ? "Cooldown (Used Last Turn)" : "Used This Turn") : totalAvail > 0 ? "▶ PICK FROM DECK (CMD)" : "No Reactions in Deck"}</span>
+            `;
+            btn.addEventListener("click", () => {
+              if (cmdUsed || totalAvail === 0) return;
+              pa.phase = "quick_draw_choose";
+              pa.quickDrawHandIndex = null;
+              pa.quickDrawCommandId = cid;
+              pa.quickDrawFromRecall = null;
+              pa.recallFromQuickDraw = null;
+              renderReactionQuickDraw();
+            });
+            cmdGrid.appendChild(btn);
+            return;
+          }
+
+          if (defCard.id === "emergency_recall") {
+            const discReacts = getEligibleDiscardReactionGroups(defender, true);
+            const totalAvail = discReacts.reduce((sum, g) => sum + g.count, 0);
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "battle-card card-retrieval" + usedCls;
+            btn.disabled = cmdUsed || totalAvail === 0;
+            btn.innerHTML = `
+              ${cardTagsHtml(defCard)}
+              ${cmdBadgeHtml}
+              <span class="card-name">${defCard.name}</span>
+              <span class="prb-badge retr">DISCARD REACT</span>
+              <span class="card-desc">Instantly react with a non-Retrieval Reaction card from Discard (${totalAvail} left).</span>
+              <span class="card-cta" style="color:#99f6e4">${cmdUsed ? (cdLbl === "USED LAST TURN" ? "Cooldown (Used Last Turn)" : "Used This Turn") : totalAvail > 0 ? "▶ PICK FROM DISCARD (CMD)" : "No Reactions in Discard"}</span>
+            `;
+            btn.addEventListener("click", () => {
+              if (cmdUsed || totalAvail === 0) return;
+              pa.phase = "recall_choose";
+              pa.recallHandIndex = null;
+              pa.recallCommandId = cid;
+              pa.recallFromQuickDraw = null;
+              pa.quickDrawFromRecall = null;
+              renderReactionRecall();
+            });
+            cmdGrid.appendChild(btn);
+            return;
+          }
+
           if (cid === "solar_palm") {
             const extraCards = buildSolarPalmSpecialReactCards(pa, attacker, defender, { isCommand: true, returnPhase: "choose" });
             const canCtr = isReactionCardUsableAgainstAttack(BATTLE_CARDS.solar_palm, pa, null, "counter");
@@ -6409,6 +6654,7 @@
             btn.addEventListener("click", () => {
               pa.phase = "quick_draw_choose";
               pa.quickDrawHandIndex = handIdx;
+              pa.quickDrawCommandId = null;
               pa.quickDrawFromRecall = null;
               pa.recallFromQuickDraw = null;
               renderReactionQuickDraw();
@@ -6422,10 +6668,11 @@
             const totalAvail = discReacts.reduce((sum, g) => sum + g.count, 0);
             const btn = document.createElement("button");
             btn.type = "button";
-            btn.className = "battle-card card-retrieval";
+            btn.className = "battle-card card-retrieval" + (copyKind ? ` card-${copyKind}` : "");
             btn.disabled = totalAvail === 0;
             btn.innerHTML = `
               ${cardTagsHtml(defCard)}
+              ${copyKind ? `<div class="card-tags-row">${copyTagPillHtml(copyKind)}</div>` : ""}
               <span class="card-name">${defCard.name}</span>
               <span class="prb-badge retr">DISCARD REACT</span>
               <span class="card-desc">Sacrifice to instantly react with a non-Retrieval Reaction card from Discard (${totalAvail} left).</span>
@@ -6434,6 +6681,7 @@
             btn.addEventListener("click", () => {
               pa.phase = "recall_choose";
               pa.recallHandIndex = handIdx;
+              pa.recallCommandId = null;
               pa.recallFromQuickDraw = null;
               pa.quickDrawFromRecall = null;
               renderReactionRecall();
@@ -6566,8 +6814,9 @@
           `;
           btn.addEventListener("click", () => {
             pa.phase = "recall_choose";
-            pa.recallFromQuickDraw = { quickDrawHandIdx: pa.quickDrawHandIndex, deckIdx: grp.pickDeckIdx };
+            pa.recallFromQuickDraw = { quickDrawHandIdx: pa.quickDrawHandIndex, quickDrawCommandId: pa.quickDrawCommandId || null, deckIdx: grp.pickDeckIdx };
             pa.recallHandIndex = null;
+            pa.recallCommandId = null;
             renderReactionRecall();
           });
           grid.appendChild(btn);
@@ -6576,8 +6825,8 @@
 
         if (defCard.id === "solar_palm") {
           const baseSp = fromRecall
-            ? { kind: "recall_qd", recallHandIdx: fromRecall.recallHandIdx, discardIdx: fromRecall.discardIdx, deckIdx: grp.pickDeckIdx }
-            : { kind: "quick_draw", quickDrawHandIdx: pa.quickDrawHandIndex, deckIdx: grp.pickDeckIdx };
+            ? { kind: "recall_qd", recallHandIdx: fromRecall.recallHandIdx, recallCommandId: fromRecall.recallCommandId || null, discardIdx: fromRecall.discardIdx, deckIdx: grp.pickDeckIdx }
+            : { kind: "quick_draw", quickDrawHandIdx: pa.quickDrawHandIndex, quickDrawCommandId: pa.quickDrawCommandId || null, deckIdx: grp.pickDeckIdx };
           const spCards = buildSolarPalmSpecialReactCards(pa, attacker, defender, {
             spendLbl: "QUICK DRAW",
             prefixPillHtml: `<span class="card-tag-pill tag-utility">DECK ×${grp.count}</span>`,
@@ -6598,12 +6847,16 @@
         let ctaText = "▶ REACT (FROM DECK)";
 
         if (effReactKind === "COUNTER") {
-          const defDmg = calcCardDamage(defCard, defender, false);
           const isDeflectShot = isShot && defCard.deflect;
+          const defDmg = isDeflectShot ? atkDmg : calcCardDamage(defCard, defender, false);
           const advText = !calc.prbMode ? (calc.styleAdv > 0 ? " (+2)" : calc.styleAdv < 0 ? " (-2)" : "") : "";
           const matNote = !calc.prbMode && calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
           const rngNote = !calc.prbMode && calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
-          detailLine = `${prbRuleText(calc.prb, calc)}<br/>${isDeflectShot ? "DEFLECT" : "COUNTER"} · <strong>${defDmg} ${defCard.statLabel}-based DMG</strong>${advText}${matNote}${rngNote}`;
+          const stunNote = defCard.counterStun ? ` · <strong>STUNS</strong>` : "";
+          const dmgPart = isDeflectShot
+            ? `Returns <strong>${defDmg} Shot DMG</strong> · <strong>Not consumed!</strong>`
+            : `<strong>${defDmg} ${defCard.statLabel}-based DMG</strong>`;
+          detailLine = `${prbRuleText(calc.prb, calc)}<br/>${isDeflectShot ? "DEFLECT" : "COUNTER"} · ${dmgPart}${advText}${stunNote}${matNote}${rngNote}`;
           ctaText = isDeflectShot ? "▶ DEFLECT (QUICK DRAW)" : "▶ COUNTER (QUICK DRAW)";
         } else if (effReactKind === "DODGE") {
           cardExtraCls = " card-dodge";
@@ -6656,12 +6909,15 @@
             startReactionClash(grp.cardId, null, {
               kind: "recall_qd",
               recallHandIdx: fromRecall.recallHandIdx,
+              recallCommandId: fromRecall.recallCommandId || null,
               discardIdx: fromRecall.discardIdx,
               deckIdx: grp.pickDeckIdx
             });
           } else {
             startReactionClash(grp.cardId, null, {
+              kind: "quick_draw",
               quickDrawHandIdx: pa.quickDrawHandIndex,
+              quickDrawCommandId: pa.quickDrawCommandId || null,
               deckIdx: grp.pickDeckIdx
             });
           }
@@ -6683,11 +6939,13 @@
       if (fromRecall) {
         pa.phase = "recall_choose";
         pa.recallHandIndex = fromRecall.recallHandIdx;
+        pa.recallCommandId = fromRecall.recallCommandId || null;
         pa.quickDrawFromRecall = null;
         renderReactionRecall();
       } else {
         pa.phase = "choose";
         pa.quickDrawHandIndex = null;
+        pa.quickDrawCommandId = null;
         renderReactionChoose();
       }
     });
@@ -6771,8 +7029,9 @@
           `;
           btn.addEventListener("click", () => {
             pa.phase = "quick_draw_choose";
-            pa.quickDrawFromRecall = { recallHandIdx: pa.recallHandIndex, discardIdx: grp.pickDiscardIdx };
+            pa.quickDrawFromRecall = { recallHandIdx: pa.recallHandIndex, recallCommandId: pa.recallCommandId || null, discardIdx: grp.pickDiscardIdx };
             pa.quickDrawHandIndex = null;
+            pa.quickDrawCommandId = null;
             renderReactionQuickDraw();
           });
           grid.appendChild(btn);
@@ -6781,8 +7040,8 @@
 
         if (defCard.id === "solar_palm") {
           const baseSp = fromQd
-            ? { kind: "qd_recall", quickDrawHandIdx: fromQd.quickDrawHandIdx, deckIdx: fromQd.deckIdx, discardIdx: grp.pickDiscardIdx }
-            : { kind: "recall", recallHandIdx: pa.recallHandIndex, discardIdx: grp.pickDiscardIdx };
+            ? { kind: "qd_recall", quickDrawHandIdx: fromQd.quickDrawHandIdx, quickDrawCommandId: fromQd.quickDrawCommandId || null, deckIdx: fromQd.deckIdx, discardIdx: grp.pickDiscardIdx }
+            : { kind: "recall", recallHandIdx: pa.recallHandIndex, recallCommandId: pa.recallCommandId || null, discardIdx: grp.pickDiscardIdx };
           const spCards = buildSolarPalmSpecialReactCards(pa, attacker, defender, {
             spendLbl: "RECALL",
             prefixPillHtml: `<span class="card-tag-pill tag-retrieval">DISC ×${grp.count}</span>`,
@@ -6803,12 +7062,16 @@
         let ctaText = "▶ REACT (RECALL)";
 
         if (effReactKind === "COUNTER") {
-          const defDmg = calcCardDamage(defCard, defender, false);
           const isDeflectShot = isShot && defCard.deflect;
+          const defDmg = isDeflectShot ? atkDmg : calcCardDamage(defCard, defender, false);
           const advText = !calc.prbMode ? (calc.styleAdv > 0 ? " (+2)" : calc.styleAdv < 0 ? " (-2)" : "") : "";
           const matNote = !calc.prbMode && calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
           const rngNote = !calc.prbMode && calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
-          detailLine = `${prbRuleText(calc.prb, calc)}<br/>${isDeflectShot ? "DEFLECT" : "COUNTER"} · <strong>${defDmg} ${defCard.statLabel}-based DMG</strong>${advText}${matNote}${rngNote}`;
+          const stunNote = defCard.counterStun ? ` · <strong>STUNS</strong>` : "";
+          const dmgPart = isDeflectShot
+            ? `Returns <strong>${defDmg} Shot DMG</strong> · <strong>Not consumed!</strong>`
+            : `<strong>${defDmg} ${defCard.statLabel}-based DMG</strong>`;
+          detailLine = `${prbRuleText(calc.prb, calc)}<br/>${isDeflectShot ? "DEFLECT" : "COUNTER"} · ${dmgPart}${advText}${stunNote}${matNote}${rngNote}`;
           ctaText = isDeflectShot ? "▶ DEFLECT (RECALL)" : "▶ COUNTER (RECALL)";
         } else if (effReactKind === "DODGE") {
           cardExtraCls = " card-dodge";
@@ -6861,6 +7124,7 @@
             startReactionClash(grp.cardId, null, {
               kind: "qd_recall",
               quickDrawHandIdx: fromQd.quickDrawHandIdx,
+              quickDrawCommandId: fromQd.quickDrawCommandId || null,
               deckIdx: fromQd.deckIdx,
               discardIdx: grp.pickDiscardIdx
             });
@@ -6868,6 +7132,7 @@
             startReactionClash(grp.cardId, null, {
               kind: "recall",
               recallHandIdx: pa.recallHandIndex,
+              recallCommandId: pa.recallCommandId || null,
               discardIdx: grp.pickDiscardIdx
             });
           }
@@ -6889,11 +7154,13 @@
       if (fromQd) {
         pa.phase = "quick_draw_choose";
         pa.quickDrawHandIndex = fromQd.quickDrawHandIdx;
+        pa.quickDrawCommandId = fromQd.quickDrawCommandId || null;
         pa.recallFromQuickDraw = null;
         renderReactionQuickDraw();
       } else {
         pa.phase = "choose";
         pa.recallHandIndex = null;
+        pa.recallCommandId = null;
         renderReactionChoose();
       }
     });
@@ -6970,52 +7237,13 @@
       palmDodgeStoneId = picked.stoneId;
     }
 
-    // Used reaction card (and sacrificed Quick Draw / Emergency Recall) go to Discard Pile (Commands mark 1/turn & never discard; temp copies vanish!)
+    // Validate Command availability before rolling
     if (srcKind === "command") {
       if (!getUnitCommands(defender).includes(specialInfo.commandId) || isCommandUsed(defender, specialInfo.commandId)) return;
-      markCommandUsed(defender, specialInfo.commandId);
-      pushLog(`${defender.name} used Command: ${defCard.name} to react!`);
-    } else if (srcKind === "qd_recall") {
-      recycleDiscardIndex(defender, specialInfo.discardIdx);
-      discardFromHand(defender, specialInfo.quickDrawHandIdx);
-      discardFromDeck(defender, specialInfo.deckIdx);
-      pushLog(`${defender.name} sacrificed Quick Draw → Emergency Recall to react with ${defCard.name} from Discard!`);
-    } else if (srcKind === "recall_qd") {
-      recycleDiscardIndex(defender, specialInfo.discardIdx);
-      discardFromHand(defender, specialInfo.recallHandIdx);
-      discardFromDeck(defender, specialInfo.deckIdx);
-      pushLog(`${defender.name} sacrificed Emergency Recall → Quick Draw to react with ${defCard.name} from Deck!`);
-    } else if (srcKind === "recall") {
-      recycleDiscardIndex(defender, specialInfo.discardIdx);
-      discardFromHand(defender, specialInfo.recallHandIdx);
-      pushLog(`${defender.name} sacrificed Emergency Recall to react with ${defCard.name} from Discard!`);
-    } else if (srcKind === "quick_draw") {
-      discardFromHand(defender, specialInfo.quickDrawHandIdx);
-      discardFromDeck(defender, specialInfo.deckIdx);
-      pushLog(`${defender.name} sacrificed Quick Draw to react with ${defCard.name} from Deck!`);
-    } else {
-      discardFromHand(defender, defHandIndex);
-      if (usedCopyKind) {
-        pushLog(`${defender.name}'s ${copyKindLabel(usedCopyKind)} Copy of ${defCard.name} vanished on use.`);
-      }
-    }
-
-    // Countering with a real Throwable melee card (Solar Fangs) grants a Shot-Only copy in Hand!
-    if (defCard.throwable && !usedCopyKind && defender.hand.length < HAND_MAX_SIZE) {
-      defender.hand.push({ id: defCardId, copyKind: "shot_only" });
-      pushLog(`${defender.name} gained a Shot-Only copy of ${defCard.name} in Hand (vanishes on use)!`);
-    }
-
-    // Vulcan Sledge (BLOCK vs Shot) / Vulcan Buster (BLOCK reaction): regardless of success or failure, grants temporary copy!
-    if (defCard.blockCopyKind && effReactKind === "BLOCK" && !usedCopyKind && defender.hand.length < HAND_MAX_SIZE) {
-      defender.hand.push({ id: defCardId, copyKind: defCard.blockCopyKind });
-      pushLog(`${defender.name} gained a ${copyKindLabel(defCard.blockCopyKind)} copy of ${defCard.name} in Hand (vanishes on use)!`);
-    }
-
-    // Vulcan Sledge used as a real Melee COUNTER grants 50 HP barrier if defender has none (skipped on Melee-Only copy)
-    if (defCard.grantBarrierHp && effReactKind === "COUNTER" && !usedCopyKind && effectiveDefenseBuff(defender) <= 0) {
-      defender.defenseBuff = defCard.grantBarrierHp;
-      pushLog(`${defender.name}'s ${defCard.name} granted a ${defCard.grantBarrierHp} HP barrier!`);
+    } else if ((srcKind === "qd_recall" || srcKind === "quick_draw") && specialInfo.quickDrawCommandId) {
+      if (!getUnitCommands(defender).includes(specialInfo.quickDrawCommandId) || isCommandUsed(defender, specialInfo.quickDrawCommandId)) return;
+    } else if ((srcKind === "recall_qd" || srcKind === "recall") && specialInfo.recallCommandId) {
+      if (!getUnitCommands(defender).includes(specialInfo.recallCommandId) || isCommandUsed(defender, specialInfo.recallCommandId)) return;
     }
 
     const calc = computeReactionPrb(attacker, atkCard, defender, defCard, !!pa.isShot, usedCopyKind, reactMode);
@@ -7054,8 +7282,114 @@
       }
     }
 
+    // DEFLECT vs Shot (Solar Edge, Hawk Knife, etc.): deflecting a shot NEVER consumes the card (whether it succeeds or fails)!
+    const keepDeflectCard = Boolean(pa.isShot && defCard.deflect && effReactKind === "COUNTER");
+
+    const pullKeptDeckCardToHand = (deckIdx) => {
+      if (deckIdx < 0 || deckIdx >= defender.deck.length) return;
+      if (defender.hand.length >= HAND_MAX_SIZE) return;
+      if (isTestDeckUnit(defender)) {
+        defender.hand.push({ id: defender.deck[deckIdx], copyKind: "test" });
+      } else {
+        const [cid] = defender.deck.splice(deckIdx, 1);
+        defender.stagedDownloads = defender.stagedDownloads
+          .filter((i) => i !== deckIdx)
+          .map((i) => (i > deckIdx ? i - 1 : i));
+        defender.hand.push(cid);
+      }
+    };
+
+    // Used reaction card (and sacrificed Quick Draw / Emergency Recall) go to Discard Pile (Commands mark 1/turn & never discard; temp copies vanish!)
+    if (srcKind === "command") {
+      if (keepDeflectCard) {
+        pushLog(`${defender.name} used Command: ${defCard.name} to Deflect — not consumed!`);
+      } else {
+        markCommandUsed(defender, specialInfo.commandId);
+        pushLog(`${defender.name} used Command: ${defCard.name} to react!`);
+      }
+    } else if (srcKind === "qd_recall") {
+      if (keepDeflectCard && defender.hand.length < HAND_MAX_SIZE && specialInfo.discardIdx >= 0 && specialInfo.discardIdx < defender.discard.length) {
+        const [cid] = defender.discard.splice(specialInfo.discardIdx, 1);
+        defender.hand.push(cid);
+      } else {
+        recycleDiscardIndex(defender, specialInfo.discardIdx);
+      }
+      if (specialInfo.quickDrawCommandId) {
+        markCommandUsed(defender, specialInfo.quickDrawCommandId);
+      } else {
+        discardFromHand(defender, specialInfo.quickDrawHandIdx);
+      }
+      discardFromDeck(defender, specialInfo.deckIdx);
+      pushLog(`${defender.name} used ${specialInfo.quickDrawCommandId ? "Command: Quick Draw" : "Quick Draw"} → Emergency Recall to react with ${defCard.name} from Discard${keepDeflectCard ? ` (${defCard.name} kept in Hand!)` : "!"}`);
+    } else if (srcKind === "recall_qd") {
+      recycleDiscardIndex(defender, specialInfo.discardIdx);
+      if (specialInfo.recallCommandId) {
+        markCommandUsed(defender, specialInfo.recallCommandId);
+      } else {
+        discardFromHand(defender, specialInfo.recallHandIdx);
+      }
+      if (keepDeflectCard) {
+        pullKeptDeckCardToHand(specialInfo.deckIdx);
+      } else {
+        discardFromDeck(defender, specialInfo.deckIdx);
+      }
+      pushLog(`${defender.name} used ${specialInfo.recallCommandId ? "Command: Emergency Recall" : "Emergency Recall"} → Quick Draw to react with ${defCard.name} from Deck${keepDeflectCard ? ` (${defCard.name} kept!)` : "!"}`);
+    } else if (srcKind === "recall") {
+      if (keepDeflectCard && defender.hand.length < HAND_MAX_SIZE && specialInfo.discardIdx >= 0 && specialInfo.discardIdx < defender.discard.length) {
+        const [cid] = defender.discard.splice(specialInfo.discardIdx, 1);
+        defender.hand.push(cid);
+      } else {
+        recycleDiscardIndex(defender, specialInfo.discardIdx);
+      }
+      if (specialInfo.recallCommandId) {
+        markCommandUsed(defender, specialInfo.recallCommandId);
+      } else {
+        discardFromHand(defender, specialInfo.recallHandIdx);
+      }
+      pushLog(`${defender.name} used ${specialInfo.recallCommandId ? "Command: Emergency Recall" : "Emergency Recall"} to react with ${defCard.name} from Discard${keepDeflectCard ? ` (${defCard.name} kept in Hand!)` : "!"}`);
+    } else if (srcKind === "quick_draw") {
+      if (specialInfo.quickDrawCommandId) {
+        markCommandUsed(defender, specialInfo.quickDrawCommandId);
+      } else {
+        discardFromHand(defender, specialInfo.quickDrawHandIdx);
+      }
+      if (keepDeflectCard) {
+        pullKeptDeckCardToHand(specialInfo.deckIdx);
+      } else {
+        discardFromDeck(defender, specialInfo.deckIdx);
+      }
+      pushLog(`${defender.name} used ${specialInfo.quickDrawCommandId ? "Command: Quick Draw" : "Quick Draw"} to react with ${defCard.name} from Deck${keepDeflectCard ? ` (${defCard.name} kept!)` : "!"}`);
+    } else {
+      if (keepDeflectCard) {
+        pushLog(`${defender.name} attempted DEFLECT with ${defCard.name} — kept in Hand!`);
+      } else {
+        discardFromHand(defender, defHandIndex);
+        if (usedCopyKind) {
+          pushLog(`${defender.name}'s ${copyKindLabel(usedCopyKind)} Copy of ${defCard.name} vanished on use.`);
+        }
+      }
+    }
+
+    // Countering with a real (or TEST) Throwable melee card (Solar Fangs) grants a Shot-Only copy in Hand!
+    if (defCard.throwable && !isDerivedTempCopy(usedCopyKind) && defender.hand.length < HAND_MAX_SIZE) {
+      defender.hand.push({ id: defCardId, copyKind: "shot_only" });
+      pushLog(`${defender.name} gained a Shot-Only copy of ${defCard.name} in Hand (vanishes on use)!`);
+    }
+
+    // Vulcan Sledge (BLOCK vs Shot) / Vulcan Buster (BLOCK reaction): regardless of success or failure, grants temporary copy!
+    if (defCard.blockCopyKind && effReactKind === "BLOCK" && !isDerivedTempCopy(usedCopyKind) && defender.hand.length < HAND_MAX_SIZE) {
+      defender.hand.push({ id: defCardId, copyKind: defCard.blockCopyKind });
+      pushLog(`${defender.name} gained a ${copyKindLabel(defCard.blockCopyKind)} copy of ${defCard.name} in Hand (vanishes on use)!`);
+    }
+
+    // Vulcan Sledge used as a real (or TEST) Melee COUNTER grants 50 HP barrier if defender has none (skipped on Melee-Only copy)
+    if (defCard.grantBarrierHp && effReactKind === "COUNTER" && !isDerivedTempCopy(usedCopyKind) && effectiveDefenseBuff(defender) <= 0) {
+      defender.defenseBuff = defCard.grantBarrierHp;
+      pushLog(`${defender.name}'s ${defCard.name} granted a ${defCard.grantBarrierHp} HP barrier!`);
+    }
+
     let gainedPractice = false;
-    if (!succeeded && effReactKind === "COUNTER" && onTrainingMat && !usedCopyKind && defender.hand.length < HAND_MAX_SIZE) {
+    if (!succeeded && !keepDeflectCard && effReactKind === "COUNTER" && onTrainingMat && !isDerivedTempCopy(usedCopyKind) && defender.hand.length < HAND_MAX_SIZE) {
       defender.hand.push({ id: defCardId, copyKind: "practice" });
       gainedPractice = true;
     }
@@ -7070,6 +7404,7 @@
       effReactKind,
       reactMode,
       usedCopyKind,
+      keptCard: keepDeflectCard,
       calc,
       rolls,
       succeeded,
@@ -7117,6 +7452,7 @@
     const defender = state.units[pa.defenderId];
     const atkCard = BATTLE_CARDS[pa.atkCardId];
     const isShot = !!pa.isShot;
+    const isLunge = !!pa.isLunge;
     const pulledFrom = pa.pulledFrom ? { ...pa.pulledFrom } : null;
     const { defCardId, calc, succeeded, gainedPractice, rollSummary } = pa.clash;
     const defCard = BATTLE_CARDS[defCardId];
@@ -7265,7 +7601,7 @@
       const isDeflectShot = isShot && defCard.deflect;
       if (isDeflectShot) {
         fireShotBeam(defender, attacker, defender.id === "p1" ? "#38bdf8" : "#ff5466");
-        pushLog(`DEFLECT (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) SUCCEEDED! ${defender.name} reflected ${atkCard.name} back at ${attacker.name}!`);
+        pushLog(`DEFLECT (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) SUCCEEDED! ${defender.name} reflected ${atkCard.name} back at ${attacker.name} for ${atkDmg} Shot DMG (${defCard.name} kept!)`);
       } else {
         pushLog(`Counter (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) SUCCEEDED!`);
       }
@@ -7273,16 +7609,19 @@
         attacker.stunned = true;
         pushLog(`${defCard.name} STUNNED ${attacker.name} — their next turn will be skipped!`);
       }
+      const counterOpts = isDeflectShot
+        ? { dmgOverride: atkDmg, reflectedName: atkCard.name, reflectedPhasing: !!atkCard.phasing }
+        : {};
       if (returnToPulled && pulledFrom) {
         const fromLabel = coordLabel(defender.row, defender.col);
         const toLabel = coordLabel(pulledFrom.row, pulledFrom.col);
         animateUnitAlongPath(defender.id, [{ row: defender.row, col: defender.col }, pulledFrom], 0.2, () => {
           pushLog(`${defender.name} returned ${fromLabel} → ${toLabel} for free after countering Solar Palm PULL!`);
-          applyDamageHit(defender, attacker, defCard, "counter", false);
+          applyDamageHit(defender, attacker, defCard, "counter", false, counterOpts);
         });
         return;
       }
-      applyDamageHit(defender, attacker, defCard, "counter", false);
+      applyDamageHit(defender, attacker, defCard, "counter", false, counterOpts);
       return;
     }
     if (succeeded && effReactKind === "DODGE") {
@@ -7332,7 +7671,7 @@
       `${effReactKind} (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) FAILED.`
       + (gainedPractice ? ` Training Mat granted ${defender.name} a Practice Copy of ${defCard.name} (Reaction-only)!` : "")
     );
-    applyDamageHit(attacker, defender, atkCard, "attack", isShot);
+    applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge });
   }
 
   function playSyncedClashAnimation(pa) {
@@ -7550,11 +7889,11 @@
             : `BLOCK SUCCESS! ${defCard.name} (${blk} Power) completely negates ${atkCard.name} (${atkDmg} DMG)!`;
         }
       } else if (succeeded && effReactKind === "COUNTER") {
-        const defDmg = calcCardDamage(defCard, defender, false);
+        const defDmg = isDeflectShot ? atkDmg : calcCardDamage(defCard, defender, false);
         const stunSuffix = defCard.counterStun ? ` & STUNS ${attacker.name} (skips next turn)!` : "!";
         outEl.className = "clash-outcome success";
         outEl.textContent = isDeflectShot
-          ? `DEFLECT SUCCESS! ${defender.name} reflects ${atkCard.name} back at ${attacker.name} with ${defCard.name} for ${defDmg} DMG${stunSuffix}`
+          ? `DEFLECT SUCCESS! ${defender.name} reflects ${atkCard.name} back at ${attacker.name} for ${defDmg} Shot DMG (${defCard.name} kept)${stunSuffix}`
           : `COUNTER SUCCESS! ${defender.name} avoids damage & hits ${attacker.name} with ${defCard.name} for ${defDmg} DMG${stunSuffix}`;
         if (pa.pulledFrom) {
           const origLbl = coordLabel(pa.pulledFrom.row, pa.pulledFrom.col);
@@ -7593,7 +7932,7 @@
           + (gainedPractice ? ` Training Mat granted a Practice Copy of ${defCard.name} (Reaction-only)!` : "");
       } else {
         outEl.className = "clash-outcome failed";
-        outEl.textContent = `${isDeflectShot ? "DEFLECT" : effReactKind} FAILED! ${attacker.name}'s ${atkCard.name} hits ${defender.name} for ${atkDmg} DMG!`
+        outEl.textContent = `${isDeflectShot ? "DEFLECT" : effReactKind} FAILED! ${attacker.name}'s ${atkCard.name} hits ${defender.name} for ${atkDmg} DMG!${isDeflectShot ? ` (${defCard.name} not consumed!)` : ""}`
           + (gainedPractice ? ` Training Mat granted a Practice Copy of ${defCard.name} (Reaction-only)!` : "");
       }
 
@@ -7634,15 +7973,16 @@
   }
 
   function applyDamageHit(dealer, victim, card, fxType, isShot = false, opts = {}) {
-    const rawDmg = calcCardDamage(card, dealer, isShot);
+    const rawDmg = (opts && Number.isFinite(opts.dmgOverride)) ? opts.dmgOverride : calcCardDamage(card, dealer, isShot);
     let finalDmg = rawDmg;
     let absorbed = 0;
     let shatteredBarrier = 0;
     let phasedThrough = false;
 
+    const effPhasing = Boolean(card.phasing || (opts && opts.reflectedPhasing));
     const effBuff = effectiveDefenseBuff(victim);
     if (effBuff > 0) {
-      if (card.phasing) {
+      if (effPhasing) {
         // PHASING completely ignores barriers and hits HP directly!
         phasedThrough = true;
       } else if (card.shatterBarrierFullDmg && rawDmg > effBuff) {
@@ -7678,13 +8018,19 @@
       maxFrames: 48
     };
 
-    const verb = fxType === "counter" ? "countered with" : isShot ? "shot with" : "hit with";
+    const verb = (opts && opts.reflectedName)
+      ? `deflected ${opts.reflectedName} back with`
+      : fxType === "counter"
+        ? "countered with"
+        : isShot
+          ? "shot with"
+          : "hit with";
     if (phasedThrough) {
       pushLog(`${dealer.name} ${verb} ${card.name} (PHASING) — bypassed ${victim.name}'s ${effBuff} DEF barrier for ${finalDmg} direct HP DMG! (${victim.hp}/${victim.maxHp} HP)`);
     } else if (shatteredBarrier > 0) {
       pushLog(`${dealer.name}'s ${card.name} SHATTERED ${victim.name}'s ${shatteredBarrier} DEF barrier with NO reduction for ${finalDmg} DMG! (${victim.hp}/${victim.maxHp} HP)`);
     } else if (absorbed > 0) {
-      pushLog(`${victim.name}'s Brace Buff absorbed ${absorbed} DMG from ${card.name}! Took ${finalDmg} DMG (${victim.hp}/${victim.maxHp} HP).`);
+      pushLog(`${victim.name}'s Brace Buff absorbed ${absorbed} DMG from ${opts && opts.reflectedName ? opts.reflectedName : card.name}! Took ${finalDmg} DMG (${victim.hp}/${victim.maxHp} HP).`);
     } else {
       pushLog(`${dealer.name} ${verb} ${card.name} for ${finalDmg} DMG! (${victim.name}: ${victim.hp}/${victim.maxHp} HP)`);
     }
@@ -7703,6 +8049,25 @@
       return;
     }
 
+    // Solar Fangs Melee Lunge: optional Jump-Out to any non-Massive space within 2px of target on hit!
+    if (card.id === "solar_fangs" && !isShot && fxType === "attack" && opts && opts.isLunge && !opts.skipPush) {
+      const jumpOpts = getPushTilesForTarget(victim, 4);
+      if (jumpOpts.length > 0) {
+        state.pushChoice = {
+          pushKind: "jump_out",
+          pusherId: dealer.id,
+          targetId: victim.id,
+          options: jumpOpts,
+          forced: false,
+          cardName: card.name
+        };
+        pushLog(`${dealer.name} landed a Solar Fangs Lunge — click any highlighted space within 2px of ${victim.name} to Jump-Out, or Skip!`);
+        refreshReachable();
+        syncUI();
+        return;
+      }
+    }
+
     syncUI();
   }
 
@@ -7711,7 +8076,7 @@
     if (!areOnlineClassesReady()) return;
     const viewerSide = isOnline() ? net.localSide : state.activeSide;
     const viewerUnit = state.units[viewerSide];
-    if (mode === "hand" && isMyTurn() && isOnTileType(viewerUnit, "void")) return;
+    if (mode === "hand" && isMyTurn() && (isOnTileType(viewerUnit, "void") || state.hasBracedThisTurn)) return;
     if (state.statsEditorUnitId) closeStatsModal();
     if (net.modalOpen) closeMpModal();
     if (net.chatOpen) closeChatModal();
@@ -7721,10 +8086,12 @@
     state.quickStepCommandId = null;
     state.quickStepDeckIndex = null;
     state.quickStepQuickDrawHandIndex = null;
+    state.quickStepQuickDrawCommandId = null;
     state.quickStepRecallInfo = null;
     state.tileStonePlaceActive = false;
     state.tileStonePlaceSrc = null;
     state.quickDrawHandIndex = null;
+    state.quickDrawCommandId = null;
     state.quickDrawFromRecall = null;
     state.palmApproach = null;
     state.attackTargetChoice = null;
@@ -7746,6 +8113,7 @@
   function closeCardModal() {
     state.modalMode = null;
     state.quickDrawHandIndex = null;
+    state.quickDrawCommandId = null;
     state.quickDrawFromRecall = null;
     state.palmApproach = null;
     state.attackTargetChoice = null;
@@ -7876,7 +8244,7 @@
         chip.className = "dl-chip";
         chip.title = "Click to de-select download";
         chip.innerHTML = `<span>${BATTLE_CARDS[cid].name}</span><span>✕</span>`;
-        chip.addEventListener("click", () => toggleStageDownload(dIdx));
+        chip.addEventListener("click", () => toggleStageDownload(dIdx, true));
         chips.appendChild(chip);
       });
       dlBanner.appendChild(lbl);
@@ -7888,6 +8256,7 @@
 
     if (state.modalMode === "deck") {
       grid.className = "deck-cards compact-list";
+      const testDeck = isTestDeckUnit(user);
       const dlCount = user.stagedDownloads.length;
       const atTurnCap = dlCount >= dlLimit;
       const atHandCap = user.hand.length + dlCount >= HAND_MAX_SIZE;
@@ -7895,11 +8264,19 @@
       const carryNote = user.dlCarryHalf > 0
         ? " · +1 bonus next turn"
         : (user.turnStartDlCarryHalf > 0 ? " · +1 TAC bonus active!" : "");
-      titleEl.textContent = `${user.name} Deck (${user.deck.length}/${DECK_MAX_SIZE})`;
+      titleEl.textContent = testDeck
+        ? `${user.name} TESTER Deck (${user.deck.length}/${getDeckMaxSize(user)} · ∞ TEST)`
+        : `${user.name} Deck (${user.deck.length}/${getDeckMaxSize(user)})`;
       if (!canAct) {
         subEl.textContent = isHost() && net.status === "waiting"
           ? "Waiting for Player 2 to join — browsing your Deck (actions unlock once connected)."
           : "Opponent's turn — inspecting your Deck (downloads unlock on your turn).";
+      } else if (testDeck) {
+        subEl.textContent = atTurnCap
+          ? `TESTER Deck: Queued ${dlLimit}/${dlLimit} TEST copies (vanish on use; locks on End Turn)${carryNote}. Click − or a chip to remove.`
+          : atHandCap
+            ? `TESTER Deck: Hand capacity full (${HAND_MAX_SIZE}/${HAND_MAX_SIZE} w/ queued). Remove a queued card or play from Hand.`
+            : `TESTER Deck: Click any card multiple times to queue TEST copies (${dlCount}/${dlLimit}${carryNote}). TEST copies vanish on use!`;
       } else if (atTurnCap) {
         subEl.textContent = `Selected ${dlLimit}/${dlLimit} cards (locks on End Turn)${carryNote}. Click a selected card to de-select.`;
       } else if (atHandCap) {
@@ -7918,7 +8295,10 @@
 
       user.deck.forEach((cardId, idx) => {
         const card = BATTLE_CARDS[cardId];
-        const isSelected = user.stagedDownloads.includes(idx);
+        const stagedCount = testDeck
+          ? user.stagedDownloads.filter((i) => i === idx).length
+          : (user.stagedDownloads.includes(idx) ? 1 : 0);
+        const isSelected = stagedCount > 0;
         const btn = document.createElement("button");
         btn.type = "button";
         const typeCls = getCardDeckListClasses(card);
@@ -7932,17 +8312,34 @@
         if (isSelected) {
           const mark = document.createElement("span");
           mark.className = "dl-mark";
-          mark.textContent = "⬇ ✕";
+          mark.textContent = testDeck ? `⬇ ×${stagedCount}` : "⬇ ✕";
           rightWrap.appendChild(mark);
+          if (testDeck && canAct) {
+            const minus = document.createElement("span");
+            minus.className = "dl-minus-btn";
+            minus.title = "Remove 1 queued copy";
+            minus.textContent = "−";
+            minus.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              toggleStageDownload(idx, true);
+            });
+            rightWrap.appendChild(minus);
+          }
         }
 
-        const hint = isSelected
-          ? "Queued for download — click to de-select (locks on End Turn)"
-          : canSelectMore
-            ? `Click to select for Download (${dlCount + 1}/${dlLimit} · arrives next turn)`
-            : atTurnCap
-              ? `Download limit reached (${dlLimit}/${dlLimit}) — de-select one to swap`
-              : `Hand capacity full (${HAND_MAX_SIZE}/${HAND_MAX_SIZE})`;
+        const hint = testDeck
+          ? (canSelectMore
+              ? `Click to queue ${stagedCount > 0 ? "another" : "a"} TEST copy (${dlCount + 1}/${dlLimit} · vanishes on use)${stagedCount > 0 ? "; click − to remove" : ""}`
+              : isSelected
+                ? `Limit reached (${dlCount}/${dlLimit}) — click to remove 1 queued copy`
+                : `Limit reached (${dlCount}/${dlLimit}) — remove a queued card to swap`)
+          : isSelected
+            ? "Queued for download — click to de-select (locks on End Turn)"
+            : canSelectMore
+              ? `Click to select for Download (${dlCount + 1}/${dlLimit} · arrives next turn)`
+              : atTurnCap
+                ? `Download limit reached (${dlLimit}/${dlLimit}) — de-select one to swap`
+                : `Hand capacity full (${HAND_MAX_SIZE}/${HAND_MAX_SIZE})`;
         appendTouchInfoButton(rightWrap, cardId, user, hint);
         btn.appendChild(nameSpan);
         btn.appendChild(rightWrap);
@@ -8296,6 +8693,45 @@
             <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta" style="color:#a5f3fc">${used ? ctaUsed : canQuickStep ? "▶ MOVE FREE (COMMAND)" : "No Open Space"}</span>
           `;
+        } else if (card.kind === "utility") {
+          const deckAvail = getDeckCardGroups(user, (cid) => cid !== "quick_draw");
+          const totalInDeck = deckAvail.reduce((sum, g) => sum + g.count, 0);
+          btn.className = "battle-card card-utility" + usedCls;
+          btn.disabled = used || totalInDeck === 0;
+          btn.innerHTML = `
+            ${cardTagsHtml(card)}
+            ${cmdPillRow}
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg-stat utility">PLAY FROM DECK</span>
+            <span class="card-flavor">${card.flavor}</span>
+            <span class="card-cta" style="color:#e9d5ff">${used ? ctaUsed : totalInDeck > 0 ? "▶ CHOOSE FROM DECK (CMD)" : "Deck Empty"}</span>
+          `;
+        } else if (card.id === "card_return") {
+          const eligCount = getEligibleReturnDiscardIndices(user).length;
+          const retAmt = Math.min(2, eligCount);
+          btn.className = "battle-card card-retrieval" + usedCls;
+          btn.disabled = used || eligCount === 0;
+          btn.innerHTML = `
+            ${cardTagsHtml(card)}
+            ${cmdPillRow}
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg-stat retrieval">RETURN 2 CARDS</span>
+            <span class="card-flavor">${card.flavor}</span>
+            <span class="card-cta" style="color:#99f6e4">${used ? ctaUsed : eligCount > 0 ? `▶ PICK ${retAmt} FROM DISCARD (CMD)` : "No Eligible Discards"}</span>
+          `;
+        } else if (card.id === "emergency_recall") {
+          const discGrps = getDiscardCardGroups(user, (cid) => !isRetrievalCard(cid));
+          const totalElig = discGrps.reduce((sum, g) => sum + g.count, 0);
+          btn.className = "battle-card card-retrieval" + usedCls;
+          btn.disabled = used || totalElig === 0;
+          btn.innerHTML = `
+            ${cardTagsHtml(card)}
+            ${cmdPillRow}
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg-stat retrieval">PLAY FROM DISCARD</span>
+            <span class="card-flavor">${card.flavor}</span>
+            <span class="card-cta" style="color:#99f6e4">${used ? ctaUsed : totalElig > 0 ? "▶ CHOOSE FROM DISCARD (CMD)" : "No Eligible Discards"}</span>
+          `;
         } else {
           const blk = calcBlockPower(card, user);
           const canBrace = !used && !state.hasAttackedThisTurn;
@@ -8307,7 +8743,7 @@
             <span class="card-name">${card.name}</span>
             <span class="card-dmg-stat block">+${blk} STR-based DEF${isOnTileType(user, "metal") ? " (+50)" : ""}</span>
             <span class="card-flavor">${card.flavor}</span>
-            <span class="card-cta" style="color:${canBrace ? "#e2e8f0" : "#94a3b8"}">${used ? ctaUsed : canBrace ? "▶ BRACE (COMMAND · ENDS TURN)" : "Locked (Attacked)"}</span>
+            <span class="card-cta" style="color:${canBrace ? "#e2e8f0" : "#94a3b8"}">${used ? ctaUsed : canBrace ? "▶ BRACE (COMMAND · LOCKS ACTIONS)" : "Locked (Attacked)"}</span>
           `;
         }
 
@@ -8510,7 +8946,7 @@
             <span class="card-name">${card.name}</span>
             <span class="card-dmg-stat block">+${blk} STR-based DEF${isOnTileType(user, "metal") ? " (+50)" : ""}</span>
             <span class="card-flavor">${card.flavor}</span>
-            <span class="card-cta" style="color:${canBrace ? "#e2e8f0" : "#94a3b8"}">${isPractice ? "Reaction Only" : canBrace ? `▶ BRACE (${isIllusory ? "VANISHES" : "ENDS TURN"})` : "Locked (Attacked)"}</span>
+            <span class="card-cta" style="color:${canBrace ? "#e2e8f0" : "#94a3b8"}">${isPractice ? "Reaction Only" : canBrace ? `▶ BRACE (${copyKind ? "VANISHES · LOCKS ACTIONS" : "LOCKS ACTIONS"})` : "Locked (Attacked)"}</span>
           `;
         }
 
@@ -8758,12 +9194,15 @@
           state.modalMode = "emergency_recall";
         } else {
           state.quickDrawHandIndex = null;
+          state.quickDrawCommandId = null;
           state.modalMode = "hand";
         }
         renderCardModal();
       });
       const note = document.createElement("span");
-      note.textContent = "Pick a card from your Deck to play immediately (sacrifices Quick Draw).";
+      note.textContent = state.quickDrawCommandId
+        ? "Pick a card from your Deck to play immediately (uses Command: Quick Draw)."
+        : "Pick a card from your Deck to play immediately (sacrifices Quick Draw).";
       dlBanner.appendChild(backBtn);
       dlBanner.appendChild(note);
 
@@ -8772,7 +9211,11 @@
       const canQuickStep = getCardinalNeighbors(user.row, user.col).length > 0;
       const groups = getDeckCardGroups(user, (cid) => cid !== "quick_draw" && (!state.quickDrawFromRecall || !isRetrievalCard(cid)));
       titleEl.textContent = `${user.name} — Quick Draw from Deck`;
-      subEl.textContent = "Both Quick Draw and the chosen Deck card go to your Discard Pile.";
+      subEl.textContent = isTestDeckUnit(user)
+        ? "TESTER Deck: played card is a TEST copy that vanishes on use (stays in Deck)."
+        : state.quickDrawCommandId
+          ? "Command: Quick Draw locks for 1 turn; the chosen Deck card goes to Discard."
+          : "Both Quick Draw and the chosen Deck card go to your Discard Pile.";
 
       if (groups.length === 0) {
         const empty = document.createElement("div");
@@ -9016,7 +9459,7 @@
     unit.stagedDownloads = [];
     unit.downloading = [];
     const deckMeta = STARTER_DECK_META[deckId] || STARTER_DECK_META.standard;
-    pushLog(`[Admin] ${unit.name} (TESTER) Starter Deck → ${deckMeta.name} (30 cards).`);
+    pushLog(`[Admin] ${unit.name} (TESTER) Starter Deck → ${deckMeta.name} (${unit.deck.length} cards).`);
     refreshReachable();
     syncUI();
   }
@@ -9744,8 +10187,10 @@
     state.quickStepCommandId = null;
     state.quickStepDeckIndex = null;
     state.quickStepQuickDrawHandIndex = null;
+    state.quickStepQuickDrawCommandId = null;
     state.quickStepRecallInfo = null;
     state.quickDrawHandIndex = null;
+    state.quickDrawCommandId = null;
     state.quickDrawFromRecall = null;
     state.palmApproach = null;
     state.attackTargetChoice = null;
@@ -9781,6 +10226,7 @@
     state.retrievalSource = null;
     state.returnSelectedIndices = [];
     state.hasAttackedThisTurn = false;
+    state.hasBracedThisTurn = false;
     state.activePathAnim = null;
     state.magnetBeam = null;
     state.magnetChoice = null;
@@ -11736,7 +12182,7 @@
     const canAct = isViewerTurn() && classesReady;
 
     const deckBtn = document.getElementById("btn-deck");
-    document.getElementById("deck-count").textContent = `${viewerUnit.deck.length}/${DECK_MAX_SIZE}`;
+    document.getElementById("deck-count").textContent = `${viewerUnit.deck.length}/${getDeckMaxSize(viewerUnit)}`;
     deckBtn.disabled = locked;
 
     const handBtn = document.getElementById("btn-hand");
@@ -11759,10 +12205,10 @@
     canvas.classList.toggle("painting-touch", !!state.mapEditorOpen);
     const lungeDist = !shared ? findLungePath(activeUnit, targetUnit, 4) : null;
     document.getElementById("hand-count").textContent = `${viewerUnit.hand.length}/${HAND_MAX_SIZE}`;
-    const handDisabled = locked || (canAct && viewerOnVoid);
+    const handDisabled = locked || (canAct && (viewerOnVoid || state.hasBracedThisTurn));
     handBtn.classList.toggle("is-disabled", handDisabled);
     handBtn.setAttribute("aria-disabled", handDisabled ? "true" : "false");
-    handBtn.classList.toggle("melee-ready", !locked && canStrikeFromHand);
+    handBtn.classList.toggle("melee-ready", !locked && !state.hasBracedThisTurn && canStrikeFromHand);
 
     const discardBtn = document.getElementById("btn-discard");
     document.getElementById("discard-count").textContent = String(viewerUnit.discard.length);
@@ -11788,6 +12234,9 @@
     if (skipPushBtn) {
       const showSkipPush = Boolean(state.pushChoice && !state.pushChoice.forced && isLocalPlayerSide(state.pushChoice.pusherId));
       skipPushBtn.classList.toggle("hidden", !showSkipPush);
+      if (showSkipPush) {
+        skipPushBtn.textContent = state.pushChoice.pushKind === "jump_out" ? "Skip Jump-Out" : "Skip Push";
+      }
     }
 
     const hint = document.getElementById("stage-hint");
@@ -11819,7 +12268,13 @@
         : `<strong>Waiting for ${state.units[oppSide].name}</strong> to select and confirm their Class…`;
     } else if (state.pushChoice) {
       const pusher = state.units[state.pushChoice.pusherId];
-      if (state.pushChoice.pushKind === "tile_stone") {
+      if (state.pushChoice.pushKind === "jump_out") {
+        const jumpedFrom = state.units[state.pushChoice.targetId];
+        const jName = state.pushChoice.cardName || "Solar Fangs";
+        hint.innerHTML = isLocalPlayerSide(state.pushChoice.pusherId)
+          ? `<strong>${jName} JUMP-OUT!</strong> Click any highlighted space within 2px of <strong>${jumpedFrom.name}</strong> to leap out, or press <strong>Skip Jump-Out</strong> to stay.`
+          : `<strong>${jName} JUMP-OUT!</strong> Waiting for <strong>${pusher.name}</strong> to choose whether to leap out…`;
+      } else if (state.pushChoice.pushKind === "tile_stone") {
         const st = objectById(state.pushChoice.stoneId);
         const stHp = st ? st.hp : 0;
         const pName = state.pushChoice.cardName || "Solar Palm";
@@ -11858,6 +12313,10 @@
       hint.innerHTML = `<strong>Move Preview:</strong> Tap <strong>${coordLabel(pm.row, pm.col)}</strong> again to move (<strong>${formatMp(pmReach.costHalf)} MP</strong>), or tap another space.`;
     } else if (onVoid) {
       hint.innerHTML = `<strong>Void Space!</strong> Only moving &amp; downloading allowed — ending turn here deals <strong>${calcAbyssDamage(activeUnit)} Abyss DMG</strong>!`;
+    } else if (canAct && state.hasBracedThisTurn) {
+      hint.innerHTML = needDL
+        ? `<strong>Braced (+${effectiveDefenseBuff(activeUnit)} DEF)!</strong> Actions locked — open <strong>Deck</strong> to queue downloads, then click <strong>End Turn</strong>.`
+        : `<strong>Braced (+${effectiveDefenseBuff(activeUnit)} DEF)!</strong> Actions locked — queue any downloads in <strong>Deck</strong> or click <strong>End Turn</strong>.`;
     } else if (canStrikeFromHand) {
       hint.innerHTML = shared
         ? `<strong>Melee Range!</strong> Open <strong>Actions</strong> to strike with a Command or Hand card!`
@@ -12384,6 +12843,7 @@
         state.quickStepCommandId = null;
         state.quickStepDeckIndex = null;
         state.quickStepQuickDrawHandIndex = null;
+        state.quickStepQuickDrawCommandId = null;
         state.quickStepRecallInfo = null;
         refreshReachable();
         syncUI();
@@ -12682,6 +13142,7 @@
       activeSide: state.activeSide,
       winnerId: state.winnerId,
       hasAttackedThisTurn: state.hasAttackedThisTurn,
+      hasBracedThisTurn: state.hasBracedThisTurn,
       mpSpentThisTurnHalf: state.mpSpentThisTurnHalf,
       matchStarted: net.matchStarted,
       firstTurnSide: net.firstTurnSide,
@@ -12752,6 +13213,7 @@
     state.activeSide = snap.activeSide;
     state.winnerId = snap.winnerId;
     state.hasAttackedThisTurn = snap.hasAttackedThisTurn;
+    state.hasBracedThisTurn = !!snap.hasBracedThisTurn;
     state.mpSpentThisTurnHalf = snap.mpSpentThisTurnHalf || 0;
     state.busy = false;
     net.matchStarted = !!snap.matchStarted;
@@ -12955,7 +13417,7 @@
       if (action === "MOVE") {
         moveActiveUnitTo(p.row, p.col);
       } else if (action === "STAGE_DL") {
-        toggleStageDownload(p.deckIndex);
+        toggleStageDownload(p.deckIndex, !!p.removeOnly);
       } else if (action === "PLAY_COMMAND") {
         playCommandCard(p.cardId);
       } else if (action === "PLAY_HAND") {
@@ -12977,6 +13439,7 @@
         playEmergencyRecallCard(p.discardIdx);
       } else if (action === "QUICK_DRAW_PLAY") {
         state.quickDrawHandIndex = p.qdHandIdx !== undefined ? p.qdHandIdx : null;
+        state.quickDrawCommandId = p.qdCommandId || null;
         state.quickDrawFromRecall = p.fromRecall || null;
         playQuickDrawFromDeck(p.deckIndex);
       } else if (action === "QUICK_STEP") {
@@ -12985,6 +13448,7 @@
         state.quickStepCommandId = p.commandId || null;
         state.quickStepDeckIndex = p.deckIdx !== undefined ? p.deckIdx : null;
         state.quickStepQuickDrawHandIndex = p.qdHandIdx !== undefined ? p.qdHandIdx : null;
+        state.quickStepQuickDrawCommandId = p.qdCommandId || null;
         state.quickStepRecallInfo = p.recallInfo || null;
         executeQuickStepMove(p.row, p.col);
       } else if (action === "END_TURN") {

@@ -1776,6 +1776,13 @@ body {
   border-style: dashed;
 }
 
+.card-tag-pill.tag-test {
+  background: rgba(250, 204, 21, 0.22);
+  color: #fef08a;
+  border-color: rgba(250, 204, 21, 0.75);
+  border-style: dashed;
+}
+
 .battle-card.card-illusory {
   border-style: dashed !important;
   box-shadow: inset 0 0 14px rgba(125, 211, 252, 0.16);
@@ -1797,6 +1804,34 @@ body {
   border-style: dashed !important;
   border-color: rgba(34, 211, 238, 0.68) !important;
   box-shadow: inset 0 0 14px rgba(6, 182, 212, 0.16);
+}
+
+.battle-card.card-test {
+  border-style: dashed !important;
+  border-color: rgba(250, 204, 21, 0.72) !important;
+  box-shadow: inset 0 0 14px rgba(250, 204, 21, 0.14);
+}
+
+.dl-minus-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  border: 1px solid rgba(250, 204, 21, 0.65);
+  background: rgba(30, 24, 6, 0.88);
+  color: #fde047;
+  font-size: 0.8rem;
+  font-weight: 900;
+  line-height: 1;
+  cursor: pointer;
+  margin-left: 4px;
+}
+
+.dl-minus-btn:hover {
+  background: rgba(250, 204, 21, 0.28);
+  color: #ffffff;
 }
 
 /* Commands & Divided Actions Modal */
@@ -2043,6 +2078,18 @@ body {
   background: rgba(127, 29, 29, 0.56);
   border-color: #ef4444;
   color: #fee2e2;
+}
+
+.deck-pill-btn.deck-tester {
+  grid-column: 1 / -1;
+  border-color: rgba(250, 204, 21, 0.45);
+  color: #fde68a;
+}
+
+.deck-pill-btn.deck-tester.active {
+  background: rgba(202, 138, 4, 0.34);
+  border-color: #facc15;
+  color: #fef9c3;
 }
 
 .class-deck-summary {
