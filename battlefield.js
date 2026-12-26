@@ -1225,7 +1225,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v92";
+  const BUILD_VERSION = "v93";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
@@ -11131,9 +11131,10 @@
       });
     }
 
-    // Hover move path, magnet preview, Ice/Thin Ice slide preview & MP cost badge
-    if (!state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pendingAttack && !state.quickStepActive && !state.magnetChoice && state.hoveredTile) {
-      const hKey = tileKey(state.hoveredTile.row, state.hoveredTile.col);
+    // Hover / pending-move path, magnet preview, Ice/Thin Ice slide preview & MP cost badge
+    const previewTile3D = state.touchPendingMove || state.hoveredTile;
+    if (!state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pendingAttack && !state.quickStepActive && !state.magnetChoice && !state.pushChoice && !state.attackTargetSelect && previewTile3D) {
+      const hKey = tileKey(previewTile3D.row, previewTile3D.col);
       const entry = state.reachable.get(hKey);
       if (entry && entry.path && entry.path.length >= 2) {
         ctx.save();
@@ -11153,16 +11154,16 @@
         }
         ctx.restore();
 
-        const destZ = tileHeight3D(tileAt(state.hoveredTile.row, state.hoveredTile.col));
-        const destP = proj.project(tileWx(state.hoveredTile.col), tileWy(state.hoveredTile.row), destZ + 4.5);
-        const nearMags = findCardinalMagnets(state.hoveredTile.row, state.hoveredTile.col);
+        const destZ = tileHeight3D(tileAt(previewTile3D.row, previewTile3D.col));
+        const destP = proj.project(tileWx(previewTile3D.col), tileWy(previewTile3D.row), destZ + 4.5);
+        const nearMags = findCardinalMagnets(previewTile3D.row, previewTile3D.col);
         nearMags.forEach((nm) => {
           const mp = proj.project(tileWx(nm.col), tileWy(nm.row), tileHeight3D("magnet") + 4.5);
           ctx.save(); ctx.beginPath(); ctx.moveTo(destP.x, destP.y); ctx.lineTo(mp.x, mp.y);
           ctx.strokeStyle = "rgba(255, 110, 140, 0.88)"; ctx.lineWidth = 2.2; ctx.setLineDash([4, 3]); ctx.stroke(); ctx.restore();
         });
 
-        const hoverType = tileAt(state.hoveredTile.row, state.hoveredTile.col);
+        const hoverType = tileAt(previewTile3D.row, previewTile3D.col);
         if (hoverType === "ice" || hoverType === "thin_ice") {
           const pPrev = entry.path[entry.path.length - 2], pEnd = entry.path[entry.path.length - 1];
           const sr = pEnd.row + Math.sign(pEnd.row - pPrev.row), sc = pEnd.col + Math.sign(pEnd.col - pPrev.col);
@@ -11995,12 +11996,13 @@
       });
     }
 
-    // Hover path preview (normal gameplay mode only)
-    if (!state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && state.hoveredTile) {
-      const hKey = tileKey(state.hoveredTile.row, state.hoveredTile.col);
+    // Hover / pending-move path preview (normal gameplay mode only)
+    const previewTile2D = state.touchPendingMove || state.hoveredTile;
+    if (!state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pushChoice && !state.attackTargetSelect && !state.quickStepActive && !state.tileStonePlaceActive && previewTile2D) {
+      const hKey = tileKey(previewTile2D.row, previewTile2D.col);
       const entry = state.reachable.get(hKey);
-      const cx = ORIGIN_X + state.hoveredTile.col * CELL + CELL / 2;
-      const cy = ORIGIN_Y + state.hoveredTile.row * CELL + CELL / 2;
+      const cx = ORIGIN_X + previewTile2D.col * CELL + CELL / 2;
+      const cy = ORIGIN_Y + previewTile2D.row * CELL + CELL / 2;
 
       if (entry) {
         drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.5, OCT_CUT - 0.4);
@@ -12012,7 +12014,7 @@
 
         drawMovePath(entry.path, "rgba(255, 228, 128, 0.94)");
 
-        const nearMags = findCardinalMagnets(state.hoveredTile.row, state.hoveredTile.col);
+        const nearMags = findCardinalMagnets(previewTile2D.row, previewTile2D.col);
         nearMags.forEach((nearMag) => {
           ctx.save();
           ctx.beginPath();
@@ -12026,7 +12028,7 @@
         });
 
         // Ice / Thin Ice slide preview arrow showing 1-space continuation on end turn
-        const hoverType = tileAt(state.hoveredTile.row, state.hoveredTile.col);
+        const hoverType = tileAt(previewTile2D.row, previewTile2D.col);
         if ((hoverType === "ice" || hoverType === "thin_ice") && entry.path.length >= 2) {
           const pPrev = entry.path[entry.path.length - 2];
           const pEnd = entry.path[entry.path.length - 1];
@@ -12745,7 +12747,9 @@
     } else if (state.touchPendingMove && state.reachable.has(tileKey(state.touchPendingMove.row, state.touchPendingMove.col))) {
       const pm = state.touchPendingMove;
       const pmReach = state.reachable.get(tileKey(pm.row, pm.col));
-      hint.innerHTML = `<strong>Move Preview:</strong> Tap <strong>${coordLabel(pm.row, pm.col)}</strong> again to move (<strong>${formatMp(pmReach.costHalf)} MP</strong>), or tap another space.`;
+      const vCap = lastPointerType === "touch" ? "Tap" : "Click";
+      const vLow = lastPointerType === "touch" ? "tap" : "click";
+      hint.innerHTML = `<strong>Move Preview:</strong> ${vCap} <strong>${coordLabel(pm.row, pm.col)}</strong> again to move (<strong>${formatMp(pmReach.costHalf)} MP</strong>), or ${vLow} another space.`;
     } else if (onVoid) {
       hint.innerHTML = `<strong>Void Space!</strong> Only moving &amp; downloading allowed — ending turn here deals <strong>${calcAbyssDamage(activeUnit)} Abyss DMG</strong>!`;
     } else if (canAct && state.hasBracedThisTurn) {
@@ -13032,8 +13036,25 @@
     };
   }
 
+  function positionSpaceReadoutPopup() {
+    if (!mobileSpacePopupEl) return;
+    mobileSpacePopupEl.style.top = "8px";
+    mobileSpacePopupEl.style.bottom = "auto";
+    if (isMobileViewport()) {
+      mobileSpacePopupEl.style.left = "50%";
+    } else {
+      const cRect = canvas.getBoundingClientRect();
+      const centerX = cRect.width > 0 ? Math.round(cRect.left + cRect.width * 0.5) : Math.round(window.innerWidth * 0.5);
+      const halfW = Math.min(205, window.innerWidth * 0.5 - 12);
+      const clampedX = Math.max(halfW + 10, Math.min(window.innerWidth - halfW - 10, centerX));
+      mobileSpacePopupEl.style.left = `${clampedX}px`;
+    }
+    mobileSpacePopupEl.style.transform = "translateX(-50%)";
+  }
+
   function renderMobileInspectLine(row, col, animateExtend = false) {
     if (!mobileInspectSvgEl || !mobileSpacePopupEl || !state.mobileSpacePopup) return;
+    positionSpaceReadoutPopup();
     const tilePt = getTileScreenCenter(row, col);
     const popRect = mobileSpacePopupEl.getBoundingClientRect();
     if (popRect.width <= 0 || popRect.height <= 0) return;
@@ -13073,12 +13094,12 @@
         });
         if (plug) {
           plug.style.opacity = "0";
-          plug.style.transition = "opacity 90ms ease-out 180ms";
+          plug.style.transition = "opacity 120ms ease-out 360ms";
         }
         // Trigger layout so CSS transition animates smoothly from tile upward to popup
         core.getBoundingClientRect();
         [core, glow].forEach((el) => {
-          el.style.transition = "stroke-dashoffset 220ms cubic-bezier(0.22, 1, 0.36, 1)";
+          el.style.transition = "stroke-dashoffset 420ms cubic-bezier(0.22, 1, 0.36, 1)";
           el.style.strokeDashoffset = "0";
         });
         if (plug) plug.style.opacity = "1";
@@ -13184,7 +13205,7 @@
         <div class="msp-title-row">
           <span class="msp-title">${tMeta.label}</span>
           <span class="msp-coord">${coordLabel(row, col)}</span>
-          ${isMovePreview ? `<span class="msp-move-pill">Tap again to move (${formatMp(reachEntry.costHalf)} MP)</span>` : ""}
+          ${isMovePreview ? `<span class="msp-move-pill">${lastPointerType === "touch" ? "Tap" : "Click"} again to move (${formatMp(reachEntry.costHalf)} MP)</span>` : ""}
         </div>
         ${tDesc ? `<div class="msp-tile-desc">${tDesc}</div>` : ""}
       </div>
@@ -13211,9 +13232,8 @@
     const mySeq = ++mobileInspectSeq;
     state.mobileSpacePopup = { row, col };
 
-    // Always dock at the top of the screen so the green scanner line extends upward from the tile
-    mobileSpacePopupEl.style.top = "8px";
-    mobileSpacePopupEl.style.bottom = "auto";
+    // Always dock at the top of the screen (centered over the battlefield on PC, viewport on mobile)
+    positionSpaceReadoutPopup();
     mobileSpacePopupEl.classList.add("visible");
     mobileSpacePopupEl.setAttribute("aria-hidden", "false");
 
@@ -13226,7 +13246,7 @@
       return;
     }
 
-    // Phase 1: Green line extends upward from tile + green "Inspecting tile space..." scanner prompt
+    // Phase 1 (~2.0s): Green line extends upward from tile + green "Inspecting tile space..." scanner prompt
     const scanMsg = "Inspecting tile space...";
     mobileSpacePopupEl.innerHTML = `
       <button type="button" id="btn-close-space-popup" class="msp-close" aria-label="Close space readout">✕</button>
@@ -13240,12 +13260,12 @@
       if (mySeq !== mobileInspectSeq) return;
       const scanEl = document.getElementById("msp-scan-text");
       if (!scanEl) return;
-      scanIdx = Math.min(scanMsg.length, scanIdx + 2);
+      scanIdx = Math.min(scanMsg.length, scanIdx + 1);
       scanEl.textContent = scanMsg.slice(0, scanIdx);
       if (scanIdx < scanMsg.length) {
-        mobileInspectTimers.push(setTimeout(stepScanText, 18));
+        mobileInspectTimers.push(setTimeout(stepScanText, 45));
       } else {
-        mobileInspectTimers.push(setTimeout(startReadoutTypewriter, 130));
+        mobileInspectTimers.push(setTimeout(startReadoutTypewriter, 920));
       }
     }
 
@@ -13401,10 +13421,6 @@
   window.addEventListener("pointerdown", (e) => {
     lastPointerType = e.pointerType || "mouse";
     if (lastPointerType === "mouse") {
-      if (state.touchPendingMove) {
-        state.touchPendingMove = null;
-        syncUI();
-      }
       if (state.touchEntityTooltipId) hideEntityTooltip();
     } else {
       // Dismiss touch-toggled entity tooltip if tapping outside player cards and board
@@ -13449,61 +13465,16 @@
       hideCursorTooltip();
       return;
     }
-    const { bx, by, sx, sy } = canvasToBoardXY(e.clientX, e.clientY);
     const hit = hitTestTile(e.clientX, e.clientY);
     const prevKey = state.hoveredTile ? tileKey(state.hoveredTile.row, state.hoveredTile.col) : null;
     const nextKey = hit ? tileKey(hit.row, hit.col) : null;
     state.hoveredTile = hit;
+    hideEntityTooltip();
+    hideCursorTooltip();
 
     if (state.mapEditorOpen && state.isPainting && hit) {
-      hideEntityTooltip();
-      hideCursorTooltip();
       paintTileAt(hit.row, hit.col);
       return;
-    }
-
-    if (!state.mapEditorOpen && !state.objectPlacerOpen && state.spawnEditMode === null && !state.objectPusherOpen) {
-      const hoveredEntity = hitTestUnitIcon(bx, by, sx, sy);
-      if (hoveredEntity) {
-        hideCursorTooltip();
-        updateEntityTooltip(hoveredEntity, e.clientX, e.clientY);
-      } else {
-        hideEntityTooltip();
-        const halfHit = hitTestHalfSpace(bx, by);
-        if (halfHit) {
-          const hKey = halfHit.isVoid ? "void" : "half";
-          showTileTooltip(hKey, TILE_META[hKey].label, e.clientX, e.clientY);
-        } else if (hit) {
-          const stoneAtHit = objectAt(hit.row, hit.col);
-          if (stoneAtHit) {
-            const intang = isObjectIntangible(stoneAtHit);
-            const mimicLbl = (TILE_META[stoneAtHit.mimicTile || "concrete"] && TILE_META[stoneAtHit.mimicTile || "concrete"].label) || "Concrete Tile";
-            showCustomTileTooltip(
-              `Tile Stone · ${coordLabel(hit.row, hit.col)} (${stoneAtHit.hp}/${stoneAtHit.maxHp} HP${intang ? " · INTANGIBLE" : ""})`,
-              intang
-                ? `STRUCTURE · INTANGIBLE (Fog Space) · Mimics ${mimicLbl} — Loses MASSIVE; does not block movement, attacks, or Line of Sight. Can still be PUSHED/PULLED with Solar Palm (fills Void Spaces as ${mimicLbl}, falls through Cloud Spaces).`
-                : `STRUCTURE · MASSIVE · Mimics ${mimicLbl} — Blocks player movement & Line of Sight. Immune to Solar Palm damage (PUSH/PULL up to 2px; slams non-HEAVY targets for ${stoneAtHit.hp} DMG; fills Void Spaces as ${mimicLbl}, falls through Cloud Spaces).`,
-              e.clientX,
-              e.clientY
-            );
-          } else {
-            const tKey = tileAt(hit.row, hit.col);
-            const crumb = state.crumbleTimers.get(tileKey(hit.row, hit.col));
-            const baseDesc = TILE_DESCRIPTIONS[tKey] || "To be announced.";
-            const desc = crumb
-              ? `${baseDesc} (Crumbles in ${crumb.roundsLeft} round${crumb.roundsLeft === 1 ? "" : "s"}!)`
-              : baseDesc;
-            showTileTooltip(tKey, TILE_META[tKey].label, e.clientX, e.clientY, coordLabel(hit.row, hit.col), desc);
-          }
-        } else if (hitTestBorder(bx, by)) {
-          showCustomTileTooltip("Border", "Edgy enough for you, Coldsteel?", e.clientX, e.clientY);
-        } else {
-          hideCursorTooltip();
-        }
-      }
-    } else {
-      hideEntityTooltip();
-      hideCursorTooltip();
     }
 
     if (prevKey !== nextKey) {
@@ -13591,43 +13562,33 @@
       return;
     }
     if (!hit) {
-      if (isTouch || isMobileViewport()) {
+      hideMobileSpacePopup(true);
+      hideEntityTooltip();
+      syncUI();
+      return;
+    }
+    state.inspectedTile = hit;
+    const isReachable = state.reachable.has(tileKey(hit.row, hit.col));
+    if (isReachable) {
+      hideEntityTooltip();
+      const pm = state.touchPendingMove;
+      if (pm && pm.row === hit.row && pm.col === hit.col) {
         hideMobileSpacePopup(true);
-        hideEntityTooltip();
+        moveActiveUnitTo(hit.row, hit.col);
+      } else {
+        state.touchPendingMove = { row: hit.row, col: hit.col };
+        state.hoveredTile = { row: hit.row, col: hit.col };
+        showMobileSpacePopup(hit.row, hit.col);
         syncUI();
       }
       return;
     }
-    const mobileMode = isTouch || isMobileViewport();
-    state.inspectedTile = hit;
-    const isReachable = state.reachable.has(tileKey(hit.row, hit.col));
-    if (isReachable) {
-      if (mobileMode) {
-        hideEntityTooltip();
-        const pm = state.touchPendingMove;
-        if (pm && pm.row === hit.row && pm.col === hit.col) {
-          hideMobileSpacePopup(true);
-          moveActiveUnitTo(hit.row, hit.col);
-        } else {
-          state.touchPendingMove = { row: hit.row, col: hit.col };
-          state.hoveredTile = { row: hit.row, col: hit.col };
-          showMobileSpacePopup(hit.row, hit.col, e.clientY);
-          syncUI();
-        }
-        return;
-      }
-      moveActiveUnitTo(hit.row, hit.col);
-      return;
-    }
-    if (mobileMode) {
-      state.touchPendingMove = null;
-      state.hoveredTile = null;
-      const curPop = state.mobileSpacePopup;
-      if (curPop && curPop.row === hit.row && curPop.col === hit.col) {
-        hideMobileSpacePopup(false);
-      } else {
-        showMobileSpacePopup(hit.row, hit.col, e.clientY);
-      }
+    state.touchPendingMove = null;
+    const curPop = state.mobileSpacePopup;
+    if (curPop && curPop.row === hit.row && curPop.col === hit.col) {
+      hideMobileSpacePopup(false);
+    } else {
+      showMobileSpacePopup(hit.row, hit.col);
     }
     syncUI();
   });

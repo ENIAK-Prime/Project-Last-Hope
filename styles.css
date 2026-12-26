@@ -4003,7 +4003,7 @@ body {
   left: 50%;
   transform: translateX(-50%);
   z-index: 62;
-  width: min(368px, calc(100vw - 16px));
+  width: min(410px, calc(100vw - 16px));
   max-height: 184px;
   overflow-y: auto;
   pointer-events: auto;
