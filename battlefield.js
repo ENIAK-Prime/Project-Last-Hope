@@ -1224,7 +1224,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v89";
+  const BUILD_VERSION = "v90";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
@@ -1717,8 +1717,23 @@
     return out;
   }
 
-  function getTileStonePushOptions(obj) {
+  function getTileStonePushOptions(obj, pusher = null) {
     const out = [];
+    if (pusher) {
+      // Push range centered on the player (any space within 2px of pusher, excluding stone's current tile and pusher's own tile unless Fog/Cloud)
+      for (let r = 0; r < GRID_SIZE; r++) {
+        for (let c = 0; c < GRID_SIZE; c++) {
+          if (r === obj.row && c === obj.col) continue;
+          if (r === pusher.row && c === pusher.col) {
+            const pt = tileAt(r, c);
+            if (pt !== "mist" && pt !== "cloud") continue;
+          }
+          const d = calcGridDistHalf(pusher.row, pusher.col, r, c);
+          if (d <= 4) out.push({ row: r, col: c });
+        }
+      }
+      return out;
+    }
     const dirs = [
       [-1, 0, 2], [1, 0, 2], [0, -1, 2], [0, 1, 2],
       [-1, -1, 1], [-1, 1, 1], [1, -1, 1], [1, 1, 1]
@@ -4871,10 +4886,33 @@
     const isAdmin = Boolean(opts && opts.isAdmin);
     const actorPrefix = isAdmin ? "[Admin Pusher] Pushed" : `${pusher.name} ${verb}`;
     const startRow = stone.row, startCol = stone.col;
-    const dr = Math.sign(destRow - startRow);
-    const dc = Math.sign(destCol - startCol);
-    const steps = Math.max(Math.abs(destRow - startRow), Math.abs(destCol - startCol));
-    if (steps <= 0) { refreshReachable(); syncUI(); return; }
+
+    // Build step sequence: for player-centered Solar Palm pushes, trace outward from pusher -> dest (skipping stone's current tile);
+    // for pulls or Admin Object Pusher, trace directly from stone -> dest.
+    const stepCoords = [];
+    let dr = Math.sign(destRow - startRow);
+    let dc = Math.sign(destCol - startCol);
+    if (!isAdmin && verb === "pushed" && pusher) {
+      if (destRow === pusher.row && destCol === pusher.col) {
+        stepCoords.push({ row: destRow, col: destCol });
+      } else {
+        dr = Math.sign(destRow - pusher.row);
+        dc = Math.sign(destCol - pusher.col);
+        const raySteps = Math.max(Math.abs(destRow - pusher.row), Math.abs(destCol - pusher.col));
+        for (let s = 1; s <= raySteps; s++) {
+          const r = pusher.row + dr * s;
+          const c = pusher.col + dc * s;
+          if (r === startRow && c === startCol) continue;
+          stepCoords.push({ row: r, col: c });
+        }
+      }
+    } else {
+      const steps = Math.max(Math.abs(destRow - startRow), Math.abs(destCol - startCol));
+      for (let s = 1; s <= steps; s++) {
+        stepCoords.push({ row: startRow + dr * s, col: startCol + dc * s });
+      }
+    }
+    if (stepCoords.length <= 0) { refreshReachable(); syncUI(); return; }
 
     let curR = startRow, curC = startCol;
     const stonePath = [{ row: curR, col: curC }];
@@ -4882,9 +4920,9 @@
     let impact = null;
     let fallOutcome = null; // { kind: "void" | "cloud", row, col }
 
-    for (let s = 1; s <= steps; s++) {
-      const nr = curR + dr;
-      const nc = curC + dc;
+    for (let s = 0; s < stepCoords.length; s++) {
+      const nr = stepCoords[s].row;
+      const nc = stepCoords[s].col;
       if (nr < 0 || nr >= GRID_SIZE || nc < 0 || nc >= GRID_SIZE) break;
 
       const nextTile = tileAt(nr, nc);
@@ -4899,12 +4937,12 @@
         break;
       }
 
-      const hitUnits = unitsAt(nr, nc);
+      const hitUnits = unitsAt(nr, nc).filter((u) => isAdmin || !pusher || u.id !== pusher.id);
       const hitObj = objectAt(nr, nc, stone.id);
 
       // Fog Space: Structure becomes INTANGIBLE while in the space (coexists with players, no crush / HEAVY stop)
       if (nextTile === "mist") {
-        if (hitObj && s === steps) break;
+        if (hitObj && s === stepCoords.length - 1) break;
         curR = nr;
         curC = nc;
         stonePath.push({ row: curR, col: curC });
@@ -4949,7 +4987,7 @@
       }
       if (opts && opts.offerPushAfterPull && !state.winnerId && !state.pendingAttack && pusher && objectById(stone.id)) {
         const canFollowPush = getMeleeStrikeInfoForObject(pusher, stone, BATTLE_CARDS.solar_palm).canHit;
-        const pushOpts = canFollowPush ? getTileStonePushOptions(stone) : [];
+        const pushOpts = canFollowPush ? getTileStonePushOptions(stone, pusher) : [];
         if (pushOpts.length > 0) {
           state.pushChoice = {
             pushKind: "tile_stone",
@@ -5363,7 +5401,7 @@
       const strike = getMeleeStrikeInfoForObject(activeUnit, obj, card);
       const didLunge = Boolean(strike.canHit && strike.isLunge && strike.path);
       const openPush = () => {
-        const opts = getTileStonePushOptions(obj);
+        const opts = getTileStonePushOptions(obj, activeUnit);
         if (opts.length === 0) { refreshReachable(); syncUI(); return; }
         pushLog(`${activeUnit.name} ${via}struck Tile Stone at ${coordLabel(obj.row, obj.col)} with Solar Palm (0 DMG) — choose PUSH direction!`);
         state.pushChoice = {
@@ -12653,7 +12691,7 @@
         hint.innerHTML = isLocalPlayerSide(state.pushChoice.pusherId)
           ? (state.pushChoice.forced
               ? `<strong>${pName} — Push Tile Stone!</strong> Click a highlighted direction to shove the stone (deals up to <strong>${slamCapDmg} DMG</strong> to non-HEAVY targets) and relocate into its space!`
-              : `<strong>Solar Palm PUSH (Tile Stone)!</strong> Click a highlighted direction (up to 2px) to shove the stone (deals up to <strong>${slamCapDmg} DMG</strong> to non-HEAVY targets), or press <strong>Skip Push</strong>.`)
+              : `<strong>Solar Palm PUSH (Tile Stone)!</strong> Click any highlighted space within 2px of <strong>${pusher.name}</strong> to shove the stone (deals up to <strong>${slamCapDmg} DMG</strong> to non-HEAVY targets), or press <strong>Skip Push</strong>.`)
           : `<strong>${pName} PUSH!</strong> Waiting for <strong>${pusher.name}</strong> to shove the Tile Stone…`;
       } else {
         const pushedTarget = state.units[state.pushChoice.targetId];
