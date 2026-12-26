@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Project Last Hope — 5×5 Battle Prototype</title>
-  <link rel="stylesheet" href="styles.css?v=84" />
+  <link rel="stylesheet" href="styles.css?v=87" />
 </head>
 <body>
   <div class="viewport-wrap">
@@ -26,9 +26,6 @@
           <div class="net-bar" id="net-bar">
             <span class="net-pill local" id="net-status-pill">LOCAL</span>
             <div class="net-bar-btns">
-              <button id="btn-chat" class="chat-toggle-btn hidden" type="button" title="Open online match chat">
-                Chat <span class="chat-unread-badge hidden" id="chat-unread-badge">0</span>
-              </button>
               <button id="btn-online-lobby" class="net-lobby-btn" type="button" title="Host or join an online 2-player match">
                 Online Match
               </button>
@@ -39,6 +36,7 @@
           </button>
         </div>
 
+        <div class="player-console-pane" id="player-console-pane">
         <!-- Movement Points, Deck / Hand / Discard & End Turn -->
         <section class="hud-section hud-actions-section">
           <div class="section-row">
@@ -66,85 +64,92 @@
           <div id="download-status" class="download-status hidden" aria-live="polite"></div>
         </section>
 
-        <!-- Players (stats appear on board cursor hover, not in panel) -->
+        <!-- Compact Side-by-Side Players (hover or tap for full stats) -->
         <section class="hud-section hud-players-section">
-          <div class="section-label">Players <span class="desktop-only-hint">(hover on board for stats)</span><span class="mobile-only-hint">(tap for stats)</span></div>
+          <div class="section-label">Players <span class="desktop-only-hint">(hover for stats)</span><span class="mobile-only-hint">(tap for stats)</span></div>
           <div class="unit-list">
-            <div class="unit-card active-turn" id="card-p1">
+            <div class="unit-card active-turn" id="card-p1" tabindex="0">
               <canvas class="sprite-swatch" data-swatch="p1" width="32" height="32"></canvas>
-              <div class="unit-meta">
-                <span class="unit-name">Player 1</span>
-                <span class="unit-pos" id="pos-p1">B1 · 720 HP · 2/9 MP</span>
-              </div>
-              <span class="unit-tag p1-tag">P1</span>
+              <span class="unit-name">Player 1</span>
             </div>
-            <div class="unit-card" id="card-p2">
+            <div class="unit-card" id="card-p2" tabindex="0">
               <canvas class="sprite-swatch" data-swatch="p2" width="32" height="32"></canvas>
-              <div class="unit-meta">
-                <span class="unit-name">Player 2</span>
-                <span class="unit-pos" id="pos-p2">D5 · 720 HP · 0/9 MP</span>
-              </div>
-              <span class="unit-tag p2-tag">P2</span>
+              <span class="unit-name">Player 2</span>
             </div>
           </div>
         </section>
 
-        <!-- Space Inspector -->
-        <section class="hud-section hud-readout-section">
-          <div class="section-label">Space Readout</div>
-          <div class="inspector-compact">
-            <canvas class="sprite-swatch large" id="inspector-swatch" width="36" height="36"></canvas>
-            <div class="inspector-lines">
-              <div class="inspector-top">
-                <span class="inspector-coord" id="inspector-coord">B1</span>
-                <span class="inspector-type" id="inspector-type">Concrete Tile</span>
-              </div>
-              <div class="inspector-sub" id="inspector-sub">
-                Player 1 · Current Space
-              </div>
-              <div class="inspector-desc" id="inspector-desc"></div>
-            </div>
-          </div>
+        <!-- Battle Feed (moved directly beneath Players in Player Console) -->
+        <section class="hud-section log-section hud-log-section">
+          <div class="section-label">Battle Feed</div>
+          <ul class="turn-log" id="turn-log"></ul>
         </section>
 
-        <!-- Player View Controls -->
-        <section class="hud-section hud-display-section">
-          <div class="section-label">Display Controls</div>
-          <div class="view-toggle-row" role="group" aria-label="Camera angle">
-            <button id="btn-view-2d" class="hud-mini-btn active" type="button" title="Top-down 2D battlefield view">
-              2D
-            </button>
-            <button id="btn-view-side" class="hud-mini-btn" type="button" title="45° diagonal side view looking North">
-              45° Side
-            </button>
-            <button id="btn-view-se" class="hud-mini-btn" type="button" title="45° SouthEast corner view (E5 front)">
-              SE Corner
-            </button>
-          </div>
-          <div class="admin-toggle-row" role="group" aria-label="3D projection mode">
-            <button id="btn-proj-persp" class="hud-mini-btn active" type="button" disabled title="3D perspective projection (used in 45° Side / SE Corner)">
-              3D Persp
-            </button>
-            <button id="btn-proj-ortho" class="hud-mini-btn" type="button" disabled title="Orthographic isometric/oblique projection (used in 45° Side / SE Corner)">
-              Ortho
-            </button>
-          </div>
-          <div class="admin-toggle-row">
-            <button id="btn-labels" class="hud-mini-btn" type="button" title="Toggle coordinate labels (A-E, 1-5)">
-              Coords: OFF
-            </button>
-            <button id="btn-animate" class="hud-mini-btn active" type="button" title="Toggle tile and background animations">
-              Anim: ON
-            </button>
-          </div>
-          <button id="btn-reachable" class="hud-mini-btn active" type="button" style="width:100%" title="Toggle reachable movement space highlights">
-            Reachable Spaces: ON
+        <!-- Display Options Launcher -->
+        <section class="hud-section hud-display-toggle-section">
+          <button id="btn-display-options" class="display-options-btn" type="button" aria-expanded="false" aria-controls="display-drawer">
+            <span>Display Options</span>
+            <span class="display-options-arrow">▸</span>
           </button>
         </section>
+
+        <!-- Slide-Out Display Options Drawer over the Player Console -->
+        <div id="display-drawer" class="display-drawer" aria-hidden="true" role="region" aria-label="Display Options">
+          <div class="display-drawer-head">
+            <span class="display-drawer-title">Display Options</span>
+            <button id="btn-close-display" class="display-drawer-close" type="button" aria-label="Close display options">✕</button>
+          </div>
+          <div class="display-drawer-group">
+            <div class="section-label">Camera Angle</div>
+            <div class="view-toggle-row" role="group" aria-label="Camera angle">
+              <button id="btn-view-2d" class="hud-mini-btn active" type="button" title="Top-down 2D battlefield view">
+                2D
+              </button>
+              <button id="btn-view-side" class="hud-mini-btn" type="button" title="45° diagonal side view looking North">
+                45° Side
+              </button>
+              <button id="btn-view-se" class="hud-mini-btn" type="button" title="45° SouthEast corner view (E5 front)">
+                SE Corner
+              </button>
+            </div>
+          </div>
+          <div class="display-drawer-group">
+            <div class="section-label">3D Projection</div>
+            <div class="admin-toggle-row" role="group" aria-label="3D projection mode">
+              <button id="btn-proj-persp" class="hud-mini-btn active" type="button" disabled title="3D perspective projection (used in 45° Side / SE Corner)">
+                3D Persp
+              </button>
+              <button id="btn-proj-ortho" class="hud-mini-btn" type="button" disabled title="Orthographic isometric/oblique projection (used in 45° Side / SE Corner)">
+                Ortho
+              </button>
+            </div>
+          </div>
+          <div class="display-drawer-group">
+            <div class="section-label">Board Overlays</div>
+            <div class="admin-toggle-row">
+              <button id="btn-labels" class="hud-mini-btn" type="button" title="Toggle coordinate labels (A-E, 1-5)">
+                Coords: OFF
+              </button>
+              <button id="btn-animate" class="hud-mini-btn active" type="button" title="Toggle tile and background animations">
+                Anim: ON
+              </button>
+            </div>
+            <button id="btn-reachable" class="hud-mini-btn active" type="button" style="width:100%" title="Toggle reachable movement space highlights">
+              Reachable Spaces: ON
+            </button>
+          </div>
+        </div>
+        </div>
       </aside>
 
       <!-- Wide open battlefield area floating over the Matrix background -->
       <main class="battlefield-area" aria-label="5 by 5 tactical battlefield">
+        <div class="battlefield-top-bar">
+          <button id="btn-chat" class="chat-toggle-btn" type="button" title="Open match chat">
+            <span>💬 Chat</span>
+            <span class="chat-unread-badge hidden" id="chat-unread-badge">0</span>
+          </button>
+        </div>
         <canvas id="battlefield-canvas" width="540" height="540"></canvas>
         <div class="stage-hint-wrap">
           <p class="stage-hint" id="stage-hint">
@@ -360,12 +365,6 @@
           </button>
         </section>
         </div>
-
-        <!-- Battle Feed -->
-        <section class="hud-section log-section">
-          <div class="section-label">Battle Feed</div>
-          <ul class="turn-log" id="turn-log"></ul>
-        </section>
         </div>
       </aside>
 
@@ -378,6 +377,6 @@
   </div>
 
   <script async src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-  <script src="battlefield.js?v=84"></script>
+  <script src="battlefield.js?v=87"></script>
 </body>
 </html>

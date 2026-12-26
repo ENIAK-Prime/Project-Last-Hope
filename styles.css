@@ -462,26 +462,45 @@ body {
   color: #ffe4e6;
 }
 
-.unit-list {
+.player-console-pane {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 11px;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.unit-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 7px;
 }
 
 .unit-card {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 7px;
   padding: 7px 8px;
+  min-width: 0;
   background: var(--hud-card);
   border: 1px solid var(--hud-border);
   border-radius: 7px;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.unit-card:hover,
+.unit-card:focus-visible {
+  border-color: var(--hud-border-bright);
+  outline: none;
 }
 
 .unit-card.active-turn {
   border-color: var(--hud-border-bright);
   background: var(--hud-active-bg);
+  box-shadow: 0 0 12px var(--screen-glow), inset 0 0 0 1px var(--hud-border-bright);
 }
 
 .sprite-swatch {
@@ -510,8 +529,120 @@ body {
 }
 
 .unit-name {
-  font-size: 0.84rem;
-  font-weight: 600;
+  font-size: 0.78rem;
+  font-weight: 700;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Display Options Launcher & Slide-Out Drawer */
+.hud-display-toggle-section {
+  margin-top: auto;
+}
+
+.display-options-btn {
+  appearance: none;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 7px;
+  border: 1px solid var(--hud-border);
+  background: var(--hud-card);
+  color: var(--text-main);
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.display-options-btn:hover,
+.display-options-btn.open {
+  border-color: var(--hud-border-bright);
+  background: var(--hud-active-bg);
+  color: #ffffff;
+}
+
+.display-options-arrow {
+  font-size: 0.85rem;
+  color: var(--accent-soft);
+}
+
+.display-drawer {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  background: var(--screen-bg);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  border-radius: 8px;
+  border: 1px solid var(--hud-border-bright);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.85), inset 0 0 26px var(--screen-glow);
+  transform: translateX(-106%);
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
+  overflow-y: auto;
+}
+
+.display-drawer.open {
+  transform: translateX(0);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.display-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--hud-border);
+}
+
+.display-drawer-title {
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--accent-soft);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.display-drawer-close {
+  appearance: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid var(--hud-border);
+  background: var(--hud-card);
+  color: var(--text-main);
+  font-size: 0.82rem;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.display-drawer-close:hover {
+  border-color: var(--hud-border-bright);
+  background: var(--hud-active-bg);
+}
+
+.display-drawer-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .unit-pos {
@@ -1147,7 +1278,9 @@ body {
 
 .log-section {
   flex: 1;
-  min-height: 0;
+  min-height: 120px;
+  display: flex;
+  flex-direction: column;
 }
 
 .turn-log {
@@ -1155,7 +1288,9 @@ body {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  max-height: 185px;
+  flex: 1;
+  min-height: 0;
+  max-height: 280px;
   overflow-y: auto;
   font-size: 0.7rem;
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
@@ -1179,9 +1314,18 @@ body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 16px 18px;
-  gap: 12px;
+  padding: 12px 18px 16px;
+  gap: 10px;
   min-width: 0;
+}
+
+.battlefield-top-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  z-index: 2;
 }
 
 #battlefield-canvas {
@@ -2966,22 +3110,25 @@ body {
   appearance: none;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 9px;
-  border-radius: 5px;
-  font-size: 0.68rem;
+  gap: 7px;
+  padding: 5px 15px;
+  border-radius: 999px;
+  font-size: 0.74rem;
   font-weight: 800;
+  letter-spacing: 0.04em;
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  background: rgba(34, 255, 119, 0.14);
-  color: #a6ffc8;
-  border: 1px solid rgba(56, 255, 138, 0.52);
+  background: var(--hud-bg);
+  color: var(--accent-soft);
+  border: 1px solid var(--hud-border-bright);
   cursor: pointer;
-  transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+  transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, transform 0.1s ease;
 }
 
 .chat-toggle-btn:hover {
-  background: rgba(34, 255, 119, 0.25);
-  border-color: #6ee7b7;
+  background: var(--hud-active-bg);
+  border-color: #ffffff;
+  color: #ffffff;
 }
 
 .chat-toggle-btn.hidden,
@@ -3593,37 +3740,48 @@ body {
     max-width: 520px;
   }
 
-  .game-hud > .hud-section {
+  .player-console-pane {
+    order: 3;
     position: relative;
     z-index: 2;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    overflow: hidden;
     background: var(--hud-bg);
     backdrop-filter: blur(4px);
+    border-top: 1px solid var(--hud-border);
+  }
+
+  .player-console-pane > .hud-section {
+    position: relative;
+    z-index: 2;
     padding: 10px 12px;
     border-bottom: 1px solid var(--hud-border);
   }
 
-  .hud-actions-section {
-    order: 3;
-    border-top: 1px solid var(--hud-border);
+  .hud-log-section {
+    min-height: 96px;
   }
 
-  .hud-players-section {
-    order: 4;
-  }
-
-  .hud-readout-section {
-    order: 5;
-  }
-
-  .hud-display-section {
-    order: 6;
+  .hud-log-section .turn-log {
+    max-height: 150px;
   }
 
   .admin-console {
-    order: 7;
+    order: 4;
     border-left: none;
     border-top: 1px solid var(--hud-border);
     padding: 10px 12px;
+  }
+
+  /* On mobile, opening the Admin Console replaces the Player Console immediately below the battlefield */
+  .game-screen.mobile-admin-open .player-console-pane {
+    display: none !important;
+  }
+
+  .game-screen.mobile-admin-open .admin-console {
+    order: 3;
   }
 
   .desktop-only-hint {
