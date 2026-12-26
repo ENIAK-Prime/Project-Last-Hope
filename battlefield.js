@@ -453,9 +453,13 @@
     return -2;
   }
 
-  function getEffectiveReactionKind(defCard, pa, copyKind = null) {
+  function getEffectiveReactionKind(defCard, pa, copyKind = null, reactMode = null) {
     if (!defCard) return null;
     if (copyKind === "shot_only") return null;
+    if (defCard.id === "solar_palm") {
+      if (reactMode === "palm_block") return "BLOCK";
+      if (reactMode === "palm_dodge") return "DODGE";
+    }
     if (defCard.blockVsShot && pa && pa.isShot) {
       return copyKind === "melee_only" ? null : "BLOCK";
     }
@@ -510,12 +514,25 @@
     return { defBonus: 0, label: "" };
   }
 
-  function isReactionCardUsableAgainstAttack(defCard, pa, copyKind = null) {
+  function isReactionCardUsableAgainstAttack(defCard, pa, copyKind = null, reactMode = null) {
     if (!defCard || !pa) return false;
-    const effKind = getEffectiveReactionKind(defCard, pa, copyKind);
+    const d = state.units[pa.defenderId];
+    if (defCard.id === "solar_palm") {
+      if (reactMode === "palm_block") return Boolean(d && getSolarPalmBlockPlans(pa, d).length > 0);
+      if (reactMode === "palm_dodge") return Boolean(d && getSolarPalmDodgePlans(d).length > 0);
+      if (reactMode === "counter") {
+        if (!pa.isShot) return true;
+        const a = state.units[pa.attackerId];
+        return Boolean(a && d && a.row === d.row && a.col === d.col);
+      }
+      // General check (e.g., Quick Draw / Recall eligibility): usable if Counter, Pull-Block, or Push-Dodge is available!
+      const a = state.units[pa.attackerId];
+      const canCounter = !pa.isShot || Boolean(a && d && a.row === d.row && a.col === d.col);
+      return canCounter || Boolean(d && (getSolarPalmBlockPlans(pa, d).length > 0 || getSolarPalmDodgePlans(d).length > 0));
+    }
+    const effKind = getEffectiveReactionKind(defCard, pa, copyKind, reactMode);
     if (!effKind) return false;
     if (defCard.id === "tile_stone") {
-      const d = state.units[pa.defenderId];
       return Boolean(d && getTileStoneReactionPlan(pa, d).usable);
     }
     if (effKind === "DODGE" || effKind === "BLOCK") return true;
@@ -524,7 +541,6 @@
       // Against SHOT attacks: requires DEFLECT tag, OR attacker & defender sharing exact same space (lunge does NOT count!)
       if (defCard.deflect) return true;
       const a = state.units[pa.attackerId];
-      const d = state.units[pa.defenderId];
       return Boolean(a && d && a.row === d.row && a.col === d.col);
     }
     return false;
@@ -538,8 +554,8 @@
   //   - CRUSH attack vs non-CRUSH COUNTER -> prbMode="auto_fail" (fails on any roll, even 8)
   //   - HOMING attack vs DODGE            -> prbMode="auto_fail" (fails on any roll, even 8)
   //   - PHASING attack vs BLOCK           -> prbMode="phasing_block" (always succeeds for defender effect, attack still hits HP)
-  function computeReactionPrb(attacker, atkCard, defender, defCard, isShot = false, copyKind = null) {
-    const effKind = getEffectiveReactionKind(defCard, { isShot }, copyKind) || defCard.reactionKind;
+  function computeReactionPrb(attacker, atkCard, defender, defCard, isShot = false, copyKind = null, reactMode = null) {
+    const effKind = getEffectiveReactionKind(defCard, { isShot }, copyKind, reactMode) || defCard.reactionKind;
     const atkStatVal = effectiveStat(attacker, atkCard.statKey);
     let defStatKey = "tac";
     let defStatLabel = "TAC";
@@ -1128,7 +1144,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v78";
+  const BUILD_VERSION = "v79";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
@@ -1511,6 +1527,145 @@
     }
 
     return { usable: false, reason: "The enemy is too close!" };
+  }
+
+  // Solar Palm BLOCK Reaction: find all Tile Stones within 2px PULL reach (clear LOS) that can be pulled
+  // into a solid open intercept space between defender and attacker (works against SHOTs & 2px LUNGES).
+  function getSolarPalmBlockPlans(pa, defender) {
+    if (!pa || !defender || !state.objects.length) return [];
+    const attacker = state.units[pa.attackerId];
+    if (!attacker) return [];
+    const isSolidOpen = (r, c, movingStoneId) =>
+      r >= 0 && r < GRID_SIZE && c >= 0 && c < GRID_SIZE &&
+      canCreateTileStoneOn(r, c) && tileAt(r, c) !== "mist" &&
+      !objectAt(r, c, movingStoneId) && unitsAt(r, c).length === 0;
+
+    const plans = [];
+
+    if (pa.isShot) {
+      if (Math.max(Math.abs(attacker.row - defender.row), Math.abs(attacker.col - defender.col)) <= 1) return [];
+      state.objects.forEach((stone) => {
+        const distHalf = calcGridDistHalf(defender.row, defender.col, stone.row, stone.col);
+        if (distHalf === 0 || distHalf > 4) return;
+        if (!hasLineOfSight(defender.row, defender.col, stone.row, stone.col, stone.id)) return;
+        const prefR = defender.row + Math.sign(attacker.row - defender.row);
+        const prefC = defender.col + Math.sign(attacker.col - defender.col);
+        let chosen = null;
+        if ((prefR !== stone.row || prefC !== stone.col) && isSolidOpen(prefR, prefC, stone.id) &&
+            !hasLineOfSight(attacker.row, attacker.col, defender.row, defender.col, stone.id, { row: prefR, col: prefC })) {
+          chosen = { row: prefR, col: prefC };
+        }
+        if (!chosen) {
+          const adjCands = [];
+          for (let dr = -1; dr <= 1; dr++) {
+            for (let dc = -1; dc <= 1; dc++) {
+              if (dr === 0 && dc === 0) continue;
+              const r = defender.row + dr, c = defender.col + dc;
+              if (r === stone.row && c === stone.col) continue;
+              if (!isSolidOpen(r, c, stone.id)) continue;
+              if (!hasLineOfSight(attacker.row, attacker.col, defender.row, defender.col, stone.id, { row: r, col: c })) {
+                adjCands.push({ row: r, col: c, d: Math.hypot(r - attacker.row, c - attacker.col) });
+              }
+            }
+          }
+          if (adjCands.length > 0) {
+            adjCands.sort((a, b) => a.d - b.d);
+            chosen = { row: adjCands[0].row, col: adjCands[0].col };
+          }
+        }
+        if (chosen) {
+          plans.push({
+            stone,
+            stoneId: stone.id,
+            mode: "shot",
+            placeRow: chosen.row,
+            placeCol: chosen.col,
+            bounceRow: null,
+            bounceCol: null
+          });
+        }
+      });
+      return plans;
+    }
+
+    if (pa.isLunge && pa.lungedFrom) {
+      const origDr = Math.abs(pa.lungedFrom.row - defender.row);
+      const origDc = Math.abs(pa.lungedFrom.col - defender.col);
+      if (Math.max(origDr, origDc) <= 1) return [];
+      const stepR = Math.sign(pa.lungedFrom.row - defender.row);
+      const stepC = Math.sign(pa.lungedFrom.col - defender.col);
+      const placeR = defender.row + stepR;
+      const placeC = defender.col + stepC;
+      const bounceR = placeR + stepR;
+      const bounceC = placeC + stepC;
+      state.objects.forEach((stone) => {
+        if (stone.row === placeR && stone.col === placeC) return;
+        const distHalf = calcGridDistHalf(defender.row, defender.col, stone.row, stone.col);
+        if (distHalf === 0 || distHalf > 4) return;
+        if (!hasLineOfSight(defender.row, defender.col, stone.row, stone.col, stone.id)) return;
+        const canBounce = bounceR >= 0 && bounceR < GRID_SIZE && bounceC >= 0 && bounceC < GRID_SIZE && !isMassiveAt(bounceR, bounceC, stone.id);
+        if (isSolidOpen(placeR, placeC, stone.id) && canBounce) {
+          plans.push({
+            stone,
+            stoneId: stone.id,
+            mode: "lunge",
+            placeRow: placeR,
+            placeCol: placeC,
+            bounceRow: bounceR,
+            bounceCol: bounceC
+          });
+        }
+      });
+      return plans;
+    }
+
+    return [];
+  }
+
+  // Filter push destinations that guarantee the Tile Stone vacates its current space (for Solar Palm DODGE reaction)
+  function getDodgePushOptionsForStone(stone) {
+    if (!stone) return [];
+    return getTileStonePushOptions(stone).filter((opt) => {
+      const dr = Math.sign(opt.row - stone.row);
+      const dc = Math.sign(opt.col - stone.col);
+      const step1R = stone.row + dr;
+      const step1C = stone.col + dc;
+      if (step1R < 0 || step1R >= GRID_SIZE || step1C < 0 || step1C >= GRID_SIZE) return false;
+      const t1 = tileAt(step1R, step1C);
+      if (t1 === "void" || t1 === "cloud") return true;
+      const hitObj = objectAt(step1R, step1C, stone.id);
+      if (t1 === "mist") {
+        const steps = Math.max(Math.abs(opt.row - stone.row), Math.abs(opt.col - stone.col));
+        return !(hitObj && steps === 1);
+      }
+      const hitUnits = unitsAt(step1R, step1C);
+      if (hitUnits.some((u) => isEntityHeavy(u)) || isObjectHeavy(hitObj)) return false;
+      if (hitUnits.length > 0 || hitObj) {
+        return Boolean(findOpenDisplacementTile(step1R, step1C, dr, dc, stone.id));
+      }
+      return true;
+    });
+  }
+
+  // Solar Palm DODGE Reaction: find all Tile Stones (on a different space) within lunge-push reach that can be pushed out so defender takes their space!
+  function getSolarPalmDodgePlans(defender) {
+    if (!defender || !state.objects.length) return [];
+    const palmCard = BATTLE_CARDS.solar_palm;
+    const plans = [];
+    state.objects.forEach((stone) => {
+      if (stone.row === defender.row && stone.col === defender.col) return;
+      const strike = getMeleeStrikeInfoForObject(defender, stone, palmCard);
+      if (!strike.canHit) return;
+      const pushOptions = getDodgePushOptionsForStone(stone);
+      if (pushOptions.length === 0) return;
+      plans.push({
+        stone,
+        stoneId: stone.id,
+        strike,
+        pushOptions
+      });
+    });
+    return plans;
   }
 
   function getTileStonePlacementTiles(user) {
@@ -5811,13 +5966,206 @@
       }
       return;
     }
-    if (pa.phase === "quick_draw_choose" && isLocalPlayerSide(pa.defenderId)) {
+    if (pa.phase === "palm_stone_choose" && isLocalPlayerSide(pa.defenderId)) {
+      renderReactionPalmStoneChoose();
+    } else if (pa.phase === "quick_draw_choose" && isLocalPlayerSide(pa.defenderId)) {
       renderReactionQuickDraw();
     } else if (pa.phase === "recall_choose" && isLocalPlayerSide(pa.defenderId)) {
       renderReactionRecall();
     } else {
       renderReactionChoose();
     }
+  }
+
+  function buildSolarPalmSpecialReactCards(pa, attacker, defender, opts = {}) {
+    const out = [];
+    const defCard = BATTLE_CARDS.solar_palm;
+    const isShot = !!pa.isShot;
+    const atkCard = BATTLE_CARDS[pa.atkCardId];
+    const isCmd = Boolean(opts.isCommand);
+    const copyKind = opts.copyKind || null;
+    const cmdUsed = isCmd && isCommandUsed(defender, "solar_palm");
+    const cmdCdLbl = isCmd ? commandCooldownLabel(defender, "solar_palm") : null;
+    const cmdCtaUsed = cmdCdLbl === "USED LAST TURN" ? "Cooldown (Used Last Turn)" : "Used This Turn";
+    const spendLbl = opts.spendLbl || (isCmd ? "COMMAND" : copyKind ? "VANISHES" : "DISCARDS");
+    const extraPrefixPill = opts.prefixPillHtml || "";
+    const cardBaseCls = isCmd
+      ? (" card-command" + (cmdUsed ? " card-command-used" : ""))
+      : (copyKind ? ` card-${copyKind}` : "");
+    const badgeRow = isCmd
+      ? `<div class="card-tags-row"><span class="card-tag-pill ${cmdUsed ? "tag-command-used" : "tag-command"}">${cmdUsed ? cmdCdLbl : "COMMAND"}</span></div>`
+      : (copyKind ? `<div class="card-tags-row">${copyTagPillHtml(copyKind)}</div>` : "");
+
+    const launchWithMode = (reactMode, plans) => {
+      if (cmdUsed || !plans.length) return;
+      const baseSpecial = opts.baseSpecialInfo ? { ...opts.baseSpecialInfo } : (isCmd ? { kind: "command", commandId: "solar_palm" } : { kind: "hand" });
+      if (plans.length === 1) {
+        startReactionClash("solar_palm", opts.handIdx !== undefined ? opts.handIdx : null, {
+          ...baseSpecial,
+          reactMode,
+          stoneId: plans[0].stoneId
+        });
+      } else {
+        pa.palmStonePick = {
+          reactMode,
+          handIdx: opts.handIdx !== undefined ? opts.handIdx : null,
+          baseSpecial,
+          returnPhase: opts.returnPhase || "choose"
+        };
+        pa.phase = "palm_stone_choose";
+        renderReactionPalmStoneChoose();
+      }
+    };
+
+    // 1. BLOCK (Pull Tile Stone into intercept tile — stays in own space!)
+    const blockPlans = getSolarPalmBlockPlans(pa, defender);
+    if (blockPlans.length > 0) {
+      const calc = computeReactionPrb(attacker, atkCard, defender, defCard, isShot, copyKind, "palm_block");
+      const prbClass = calc.prbMode ? "mystery" : (calc.prb > 0 ? "pos" : calc.prb < 0 ? "neg" : "neu");
+      const reinfNote = !calc.prbMode && calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
+      const rngNote = !calc.prbMode && calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
+      const preview = blockPlans.length === 1
+        ? `Pulls Stone <strong>${coordLabel(blockPlans[0].stone.row, blockPlans[0].stone.col)} → ${coordLabel(blockPlans[0].placeRow, blockPlans[0].placeCol)}</strong> (${blockPlans[0].stone.hp} HP, 0 overflow)${blockPlans[0].mode === "lunge" ? ` · Forces ${attacker.name} → <strong>${coordLabel(blockPlans[0].bounceRow, blockPlans[0].bounceCol)}</strong>` : ""}`
+        : `Choose 1 of <strong>${blockPlans.length} Tile Stones</strong> to PULL into cover (0 overflow DMG)`;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "battle-card card-object" + cardBaseCls;
+      btn.disabled = cmdUsed;
+      btn.innerHTML = `
+        <div class="card-tags-row">
+          ${extraPrefixPill}
+          <span class="card-tag-pill tag-class-memory">MEMORY</span>
+          <span class="card-tag-pill tag-pull">PULL</span>
+          <span class="card-tag-pill tag-block">BLOCK</span>
+        </div>
+        ${badgeRow}
+        <span class="card-name">Solar Palm · Pull Cover</span>
+        <span class="prb-badge ${prbClass}">${formatPrb(calc.prb, calc)}</span>
+        <span class="card-desc">${prbRuleText(calc.prb, calc)}<br/>STR · ${preview}${reinfNote}${rngNote}</span>
+        <span class="card-cta" style="color:#f5d0fe">${cmdUsed ? cmdCtaUsed : blockPlans.length > 1 ? `▶ PICK STONE TO PULL (${spendLbl})` : `▶ BLOCK W/ PULL (${spendLbl})`}</span>
+      `;
+      btn.addEventListener("click", () => launchWithMode("palm_block", blockPlans));
+      out.push(btn);
+    }
+
+    // 2. DODGE (Push a nearby Tile Stone out of its space & relocate into the stone's position!)
+    const dodgePlans = getSolarPalmDodgePlans(defender);
+    if (dodgePlans.length > 0) {
+      const calc = computeReactionPrb(attacker, atkCard, defender, defCard, isShot, copyKind, "palm_dodge");
+      const prbClass = calc.prbMode ? "mystery" : (calc.prb > 0 ? "pos" : calc.prb < 0 ? "neg" : "neu");
+      const fogNote = !calc.prbMode && calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
+      const rngNote = !calc.prbMode && calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
+      const preview = dodgePlans.length === 1
+        ? `Lunge-push Stone at <strong>${coordLabel(dodgePlans[0].stone.row, dodgePlans[0].stone.col)}</strong> &amp; evade into its space!`
+        : `Choose 1 of <strong>${dodgePlans.length} Tile Stones</strong> to push &amp; evade into its space!`;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "battle-card card-dodge" + cardBaseCls;
+      btn.disabled = cmdUsed;
+      btn.innerHTML = `
+        <div class="card-tags-row">
+          ${extraPrefixPill}
+          <span class="card-tag-pill tag-class-memory">MEMORY</span>
+          <span class="card-tag-pill tag-push">PUSH</span>
+          <span class="card-tag-pill tag-dodge">DODGE</span>
+        </div>
+        ${badgeRow}
+        <span class="card-name">Solar Palm · Push Evade</span>
+        <span class="prb-badge ${prbClass}">${formatPrb(calc.prb, calc)}</span>
+        <span class="card-desc">${prbRuleText(calc.prb, calc)}<br/>MBL · ${preview}${fogNote}${rngNote}</span>
+        <span class="card-cta" style="color:#fbcfe8">${cmdUsed ? cmdCtaUsed : dodgePlans.length > 1 ? `▶ PICK STONE TO PUSH (${spendLbl})` : `▶ DODGE W/ PUSH (${spendLbl})`}</span>
+      `;
+      btn.addEventListener("click", () => launchWithMode("palm_dodge", dodgePlans));
+      out.push(btn);
+    }
+
+    return out;
+  }
+
+  function renderReactionPalmStoneChoose() {
+    const pa = state.pendingAttack;
+    if (!pa || !pa.palmStonePick) {
+      if (pa) pa.phase = "choose";
+      renderReactionChoose();
+      return;
+    }
+    const pick = pa.palmStonePick;
+    const attacker = state.units[pa.attackerId];
+    const defender = state.units[pa.defenderId];
+    const atkCard = BATTLE_CARDS[pa.atkCardId];
+    const isShot = !!pa.isShot;
+    const isBlock = pick.reactMode === "palm_block";
+    const plans = isBlock ? getSolarPalmBlockPlans(pa, defender) : getSolarPalmDodgePlans(defender);
+    const calc = computeReactionPrb(attacker, atkCard, defender, BATTLE_CARDS.solar_palm, isShot, null, pick.reactMode);
+    const prbClass = calc.prbMode ? "mystery" : (calc.prb > 0 ? "pos" : calc.prb < 0 ? "neg" : "neu");
+
+    reactModalEl.className = "deck-modal react-modal " + (defender.id === "p1" ? "def-p1" : "def-p2");
+    document.getElementById("react-title").textContent = isBlock
+      ? `${defender.name} — Solar Palm BLOCK: Choose Tile Stone`
+      : `${defender.name} — Solar Palm DODGE: Choose Tile Stone`;
+    document.getElementById("react-sub").textContent = isBlock
+      ? "Select which Tile Stone to PULL between you and the attacker to absorb the hit."
+      : "Select which Tile Stone to lunge-PUSH out of the way and relocate into its space.";
+
+    const body = document.getElementById("react-body");
+    body.innerHTML = "";
+
+    const incoming = document.createElement("div");
+    incoming.className = "react-incoming";
+    incoming.innerHTML = formatIncomingBannerHtml(attacker, defender, atkCard, isShot);
+    body.appendChild(incoming);
+
+    const grid = document.createElement("div");
+    grid.className = "deck-cards";
+    plans.forEach((plan) => {
+      const st = plan.stone;
+      const fromLbl = coordLabel(st.row, st.col);
+      const mimicLbl = (TILE_META[st.mimicTile || "concrete"] && TILE_META[st.mimicTile || "concrete"].label) || "Concrete Tile";
+      const intang = isObjectIntangible(st);
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "battle-card " + (isBlock ? "card-object" : "card-dodge");
+      btn.innerHTML = `
+        <div class="card-tags-row">
+          <span class="card-tag-pill ${isBlock ? "tag-pull" : "tag-push"}">${isBlock ? "PULL · BLOCK" : "PUSH · DODGE"}</span>
+          <span class="card-tag-pill ${intang ? "tag-intangible" : "tag-massive"}">${intang ? "INTANGIBLE" : "MASSIVE"}</span>
+        </div>
+        <span class="card-name">Tile Stone (${fromLbl})</span>
+        <span class="prb-badge ${prbClass}">${formatPrb(calc.prb, calc)}</span>
+        <span class="card-desc">${
+          isBlock
+            ? `Pull <strong>${fromLbl} → ${coordLabel(plan.placeRow, plan.placeCol)}</strong> (${st.hp}/${st.maxHp} HP · ${mimicLbl})${plan.mode === "lunge" ? ` · Forces ${attacker.name} → <strong>${coordLabel(plan.bounceRow, plan.bounceCol)}</strong>` : ""}`
+            : `Lunge-push Tile Stone (${st.hp}/${st.maxHp} HP · ${mimicLbl}) out of <strong>${fromLbl}</strong> and take its space!`
+        }</span>
+        <span class="card-cta">${isBlock ? `▶ PULL ${fromLbl} TO BLOCK` : `▶ PUSH ${fromLbl} TO DODGE`}</span>
+      `;
+      btn.addEventListener("click", () => {
+        const chosen = pa.palmStonePick;
+        pa.palmStonePick = null;
+        startReactionClash("solar_palm", chosen.handIdx, {
+          ...chosen.baseSpecial,
+          reactMode: chosen.reactMode,
+          stoneId: plan.stoneId
+        });
+      });
+      grid.appendChild(btn);
+    });
+    body.appendChild(grid);
+
+    const foot = document.createElement("div");
+    foot.className = "react-footer";
+    const backBtn = document.createElement("button");
+    backBtn.type = "button";
+    backBtn.className = "qd-back-btn";
+    backBtn.textContent = "← Back to Reactions";
+    backBtn.addEventListener("click", () => {
+      const ret = (pa.palmStonePick && pa.palmStonePick.returnPhase) || "choose";
+      pa.palmStonePick = null;
+      pa.phase = ret;
+      renderPendingAttackModal();
+    });
+    foot.appendChild(backBtn);
+    body.appendChild(foot);
   }
 
   function renderReactionChoose() {
@@ -5873,9 +6221,9 @@
         const cmdUsed = isCmd && isCommandUsed(defender, defCardId);
         const cmdCdLbl = isCmd ? commandCooldownLabel(defender, defCardId) : null;
         const cmdCtaUsed = cmdCdLbl === "USED LAST TURN" ? "Cooldown (Used Last Turn)" : "Used This Turn";
-        const effReactKind = getEffectiveReactionKind(defCard, pa, copyKind);
-        const usableVsAtk = isReactionCardUsableAgainstAttack(defCard, pa, copyKind);
-        const calc = computeReactionPrb(attacker, atkCard, defender, defCard, isShot, copyKind);
+        const effReactKind = getEffectiveReactionKind(defCard, pa, copyKind, defCardId === "solar_palm" ? "counter" : null);
+        const usableVsAtk = isReactionCardUsableAgainstAttack(defCard, pa, copyKind, defCardId === "solar_palm" ? "counter" : null);
+        const calc = computeReactionPrb(attacker, atkCard, defender, defCard, isShot, copyKind, defCardId === "solar_palm" ? "counter" : null);
         const prbClass = calc.prbMode ? "mystery" : (calc.prb > 0 ? "pos" : calc.prb < 0 ? "neg" : "neu");
 
         let cardExtraCls = isCmd
@@ -5976,7 +6324,18 @@
         cmdSec.appendChild(cmdHead);
         const cmdGrid = document.createElement("div");
         cmdGrid.className = "actions-subgrid";
-        reactCmdIds.forEach((cid) => cmdGrid.appendChild(buildStandardReactCard(cid, BATTLE_CARDS[cid], { isCommand: true })));
+        reactCmdIds.forEach((cid) => {
+          if (cid === "solar_palm") {
+            const extraCards = buildSolarPalmSpecialReactCards(pa, attacker, defender, { isCommand: true, returnPhase: "choose" });
+            const canCtr = isReactionCardUsableAgainstAttack(BATTLE_CARDS.solar_palm, pa, null, "counter");
+            if (canCtr || extraCards.length === 0) {
+              cmdGrid.appendChild(buildStandardReactCard(cid, BATTLE_CARDS[cid], { isCommand: true }));
+            }
+            extraCards.forEach((el) => cmdGrid.appendChild(el));
+          } else {
+            cmdGrid.appendChild(buildStandardReactCard(cid, BATTLE_CARDS[cid], { isCommand: true }));
+          }
+        });
         cmdSec.appendChild(cmdGrid);
         grid.appendChild(cmdSec);
       }
@@ -6058,6 +6417,15 @@
             return;
           }
 
+          if (defCardId === "solar_palm") {
+            const extraCards = buildSolarPalmSpecialReactCards(pa, attacker, defender, { copyKind, handIdx, returnPhase: "choose" });
+            const canCtr = isReactionCardUsableAgainstAttack(defCard, pa, copyKind, "counter");
+            if (canCtr || extraCards.length === 0) {
+              handGrid.appendChild(buildStandardReactCard(defCardId, defCard, { copyKind, handIdx }));
+            }
+            extraCards.forEach((el) => handGrid.appendChild(el));
+            return;
+          }
           handGrid.appendChild(buildStandardReactCard(defCardId, defCard, { copyKind, handIdx }));
         });
         handSec.appendChild(handGrid);
@@ -6181,8 +6549,23 @@
           return;
         }
 
-        const effReactKind = getEffectiveReactionKind(defCard, pa, null);
-        const calc = computeReactionPrb(attacker, atkCard, defender, defCard, isShot, null);
+        if (defCard.id === "solar_palm") {
+          const baseSp = fromRecall
+            ? { kind: "recall_qd", recallHandIdx: fromRecall.recallHandIdx, discardIdx: fromRecall.discardIdx, deckIdx: grp.pickDeckIdx }
+            : { kind: "quick_draw", quickDrawHandIdx: pa.quickDrawHandIndex, deckIdx: grp.pickDeckIdx };
+          const spCards = buildSolarPalmSpecialReactCards(pa, attacker, defender, {
+            spendLbl: "QUICK DRAW",
+            prefixPillHtml: `<span class="card-tag-pill tag-utility">DECK ×${grp.count}</span>`,
+            baseSpecialInfo: baseSp,
+            returnPhase: "quick_draw_choose"
+          });
+          const canCtr = isReactionCardUsableAgainstAttack(defCard, pa, null, "counter");
+          spCards.forEach((el) => grid.appendChild(el));
+          if (!canCtr) return;
+        }
+
+        const effReactKind = getEffectiveReactionKind(defCard, pa, null, defCard.id === "solar_palm" ? "counter" : null);
+        const calc = computeReactionPrb(attacker, atkCard, defender, defCard, isShot, null, defCard.id === "solar_palm" ? "counter" : null);
         const prbClass = calc.prbMode ? "mystery" : (calc.prb > 0 ? "pos" : calc.prb < 0 ? "neg" : "neu");
 
         let cardExtraCls = "";
@@ -6371,8 +6754,23 @@
           return;
         }
 
-        const effReactKind = getEffectiveReactionKind(defCard, pa, null);
-        const calc = computeReactionPrb(attacker, atkCard, defender, defCard, isShot, null);
+        if (defCard.id === "solar_palm") {
+          const baseSp = fromQd
+            ? { kind: "qd_recall", quickDrawHandIdx: fromQd.quickDrawHandIdx, deckIdx: fromQd.deckIdx, discardIdx: grp.pickDiscardIdx }
+            : { kind: "recall", recallHandIdx: pa.recallHandIndex, discardIdx: grp.pickDiscardIdx };
+          const spCards = buildSolarPalmSpecialReactCards(pa, attacker, defender, {
+            spendLbl: "RECALL",
+            prefixPillHtml: `<span class="card-tag-pill tag-retrieval">DISC ×${grp.count}</span>`,
+            baseSpecialInfo: baseSp,
+            returnPhase: "recall_choose"
+          });
+          const canCtr = isReactionCardUsableAgainstAttack(defCard, pa, null, "counter");
+          spCards.forEach((el) => grid.appendChild(el));
+          if (!canCtr) return;
+        }
+
+        const effReactKind = getEffectiveReactionKind(defCard, pa, null, defCard.id === "solar_palm" ? "counter" : null);
+        const calc = computeReactionPrb(attacker, atkCard, defender, defCard, isShot, null, defCard.id === "solar_palm" ? "counter" : null);
         const prbClass = calc.prbMode ? "mystery" : (calc.prb > 0 ? "pos" : calc.prb < 0 ? "neg" : "neu");
 
         let cardExtraCls = "";
@@ -6500,7 +6898,7 @@
 
   function startReactionClash(defCardId, defHandIndex, specialInfo = null) {
     const pa = state.pendingAttack;
-    if (!pa || (pa.phase !== "choose" && pa.phase !== "quick_draw_choose" && pa.phase !== "recall_choose")) return;
+    if (!pa || (pa.phase !== "choose" && pa.phase !== "quick_draw_choose" && pa.phase !== "recall_choose" && pa.phase !== "palm_stone_choose")) return;
     if (!canControlSide(pa.defenderId)) return;
     if (isGuest()) {
       sendGuestAction("REACT_START", { defCardId, defHandIndex, specialInfo });
@@ -6515,32 +6913,58 @@
     const defCard = BATTLE_CARDS[defCardId];
     if (!defCard) return;
 
-    const usedCopyKind = (!specialInfo && defHandIndex !== null) ? handCopyKind(defender.hand[defHandIndex]) : null;
+    const srcKind = specialInfo && specialInfo.kind
+      ? specialInfo.kind
+      : (specialInfo && specialInfo.quickDrawHandIdx !== undefined ? "quick_draw" : "hand");
+    const reactMode = (specialInfo && specialInfo.reactMode) || (defCardId === "solar_palm" ? "counter" : null);
+    const chosenStoneId = (specialInfo && specialInfo.stoneId) || null;
+    const usedCopyKind = (srcKind === "hand" && defHandIndex !== null) ? handCopyKind(defender.hand[defHandIndex]) : null;
     if (usedCopyKind === "shot_only") return;
-    if (!isReactionCardUsableAgainstAttack(defCard, pa, usedCopyKind)) return;
-    const effReactKind = getEffectiveReactionKind(defCard, pa, usedCopyKind);
+    if (!isReactionCardUsableAgainstAttack(defCard, pa, usedCopyKind, reactMode)) return;
+    const effReactKind = getEffectiveReactionKind(defCard, pa, usedCopyKind, reactMode);
     const onTrainingMat = isOnTileType(defender, "training_mat");
 
+    let palmBlockPlan = null;
+    let palmDodgeStoneId = null;
+    if (defCardId === "solar_palm" && reactMode === "palm_block") {
+      const bPlans = getSolarPalmBlockPlans(pa, defender);
+      const picked = bPlans.find((p) => p.stoneId === chosenStoneId) || bPlans[0];
+      if (!picked) return;
+      palmBlockPlan = {
+        stoneId: picked.stoneId,
+        mode: picked.mode,
+        placeRow: picked.placeRow,
+        placeCol: picked.placeCol,
+        bounceRow: picked.bounceRow,
+        bounceCol: picked.bounceCol
+      };
+    } else if (defCardId === "solar_palm" && reactMode === "palm_dodge") {
+      const dPlans = getSolarPalmDodgePlans(defender);
+      const picked = dPlans.find((p) => p.stoneId === chosenStoneId) || dPlans[0];
+      if (!picked) return;
+      palmDodgeStoneId = picked.stoneId;
+    }
+
     // Used reaction card (and sacrificed Quick Draw / Emergency Recall) go to Discard Pile (Commands mark 1/turn & never discard; temp copies vanish!)
-    if (specialInfo && specialInfo.kind === "command") {
+    if (srcKind === "command") {
       if (!getUnitCommands(defender).includes(specialInfo.commandId) || isCommandUsed(defender, specialInfo.commandId)) return;
       markCommandUsed(defender, specialInfo.commandId);
       pushLog(`${defender.name} used Command: ${defCard.name} to react!`);
-    } else if (specialInfo && specialInfo.kind === "qd_recall") {
+    } else if (srcKind === "qd_recall") {
       recycleDiscardIndex(defender, specialInfo.discardIdx);
       discardFromHand(defender, specialInfo.quickDrawHandIdx);
       discardFromDeck(defender, specialInfo.deckIdx);
       pushLog(`${defender.name} sacrificed Quick Draw → Emergency Recall to react with ${defCard.name} from Discard!`);
-    } else if (specialInfo && specialInfo.kind === "recall_qd") {
+    } else if (srcKind === "recall_qd") {
       recycleDiscardIndex(defender, specialInfo.discardIdx);
       discardFromHand(defender, specialInfo.recallHandIdx);
       discardFromDeck(defender, specialInfo.deckIdx);
       pushLog(`${defender.name} sacrificed Emergency Recall → Quick Draw to react with ${defCard.name} from Deck!`);
-    } else if (specialInfo && specialInfo.kind === "recall") {
+    } else if (srcKind === "recall") {
       recycleDiscardIndex(defender, specialInfo.discardIdx);
       discardFromHand(defender, specialInfo.recallHandIdx);
       pushLog(`${defender.name} sacrificed Emergency Recall to react with ${defCard.name} from Discard!`);
-    } else if (specialInfo) {
+    } else if (srcKind === "quick_draw") {
       discardFromHand(defender, specialInfo.quickDrawHandIdx);
       discardFromDeck(defender, specialInfo.deckIdx);
       pushLog(`${defender.name} sacrificed Quick Draw to react with ${defCard.name} from Deck!`);
@@ -6569,7 +6993,7 @@
       pushLog(`${defender.name}'s ${defCard.name} granted a ${defCard.grantBarrierHp} HP barrier!`);
     }
 
-    const calc = computeReactionPrb(attacker, atkCard, defender, defCard, !!pa.isShot, usedCopyKind);
+    const calc = computeReactionPrb(attacker, atkCard, defender, defCard, !!pa.isShot, usedCopyKind, reactMode);
 
     // Pre-roll deterministic 1d8 sequence on Host so both devices animate identical rolls!
     const rolls = [];
@@ -6612,18 +7036,22 @@
     }
 
     const stonePlan = defCardId === "tile_stone" ? getTileStoneReactionPlan(pa, defender) : null;
+    pa.palmStonePick = null;
     pa.phase = "clash";
     pa.defCardId = defCardId;
     pa.clash = {
       clashId: ++state.clashSeq,
       defCardId,
       effReactKind,
+      reactMode,
       usedCopyKind,
       calc,
       rolls,
       succeeded,
       gainedPractice,
       stonePlan,
+      palmBlockPlan,
+      stoneId: palmDodgeStoneId || (palmBlockPlan ? palmBlockPlan.stoneId : null),
       rollSummary: rolls.map((r) => r.val).join("→")
     };
 
@@ -6668,12 +7096,27 @@
     const { defCardId, calc, succeeded, gainedPractice, rollSummary } = pa.clash;
     const defCard = BATTLE_CARDS[defCardId];
     const effReactKind = pa.clash.effReactKind || calc.effKind || defCard.reactionKind;
+    const reactMode = pa.clash.reactMode || null;
     const atkDmg = calcCardDamage(atkCard, attacker, isShot);
+    const savedPalmBlockPlan = pa.clash.palmBlockPlan ? { ...pa.clash.palmBlockPlan } : null;
+    const savedStoneId = pa.clash.stoneId || null;
     closeReactionOverlay();
 
     // PHASING vs BLOCK: Block always succeeds so defender gains their defensive effect,
     // BUT the Phasing attack ignores barriers & structures and STILL deals full damage directly to HP!
     if (succeeded && effReactKind === "BLOCK" && calc.prbMode === "phasing_block") {
+      if (reactMode === "palm_block" && savedPalmBlockPlan) {
+        const stone = objectById(savedPalmBlockPlan.stoneId);
+        if (stone) {
+          const oldLbl = coordLabel(stone.row, stone.col);
+          const placeLbl = coordLabel(savedPalmBlockPlan.placeRow, savedPalmBlockPlan.placeCol);
+          animateObjectAlongPath(stone.id, [{ row: stone.row, col: stone.col }, { row: savedPalmBlockPlan.placeRow, col: savedPalmBlockPlan.placeCol }], 0.2, () => {
+            pushLog(`Solar Palm PULL (PRB=???, d8: ${rollSummary}) moved Tile Stone ${oldLbl} → ${placeLbl} — but ${atkCard.name} (PHASING) passed right through it!`);
+            applyDamageHit(attacker, defender, atkCard, "attack", isShot);
+          });
+          return;
+        }
+      }
       if (defCard.id === "tile_stone") {
         const plan = pa.clash.stonePlan || getTileStoneReactionPlan(pa, defender);
         if (plan && plan.usable) {
@@ -6706,6 +7149,37 @@
     }
 
     if (succeeded && effReactKind === "BLOCK") {
+      if (reactMode === "palm_block" && savedPalmBlockPlan) {
+        const stone = objectById(savedPalmBlockPlan.stoneId);
+        if (stone) {
+          const oldLbl = coordLabel(stone.row, stone.col);
+          const placeLbl = coordLabel(savedPalmBlockPlan.placeRow, savedPalmBlockPlan.placeCol);
+          animateObjectAlongPath(stone.id, [{ row: stone.row, col: stone.col }, { row: savedPalmBlockPlan.placeRow, col: savedPalmBlockPlan.placeCol }], 0.2, () => {
+            const stoneDmg = atkCard.id === "solar_palm" ? 0 : atkDmg;
+            stone.hp = Math.max(0, stone.hp - stoneDmg);
+            if (stone.hp <= 0) {
+              state.objects = state.objects.filter((o) => o.id !== stone.id);
+              state.hitFx = { row: savedPalmBlockPlan.placeRow, col: savedPalmBlockPlan.placeCol, text: "SHATTERED! 0", fxType: "block", framesLeft: 48, maxFrames: 48 };
+              pushLog(`Solar Palm PULL (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) moved Tile Stone ${oldLbl} → ${placeLbl} to BLOCK ${atkCard.name} (shattered, 0 overflow DMG to ${defender.name})!`);
+            } else {
+              state.hitFx = { row: savedPalmBlockPlan.placeRow, col: savedPalmBlockPlan.placeCol, text: `BLOCKED! ${stone.hp}HP`, fxType: "block", framesLeft: 48, maxFrames: 48 };
+              pushLog(`Solar Palm PULL (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) moved Tile Stone ${oldLbl} → ${placeLbl} to BLOCK ${atkCard.name} (${stone.hp}/${stone.maxHp} HP left — 0 DMG to ${defender.name})!`);
+            }
+            if (savedPalmBlockPlan.mode === "lunge" && savedPalmBlockPlan.bounceRow !== null && savedPalmBlockPlan.bounceCol !== null) {
+              const bounceLbl = coordLabel(savedPalmBlockPlan.bounceRow, savedPalmBlockPlan.bounceCol);
+              animateUnitAlongPath(attacker.id, [{ row: attacker.row, col: attacker.col }, { row: savedPalmBlockPlan.bounceRow, col: savedPalmBlockPlan.bounceCol }], 0.2, () => {
+                pushLog(`${attacker.name} was forced back to ${bounceLbl} opposite the Tile Stone!`);
+                refreshReachable();
+                syncUI();
+              });
+              return;
+            }
+            refreshReachable();
+            syncUI();
+          });
+          return;
+        }
+      }
       if (defCard.id === "tile_stone") {
         const plan = pa.clash.stonePlan || getTileStoneReactionPlan(pa, defender);
         if (plan && plan.usable) {
@@ -6787,6 +7261,28 @@
       return;
     }
     if (succeeded && effReactKind === "DODGE") {
+      if (reactMode === "palm_dodge" && savedStoneId) {
+        const stone = objectById(savedStoneId);
+        if (stone) {
+          const opts = getDodgePushOptionsForStone(stone);
+          if (opts.length > 0) {
+            pushLog(`Solar Palm DODGE (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) SUCCEEDED! ${defender.name} evaded ${atkCard.name} — choose where to push Tile Stone (${coordLabel(stone.row, stone.col)}) to relocate into its space!`);
+            state.hitFx = { row: defender.row, col: defender.col, text: "DODGED!", fxType: "dodge", framesLeft: 40, maxFrames: 40 };
+            state.pushChoice = {
+              pushKind: "tile_stone",
+              pusherId: defender.id,
+              stoneId: stone.id,
+              options: opts,
+              forced: true,
+              cardName: "Solar Palm (Dodge)",
+              followIntoTile: { row: stone.row, col: stone.col }
+            };
+            refreshReachable();
+            syncUI();
+            return;
+          }
+        }
+      }
       pushLog(`Quick Step (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) DODGED!`);
       state.hitFx = { row: defender.row, col: defender.col, text: "DODGED!", fxType: "dodge", framesLeft: 44, maxFrames: 44 };
       refreshReachable();
@@ -6958,36 +7454,56 @@
       actEl.innerHTML = "";
 
       if (succeeded && effReactKind === "DODGE") {
-        const neighbors = getCardinalNeighbors(defender.row, defender.col);
-        outEl.className = "clash-outcome success";
-        if (neighbors.length > 0) {
-          if (isLocalPlayerSide(pa.defenderId)) {
-            outEl.textContent = `DODGE SUCCESS! ${defender.name} avoids all damage — choose a cardinal space to Quick Step into:`;
-            const dirRow = document.createElement("div");
-            dirRow.className = "dodge-dir-row";
-            neighbors.forEach((n) => {
-              const btn = document.createElement("button");
-              btn.type = "button";
-              btn.className = "dodge-dir-btn";
-              btn.textContent = `${n.arrow} ${coordLabel(n.row, n.col)}`;
-              btn.addEventListener("click", () => resolveReactionDodgeStep(n.row, n.col));
-              dirRow.appendChild(btn);
-            });
-            actEl.style.justifyContent = "center";
-            actEl.appendChild(dirRow);
-          } else {
-            outEl.textContent = `DODGE SUCCESS! Waiting for ${defender.name} to pick a Dodge space…`;
+        if (pa.clash.reactMode === "palm_dodge") {
+          const st = objectById(pa.clash.stoneId);
+          const stLbl = st ? coordLabel(st.row, st.col) : "the Tile Stone";
+          outEl.className = "clash-outcome success";
+          outEl.textContent = `DODGE SUCCESS! ${defender.name} avoids all damage! Continue to choose a direction to push Tile Stone (${stLbl}) and relocate into its space!`;
+        } else {
+          const neighbors = getCardinalNeighbors(defender.row, defender.col);
+          outEl.className = "clash-outcome success";
+          if (neighbors.length > 0) {
+            if (isLocalPlayerSide(pa.defenderId)) {
+              outEl.textContent = `DODGE SUCCESS! ${defender.name} avoids all damage — choose a cardinal space to Quick Step into:`;
+              const dirRow = document.createElement("div");
+              dirRow.className = "dodge-dir-row";
+              neighbors.forEach((n) => {
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "dodge-dir-btn";
+                btn.textContent = `${n.arrow} ${coordLabel(n.row, n.col)}`;
+                btn.addEventListener("click", () => resolveReactionDodgeStep(n.row, n.col));
+                dirRow.appendChild(btn);
+              });
+              actEl.style.justifyContent = "center";
+              actEl.appendChild(dirRow);
+            } else {
+              outEl.textContent = `DODGE SUCCESS! Waiting for ${defender.name} to pick a Dodge space…`;
+            }
+            return;
           }
-          return;
         }
       }
 
       if (succeeded && effReactKind === "BLOCK" && calc.prbMode === "phasing_block") {
         outEl.className = "clash-outcome failed";
-        outEl.textContent = `PHASING! ${defCard.name} activates its defensive effect, but ${atkCard.name} phases straight through to hit ${defender.name} for ${atkDmg} direct HP DMG!`;
+        outEl.textContent = pa.clash.reactMode === "palm_block"
+          ? `PHASING! Solar Palm pulls the Tile Stone into place, but ${atkCard.name} phases straight through it to hit ${defender.name} for ${atkDmg} direct HP DMG!`
+          : `PHASING! ${defCard.name} activates its defensive effect, but ${atkCard.name} phases straight through to hit ${defender.name} for ${atkDmg} direct HP DMG!`;
       } else if (succeeded && effReactKind === "BLOCK") {
         outEl.className = "clash-outcome success";
-        if (defCard.id === "tile_stone") {
+        if (pa.clash.reactMode === "palm_block" && pa.clash.palmBlockPlan) {
+          const pbp = pa.clash.palmBlockPlan;
+          const st = objectById(pbp.stoneId);
+          const stHp = st ? st.hp : 0;
+          const stDmg = atkCard.id === "solar_palm" ? 0 : atkDmg;
+          const remHp = Math.max(0, stHp - stDmg);
+          const placeLbl = coordLabel(pbp.placeRow, pbp.placeCol);
+          const bounceTxt = pbp.mode === "lunge" ? ` & forces ${attacker.name} back to ${coordLabel(pbp.bounceRow, pbp.bounceCol)}` : "";
+          outEl.textContent = remHp > 0
+            ? `BLOCK SUCCESS! Solar Palm pulls Tile Stone → ${placeLbl} to absorb ${atkCard.name} (${remHp}/${st ? st.maxHp : stHp} HP left, 0 DMG to ${defender.name})${bounceTxt}!`
+            : `BLOCK SUCCESS! Solar Palm pulls Tile Stone → ${placeLbl} to absorb ${atkCard.name} (shatters, 0 overflow DMG to ${defender.name})${bounceTxt}!`;
+        } else if (defCard.id === "tile_stone") {
           const plan = pa.clash.stonePlan || getTileStoneReactionPlan(pa, defender);
           if (plan && plan.usable) {
             const stHp = calcTileStoneHp(defender, tileAt(plan.placeRow, plan.placeCol) === "metal");
@@ -7041,8 +7557,10 @@
           return;
         }
       } else if (succeeded && effReactKind === "DODGE") {
-        outEl.className = "clash-outcome success";
-        outEl.textContent = `DODGE SUCCESS! ${defender.name} avoids all damage!`;
+        if (pa.clash.reactMode !== "palm_dodge") {
+          outEl.className = "clash-outcome success";
+          outEl.textContent = `DODGE SUCCESS! ${defender.name} avoids all damage!`;
+        }
       } else if (!succeeded && effReactKind === "COUNTER" && defCard.counterStyle === "CRUSH") {
         const defDmg = calcCardDamage(defCard, defender, false);
         outEl.className = "clash-outcome failed";
@@ -11218,9 +11736,12 @@
       if (state.pushChoice.pushKind === "tile_stone") {
         const st = objectById(state.pushChoice.stoneId);
         const stHp = st ? st.hp : 0;
+        const pName = state.pushChoice.cardName || "Solar Palm";
         hint.innerHTML = isLocalPlayerSide(state.pushChoice.pusherId)
-          ? `<strong>Solar Palm PUSH (Tile Stone)!</strong> Click a highlighted direction (up to 2px) to shove the stone (deals <strong>${stHp} DMG</strong> to non-HEAVY targets it slams into), or press <strong>Skip Push</strong>.`
-          : `<strong>Solar Palm PUSH!</strong> Waiting for <strong>${pusher.name}</strong> to shove the Tile Stone…`;
+          ? (state.pushChoice.forced
+              ? `<strong>${pName} — Push Tile Stone!</strong> Click a highlighted direction to shove the stone (deals <strong>${stHp} DMG</strong> to non-HEAVY targets it slams into) and relocate into its space!`
+              : `<strong>Solar Palm PUSH (Tile Stone)!</strong> Click a highlighted direction (up to 2px) to shove the stone (deals <strong>${stHp} DMG</strong> to non-HEAVY targets it slams into), or press <strong>Skip Push</strong>.`)
+          : `<strong>${pName} PUSH!</strong> Waiting for <strong>${pusher.name}</strong> to shove the Tile Stone…`;
       } else {
         const pushedTarget = state.units[state.pushChoice.targetId];
         const pCardName = state.pushChoice.cardName || "Solar Palm";
