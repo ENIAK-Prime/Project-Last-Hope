@@ -1831,10 +1831,18 @@ body {
 .card-tag-pill.tag-massive,
 .card-tag-pill.tag-homing,
 .card-tag-pill.tag-phasing,
-.card-tag-pill.tag-teleport {
+.card-tag-pill.tag-teleport,
+.card-tag-pill.tag-heavy,
+.card-tag-pill.tag-smart {
   background: rgba(148, 163, 184, 0.22);
   color: #e2e8f0;
   border-color: rgba(203, 213, 225, 0.55);
+}
+
+.card-tag-pill.tag-hunt {
+  background: rgba(225, 29, 72, 0.34);
+  color: #fecdd3;
+  border-color: #fb7185;
 }
 
 .card-tag-pill.tag-intangible {
@@ -2643,6 +2651,12 @@ body {
   background: rgba(234, 179, 8, 0.28);
   border-color: rgba(253, 224, 71, 0.78);
   color: #fef08a;
+}
+
+.tt-buff-badge.tt-hunt {
+  background: rgba(225, 29, 72, 0.30);
+  border-color: rgba(251, 113, 133, 0.82);
+  color: #fecdd3;
 }
 
 .tt-buff-badge.tt-fog {

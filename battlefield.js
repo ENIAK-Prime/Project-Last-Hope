@@ -93,25 +93,25 @@
       id: "standard",
       name: "Standard (MEMORY)",
       short: "Standard",
-      summary: "All-rounder 30-card MEMORY starter deck blending Solar core cards with Shadow Scythe (BREACH), Vulcan Buster (SECURE), and Hawk Tracer (DETECT)."
+      summary: "All-rounder 30-card MEMORY starter deck blending Solar core cards with Shadow Scythe (BREACH), Vulcan Shell (SECURE), and Hawk Tracer (DETECT)."
     },
     secure: {
       id: "secure",
       name: "SECURE Deck",
       short: "SECURE",
-      summary: "Trades Solar Fangs & Solar Arrow for Vulcan Sledge (CRUSH) & Vulcan Buster (BLOCK Shot) to maximize STR output."
+      summary: "Trades Solar Fangs & Solar Arrow for Vulcan Sledge (CRUSH) & Vulcan Shell (HEAVY/SMART Mortar + 75 HP Repeatable Shield) to maximize STR output."
     },
     detect: {
       id: "detect",
       name: "DETECT Deck",
       short: "DETECT",
-      summary: "Trades Solar Magnum & Brace for Impact for Hawk Knife (HOMING/STUN) & Hawk Tracer (HOMING Cover Bypass)."
+      summary: "Trades Solar Magnum & Brace for Impact for Hawk Knife (HOMING/STUN/HUNT) & Hawk Tracer (SMART/HOMING Cover Bypass)."
     },
     breach: {
       id: "breach",
       name: "BREACH Deck",
       short: "BREACH",
-      summary: "Trades Solar Edge & Solar Arrow for Shadow Scythe (TELEPORT/PHASING) & Shadow Star (PHASING)."
+      summary: "Trades Solar Edge & Solar Arrow for Shadow Scythe (UNLIMITED TELEPORT/PHASING) & Shadow Star (PHASING)."
     },
     tester: {
       id: "tester",
@@ -351,12 +351,17 @@
     },
     vulcan_buster: {
       id: "vulcan_buster",
-      name: "Vulcan Buster",
+      name: "Vulcan Shell",
       cardClass: "secure",
       kind: "shot",
       reactionKind: "BLOCK",
-      halfDamageBlock: true, // Reduces incoming damage by half (rounded up)
-      blockCopyKind: "shot_only", // Reaction discards & generates Shot-Only copy in hand
+      heavyShot: true,            // Deflections get -2 PRB and do NOT return damage to the attacker!
+      smartShot: true,            // Arcs over cover walls without requiring LOS
+      ignoresExistingCover: true, // Hits targets behind existing structures (still blockable by reactionary Tile Stone)
+      fixedBlock: 75,             // Flat 75 HP Temp Block barrier
+      grantBarrierHp: 75,         // Unused barrier carries over as Temp Block until player moves/attacks
+      tempBlock: true,            // Temp Block vanishes on move or attack
+      keepOnBlockReaction: true,  // Repeatable defense: not consumed when used as a BLOCK reaction (only consumed when fired!)
       statKey: "tgh",
       statLabel: "STR",
       defStatKey: "tgh",
@@ -364,7 +369,7 @@
       baseDmg: 0,
       perStat: 20,
       minDmg: 30,
-      flavor: "A heavy, arm-mounted cannon that blasts foes with concussive energy!"
+      flavor: "An armored mortar shell that arcs over cover walls and doubles as a repeatable blast shield!"
     },
     hawk_tracer: {
       id: "hawk_tracer",
@@ -372,6 +377,7 @@
       cardClass: "detect",
       kind: "shot",
       reactionKind: null,
+      smartShot: true,            // Does not require LOS to hit a target
       ignoresExistingCover: true, // Hits targets behind existing structures (still blockable by reactionary Tile Stone)
       homing: true,               // Cannot be DODGED (PRB=??? fails on any roll)
       statKey: "tac",
@@ -390,14 +396,15 @@
       deflect: true,
       reactionKind: "COUNTER",
       counterStyle: "GUARD",
-      counterStun: true, // Successful counter/deflect applies STUN (skips enemy's next turn)
+      counterStun: true, // Successful counter applies STUN (skips enemy's next turn)
+      appliesHunt: true, // Hitting a target marks them HUNTED for 1 turn (all SHOTs vs them become SMART & HOMING!)
       homing: true,      // Cannot be DODGED (PRB=??? fails on any roll)
       statKey: "tac",
       statLabel: "TAC",
       baseDmg: 25,
       perStat: 25,
       minDmg: 75,
-      flavor: "A hunter's knife that seeks the blood of it's prey, yet to be spilled."
+      flavor: "A hunter's knife that seeks the blood of it's prey, yet to be spilled. Marks targets as HUNTED!"
     },
     shadow_star: {
       id: "shadow_star",
@@ -420,9 +427,9 @@
       cardClass: "breach",
       kind: "melee",
       lungeHalf: 0,
-      teleportByMp: true, // Teleports into target's space up to current MP range (0 MP cost)
+      teleportAnywhere: true, // Teleports into target's space anywhere on the battlefield (0 MP cost) + optional return on hit!
       reactionKind: null,
-      phasing: true,      // Ignores defense barriers; BLOCK shows PRB=??? (always succeeds for defender effect, still takes full HP DMG)
+      phasing: true,          // Ignores defense barriers; BLOCK shows PRB=??? (always succeeds for defender effect, still takes full HP DMG)
       statKey: "mbl",
       statLabel: "MBL",
       baseDmg: 25,
@@ -582,13 +589,17 @@
     return false;
   }
 
+  function isTargetHunted(unit) {
+    return Boolean(unit && unit.hunted);
+  }
+
   // Compute defender's PRB for ANY Reaction card:
-  // COUNTER/DEFLECT -> Defender TAC + Style triangle (±2/0 vs Melee, +2 CRUSH vs non-CRUSH, 0 vs Shot) (+2 Training Mat) (+2 Shot range penalty)
+  // COUNTER/DEFLECT -> Defender TAC + Style triangle (±2/0 vs Melee, +2 CRUSH vs non-CRUSH, 0 vs Shot, -2 vs HEAVY Shot) (+2 Training Mat) (+2 Shot range penalty)
   // DODGE           -> Defender MBL (+2 Fog Space) (+2 Shot range penalty)
   // BLOCK           -> Defender STR (+2 Reinforced Tile) (+2 Shot range penalty)
   // Special Overrides (PRB=???):
   //   - CRUSH attack vs non-CRUSH COUNTER -> prbMode="auto_fail" (fails on any roll, even 8)
-  //   - HOMING attack vs DODGE            -> prbMode="auto_fail" (fails on any roll, even 8)
+  //   - HOMING / HUNTED Shot vs DODGE     -> prbMode="auto_fail" (fails on any roll, even 8)
   //   - PHASING attack vs BLOCK           -> prbMode="phasing_block" (always succeeds for defender effect, attack still hits HP)
   function computeReactionPrb(attacker, atkCard, defender, defCard, isShot = false, copyKind = null, reactMode = null) {
     const effKind = getEffectiveReactionKind(defCard, { isShot }, copyKind, reactMode) || defCard.reactionKind;
@@ -598,11 +609,17 @@
     let styleAdv = 0;
     let tileBonus = 0;
     let tileBonusLabel = "";
+    let heavyPenalty = 0;
+    let heavyPenaltyLabel = "";
 
     if (effKind === "COUNTER") {
       defStatKey = "tac";
       defStatLabel = "TAC";
       styleAdv = isShot ? 0 : counterStyleAdvantage(defCard.counterStyle, atkCard.counterStyle);
+      if (isShot && defCard.deflect && atkCard.heavyShot) {
+        heavyPenalty = -2;
+        heavyPenaltyLabel = "Heavy Shot (-2)";
+      }
       if (isOnTileType(defender, "training_mat")) {
         tileBonus = 2;
         tileBonusLabel = "Training Mat (+2)";
@@ -629,16 +646,18 @@
 
     const defStatVal = effectiveStat(defender, defStatKey);
     const statDiff = defStatVal - atkStatVal;
-    const prb = Math.max(-4, Math.min(4, statDiff + styleAdv + tileBonus + rangeBonus));
+    const prb = Math.max(-4, Math.min(4, statDiff + styleAdv + tileBonus + rangeBonus + heavyPenalty));
 
+    const huntedShot = Boolean(isShot && isTargetHunted(defender));
+    const effHoming = Boolean(atkCard.homing || huntedShot);
     let prbMode = null;
     let prbReason = null;
     if (effKind === "COUNTER" && !isShot && atkCard.counterStyle === "CRUSH" && defCard.counterStyle !== "CRUSH") {
       prbMode = "auto_fail";
       prbReason = "CRUSH";
-    } else if (effKind === "DODGE" && atkCard.homing) {
+    } else if (effKind === "DODGE" && effHoming) {
       prbMode = "auto_fail";
-      prbReason = "HOMING";
+      prbReason = (huntedShot && !atkCard.homing) ? "HUNTED" : "HOMING";
     } else if (effKind === "BLOCK" && atkCard.phasing) {
       prbMode = "phasing_block";
       prbReason = "PHASING";
@@ -655,6 +674,8 @@
       tileBonusLabel,
       rangeBonus,
       rangeBonusLabel,
+      heavyPenalty,
+      heavyPenaltyLabel,
       prb,
       prbMode,
       prbReason,
@@ -746,7 +767,7 @@
     if (card.kind === "melee") {
       const pills = [classPill, `<span class="card-tag-pill tag-melee">MELEE</span>`];
       if (card.lungeHalf > 0) pills.push(`<span class="card-tag-pill tag-lunge">LUNGING</span>`);
-      if (card.teleportByMp) pills.push(`<span class="card-tag-pill tag-teleport">TELEPORT</span>`);
+      if (card.teleportAnywhere || card.teleportByMp) pills.push(`<span class="card-tag-pill tag-teleport">TELEPORT</span>`);
       if (card.throwable && copyKind !== "melee_only") pills.push(`<span class="card-tag-pill tag-throw">THROWABLE</span>`);
       if (card.homing) pills.push(`<span class="card-tag-pill tag-homing">HOMING</span>`);
       if (card.phasing) pills.push(`<span class="card-tag-pill tag-phasing">PHASING</span>`);
@@ -761,6 +782,8 @@
     }
     if (card.kind === "shot") {
       const pills = [classPill, `<span class="card-tag-pill tag-shot">SHOT</span>`];
+      if (card.heavyShot) pills.push(`<span class="card-tag-pill tag-heavy">HEAVY</span>`);
+      if (card.smartShot) pills.push(`<span class="card-tag-pill tag-smart">SMART</span>`);
       if (card.homing) pills.push(`<span class="card-tag-pill tag-homing">HOMING</span>`);
       if (card.phasing) pills.push(`<span class="card-tag-pill tag-phasing">PHASING</span>`);
       if (card.reactionKind === "BLOCK" && copyKind !== "shot_only") pills.push(`<span class="card-tag-pill tag-block">BLOCK</span>`);
@@ -901,6 +924,9 @@
       defenseBuff: 0,
       defenseBuffType: null, // null | "temp_block" | "barrier"
       stunned: false,
+      hunted: false,         // Hawk Knife HUNT debuff (1 hunter turn: incoming SHOTs become SMART & HOMING)
+      huntedBy: null,        // unitId of the hunter who applied HUNT
+      huntedAppliedTurn: 0,  // turnNumber when HUNT was applied
       lastMoveDir: null,      // { dr, dc } of most recent step into current space (used by Ice Tile slide)
       mblSlowPending: false,
       mblSlowSource: null,    // "Ocean" | "Ice" | null
@@ -1238,7 +1264,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v95";
+  const BUILD_VERSION = "v96";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
@@ -1968,6 +1994,10 @@
   function getMeleeStrikeInfo(attacker, target, card) {
     if (attacker.row === target.row && attacker.col === target.col) {
       return { canHit: true, isLunge: false, isTeleport: false, costHalf: 0, path: null };
+    }
+    if (card.teleportAnywhere) {
+      const distHalf = calcGridDistHalf(attacker.row, attacker.col, target.row, target.col);
+      return { canHit: true, isLunge: false, isTeleport: true, costHalf: distHalf, path: null };
     }
     if (card.teleportByMp) {
       const distHalf = calcGridDistHalf(attacker.row, attacker.col, target.row, target.col);
@@ -4510,6 +4540,17 @@
         endingUnit.mblPenalty = 0;
         endingUnit.mblPenaltySource = null;
 
+        // Expire HUNT debuffs once the hunter finishes their 1 follow-up turn
+        ["p1", "p2"].forEach((uid) => {
+          const u = state.units[uid];
+          if (u && u.hunted && u.huntedBy === endingId && state.turnNumber > (u.huntedAppliedTurn || 0)) {
+            u.hunted = false;
+            u.huntedBy = null;
+            u.huntedAppliedTurn = 0;
+            pushLog(`HUNT wore off on ${u.name}.`);
+          }
+        });
+
         // Apply end-of-turn tile effect on the space the ending unit finishes on
         const endTile = tileAt(endingUnit.row, endingUnit.col);
         if (endTile === "ocean") {
@@ -5162,6 +5203,21 @@
     const pusher = state.units[pc.pusherId];
     state.pushChoice = null;
     state.touchPendingMove = null;
+    if (pc.pushKind === "teleport_return") {
+      breakTempBlockIfAny(pusher, "teleported back");
+      const fromLabel = coordLabel(pusher.row, pusher.col);
+      const toLabel = coordLabel(row, col);
+      pusher.row = row;
+      pusher.col = col;
+      pusher.lastMoveDir = null;
+      state.hitFx = { row, col, text: "RETURN!", fxType: "abyss", framesLeft: 42, maxFrames: 42 };
+      pushLog(`${pusher.name} teleported back ${fromLabel} → ${toLabel} with ${pc.cardName || "Shadow Scythe"}!`);
+      state.inspectedTile = { row, col };
+      triggerCrumbleAt(row, col);
+      refreshReachable();
+      syncUI();
+      return;
+    }
     if (pc.pushKind === "jump_out") {
       breakTempBlockIfAny(pusher, "jumped out");
       const fromLabel = coordLabel(pusher.row, pusher.col);
@@ -5205,7 +5261,9 @@
     const targetName = pc.pushKind === "tile_stone" ? "the Tile Stone" : state.units[pc.targetId].name;
     state.pushChoice = null;
     state.touchPendingMove = null;
-    if (pc.pushKind === "jump_out") {
+    if (pc.pushKind === "teleport_return") {
+      pushLog(`${pusher.name} chose to stay at ${coordLabel(pusher.row, pusher.col)} (did not return with ${pc.cardName || "Shadow Scythe"}).`);
+    } else if (pc.pushKind === "jump_out") {
       pushLog(`${pusher.name} chose to stay at ${coordLabel(pusher.row, pusher.col)} (skipped ${pc.cardName || "Solar Fangs"} Jump-Out).`);
     } else {
       pushLog(`${pusher.name} chose not to push ${targetName}.`);
@@ -5367,7 +5425,7 @@
       : isMeleeOnly
         ? false
         : (card.kind === "shot" || (card.kind === "melee" && Boolean(card.throwable) && !strike.canHit));
-    const losClear = Boolean(card.ignoresExistingCover || card.phasing) || hasLineOfSight(attacker.row, attacker.col, target.row, target.col);
+    const losClear = Boolean(card.ignoresExistingCover || card.smartShot || card.phasing || (asShot && isTargetHunted(target))) || hasLineOfSight(attacker.row, attacker.col, target.row, target.col);
     if (asShot) {
       return { canHit: losClear, asShot: true, strike, losBlocked: !losClear, canPullEnemy: false, pullOnly: false };
     }
@@ -5563,6 +5621,7 @@
     }
 
     if (strike.isTeleport) {
+      const teleportedFrom = { row: activeUnit.row, col: activeUnit.col };
       const fromLabel = coordLabel(activeUnit.row, activeUnit.col);
       const toLabel = coordLabel(targetUnit.row, targetUnit.col);
       const pxDist = formatMp(strike.costHalf);
@@ -5572,7 +5631,7 @@
       state.hitFx = { row: targetUnit.row, col: targetUnit.col, text: "TELEPORT!", fxType: "abyss", framesLeft: 40, maxFrames: 40 };
       pushLog(`${activeUnit.name} ${via}teleported ${fromLabel} → ${toLabel} (${pxDist}px, 0 MP) with ${card.name}${vanishNote}!${barrierNote}${fangsNote}`);
       state.inspectedTile = { row: targetUnit.row, col: targetUnit.col };
-      openReactionPrompt(state.activeSide, targetId, cardId, { isShot: false, isTeleport: true });
+      openReactionPrompt(state.activeSide, targetId, cardId, { isShot: false, isTeleport: true, teleportedFrom });
       return;
     }
 
@@ -6302,6 +6361,7 @@
       lungedFrom: opts.lungedFrom ? { row: opts.lungedFrom.row, col: opts.lungedFrom.col } : null,
       lungePath: Array.isArray(opts.lungePath) ? opts.lungePath.map((p) => ({ row: p.row, col: p.col })) : null,
       pulledFrom: opts.pulledFrom ? { row: opts.pulledFrom.row, col: opts.pulledFrom.col } : null,
+      teleportedFrom: opts.teleportedFrom ? { row: opts.teleportedFrom.row, col: opts.teleportedFrom.col } : null,
       phase: "choose"
     };
     hideEntityTooltip();
@@ -6469,13 +6529,14 @@
     const atkCard = BATTLE_CARDS[pa.atkCardId];
     const isShot = !!pa.isShot;
     const isLunge = !!pa.isLunge;
+    const teleportedFrom = pa.teleportedFrom ? { ...pa.teleportedFrom } : null;
     const savedPa = pa.isStoneSlam ? { ...pa } : null;
     closeReactionOverlay();
     if (savedPa) {
       finalizeTileStoneSlam(savedPa, "hit");
       return;
     }
-    applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge });
+    applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom });
   }
 
   function formatIncomingBannerHtml(attacker, defender, atkCard, isShot) {
@@ -6494,7 +6555,11 @@
     } else {
       badges.push(`<span class="card-tag-pill tag-melee">MELEE</span>`);
     }
-    if (!isSlam && atkCard.homing) badges.push(`<span class="card-tag-pill tag-homing">HOMING</span>`);
+    const huntedShot = Boolean(!isSlam && isShot && isTargetHunted(defender));
+    if (!isSlam && isShot && atkCard.heavyShot) badges.push(`<span class="card-tag-pill tag-heavy">HEAVY</span>`);
+    if (!isSlam && isShot && (atkCard.smartShot || huntedShot)) badges.push(`<span class="card-tag-pill tag-smart">SMART</span>`);
+    if (!isSlam && (atkCard.homing || huntedShot)) badges.push(`<span class="card-tag-pill tag-homing">HOMING</span>`);
+    if (huntedShot) badges.push(`<span class="card-tag-pill tag-hunt">HUNTED TARGET</span>`);
     if (!isSlam && atkCard.phasing) badges.push(`<span class="card-tag-pill tag-phasing">PHASING</span>`);
     if (rangePen.defBonus > 0) badges.push(`<span class="prb-badge pos">${rangePen.label}</span>`);
     return isSlam
@@ -6508,11 +6573,61 @@
       `;
   }
 
+  function isPalmStoneBoardPickActive() {
+    const pa = state.pendingAttack;
+    return Boolean(pa && pa.phase === "palm_stone_choose" && pa.palmStonePick && isLocalPlayerSide(pa.defenderId));
+  }
+
+  function cancelPalmStoneBoardPick() {
+    const pa = state.pendingAttack;
+    if (!pa || pa.phase !== "palm_stone_choose") return;
+    const ret = (pa.palmStonePick && pa.palmStonePick.returnPhase) || "choose";
+    pa.palmStonePick = null;
+    pa.phase = ret;
+    state.touchPendingMove = null;
+    renderPendingAttackModal();
+    syncUI();
+  }
+
+  function handlePalmStoneBoardClick(hit) {
+    const pa = state.pendingAttack;
+    if (!isPalmStoneBoardPickActive()) return;
+    state.touchPendingMove = null;
+    if (!hit) {
+      cancelPalmStoneBoardPick();
+      return;
+    }
+    const pick = pa.palmStonePick;
+    const defender = state.units[pa.defenderId];
+    const plans = (pick.plans && pick.plans.length) ? pick.plans : getSolarPalmBlockPlans(pa, defender);
+    const chosenPlan = plans.find((p) => p.stone && p.stone.row === hit.row && p.stone.col === hit.col);
+    if (!chosenPlan) {
+      cancelPalmStoneBoardPick();
+      return;
+    }
+    pa.palmStonePick = null;
+    startReactionClash("solar_palm", pick.handIdx, {
+      ...pick.baseSpecial,
+      reactMode: pick.reactMode,
+      stoneId: chosenPlan.stoneId
+    });
+  }
+
   function renderPendingAttackModal() {
     const pa = state.pendingAttack;
     if (!pa) {
       reactOverlayEl.classList.remove("open");
       reactOverlayEl.setAttribute("aria-hidden", "true");
+      return;
+    }
+    if (pa.phase === "palm_stone_choose" && isLocalPlayerSide(pa.defenderId)) {
+      // Cut directly to the battlefield so the player selects highlighted stones & sees the blue cover space!
+      reactOverlayEl.classList.remove("open");
+      reactOverlayEl.setAttribute("aria-hidden", "true");
+      hideEntityTooltip();
+      hideCursorTooltip();
+      hideMobileSpacePopup(false);
+      syncUI();
       return;
     }
     reactOverlayEl.classList.add("open");
@@ -6524,9 +6639,7 @@
       }
       return;
     }
-    if (pa.phase === "palm_stone_choose" && isLocalPlayerSide(pa.defenderId)) {
-      renderReactionPalmStoneChoose();
-    } else if (pa.phase === "quick_draw_choose" && isLocalPlayerSide(pa.defenderId)) {
+    if (pa.phase === "quick_draw_choose" && isLocalPlayerSide(pa.defenderId)) {
       renderReactionQuickDraw();
     } else if (pa.phase === "recall_choose" && isLocalPlayerSide(pa.defenderId)) {
       renderReactionRecall();
@@ -6557,22 +6670,15 @@
     const launchWithMode = (reactMode, plans) => {
       if (cmdUsed || !plans.length) return;
       const baseSpecial = opts.baseSpecialInfo ? { ...opts.baseSpecialInfo } : (isCmd ? { kind: "command", commandId: "solar_palm" } : { kind: "hand" });
-      if (plans.length === 1) {
-        startReactionClash("solar_palm", opts.handIdx !== undefined ? opts.handIdx : null, {
-          ...baseSpecial,
-          reactMode,
-          stoneId: plans[0].stoneId
-        });
-      } else {
-        pa.palmStonePick = {
-          reactMode,
-          handIdx: opts.handIdx !== undefined ? opts.handIdx : null,
-          baseSpecial,
-          returnPhase: opts.returnPhase || "choose"
-        };
-        pa.phase = "palm_stone_choose";
-        renderReactionPalmStoneChoose();
-      }
+      pa.palmStonePick = {
+        reactMode,
+        handIdx: opts.handIdx !== undefined ? opts.handIdx : null,
+        baseSpecial,
+        returnPhase: opts.returnPhase || "choose",
+        plans
+      };
+      pa.phase = "palm_stone_choose";
+      renderPendingAttackModal();
     };
 
     // 1. BLOCK (Pull Tile Stone into intercept tile — stays in own space!)
@@ -6755,21 +6861,25 @@
 
         if (effReactKind === "COUNTER") {
           const isDeflectShot = isShot && defCard.deflect;
+          const isHeavyShot = Boolean(isDeflectShot && atkCard.heavyShot);
           const isStoneStop = Boolean(pa.isStoneSlam && defCard.canPush);
-          const defDmg = isDeflectShot ? atkDmg : calcCardDamage(defCard, defender, false);
+          const defDmg = isDeflectShot ? (isHeavyShot ? 0 : atkDmg) : calcCardDamage(defCard, defender, false);
           const advText = !calc.prbMode ? (calc.styleAdv > 0 ? " (+2)" : calc.styleAdv < 0 ? " (-2)" : "") : "";
+          const heavyNote = !calc.prbMode && calc.heavyPenalty < 0 ? ` · <strong>${calc.heavyPenaltyLabel}</strong>` : "";
           const matNote = !calc.prbMode && calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
           const rngNote = !calc.prbMode && calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
-          const stunNote = (!pa.isStoneSlam && defCard.counterStun) ? ` · <strong>STUNS</strong>` : "";
+          const stunNote = (!pa.isStoneSlam && !isHeavyShot && defCard.counterStun) ? ` · <strong>STUNS</strong>` : "";
           const dmgPart = isDeflectShot
-            ? `Returns <strong>${defDmg} Shot DMG</strong> · <strong>Not consumed!</strong>`
+            ? (isHeavyShot
+                ? `Neutralizes HEAVY Shot (<strong>0 return DMG</strong>) · <strong>Not consumed!</strong>`
+                : `Returns <strong>${defDmg} Shot DMG</strong> · <strong>Not consumed!</strong>`)
             : isStoneStop
               ? (defCard.id === "solar_palm"
                   ? `Stops stone in its tracks (0 DMG; no push afterward)`
                   : `Stops stone &amp; deals <strong>${defDmg} ${defCard.statLabel}-based DMG</strong> to it (no push afterward)`)
               : `<strong>${defDmg} ${defCard.statLabel}-based DMG</strong>`;
           detailLine = usableVsAtk
-            ? `${prbRuleText(calc.prb, calc)}<br/>${isDeflectShot ? "DEFLECT" : isStoneStop ? "STOP STONE" : "COUNTER"} · ${dmgPart}${advText}${stunNote}${matNote}${rngNote}`
+            ? `${prbRuleText(calc.prb, calc)}<br/>${isDeflectShot ? "DEFLECT" : isStoneStop ? "STOP STONE" : "COUNTER"} · ${dmgPart}${advText}${heavyNote}${stunNote}${matNote}${rngNote}`
             : pa.isStoneSlam
               ? `Cannot counter an incoming Tile Stone — only <strong>PUSH</strong> reactions (Solar Palm, Vulcan Sledge) can stop it.`
               : `Cannot counter a distant SHOT without the <strong>DEFLECT</strong> tag (must share same space).`;
@@ -6814,11 +6924,16 @@
             const reinfNote = !calc.prbMode && calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
             const rngNote = !calc.prbMode && calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
             const copyNote = defCard.blockCopyKind && !isDerivedTempCopy(copyKind) ? ` · Gains <strong>${copyKindLabel(defCard.blockCopyKind)}</strong> copy` : "";
+            const keepNote = defCard.keepOnBlockReaction ? ` · <strong>Not consumed!</strong>` : "";
             const blkDesc = defCard.halfDamageBlock
               ? `Halves DMG — blocks <strong>${blk}</strong> (${chip} chip)`
               : `Blocks <strong>${blk}</strong> DMG (${chip > 0 ? chip + " chip" : "0 chip"})`;
-            detailLine = `${prbRuleText(calc.prb, calc)}<br/>STR · ${blkDesc}${copyNote}${reinfNote}${rngNote}`;
-            ctaText = cmdUsed ? cmdCtaUsed : `▶ BLOCK (${spendLbl})`;
+            detailLine = `${prbRuleText(calc.prb, calc)}<br/>STR · ${blkDesc}${keepNote}${copyNote}${reinfNote}${rngNote}`;
+            ctaText = cmdUsed
+              ? cmdCtaUsed
+              : defCard.keepOnBlockReaction
+                ? (isCmd ? "▶ BLOCK (KEEPS CMD)" : "▶ BLOCK (KEEPS CARD)")
+                : `▶ BLOCK (${spendLbl})`;
           }
         } else {
           detailLine = `Cannot react to this attack (${copyKind ? copyKindLabel(copyKind) + " copy" : "unavailable"}).`;
@@ -7175,20 +7290,24 @@
 
         if (effReactKind === "COUNTER") {
           const isDeflectShot = isShot && defCard.deflect;
+          const isHeavyShot = Boolean(isDeflectShot && atkCard.heavyShot);
           const isStoneStop = Boolean(pa.isStoneSlam && defCard.canPush);
-          const defDmg = isDeflectShot ? atkDmg : calcCardDamage(defCard, defender, false);
+          const defDmg = isDeflectShot ? (isHeavyShot ? 0 : atkDmg) : calcCardDamage(defCard, defender, false);
           const advText = !calc.prbMode ? (calc.styleAdv > 0 ? " (+2)" : calc.styleAdv < 0 ? " (-2)" : "") : "";
+          const heavyNote = !calc.prbMode && calc.heavyPenalty < 0 ? ` · <strong>${calc.heavyPenaltyLabel}</strong>` : "";
           const matNote = !calc.prbMode && calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
           const rngNote = !calc.prbMode && calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
-          const stunNote = (!pa.isStoneSlam && defCard.counterStun) ? ` · <strong>STUNS</strong>` : "";
+          const stunNote = (!pa.isStoneSlam && !isHeavyShot && defCard.counterStun) ? ` · <strong>STUNS</strong>` : "";
           const dmgPart = isDeflectShot
-            ? `Returns <strong>${defDmg} Shot DMG</strong> · <strong>Not consumed!</strong>`
+            ? (isHeavyShot
+                ? `Neutralizes HEAVY Shot (<strong>0 return DMG</strong>) · <strong>Not consumed!</strong>`
+                : `Returns <strong>${defDmg} Shot DMG</strong> · <strong>Not consumed!</strong>`)
             : isStoneStop
               ? (defCard.id === "solar_palm"
                   ? `Stops stone in its tracks (0 DMG; no push afterward)`
                   : `Stops stone &amp; deals <strong>${defDmg} ${defCard.statLabel}-based DMG</strong> to it (no push afterward)`)
               : `<strong>${defDmg} ${defCard.statLabel}-based DMG</strong>`;
-          detailLine = `${prbRuleText(calc.prb, calc)}<br/>${isDeflectShot ? "DEFLECT" : isStoneStop ? "STOP STONE" : "COUNTER"} · ${dmgPart}${advText}${stunNote}${matNote}${rngNote}`;
+          detailLine = `${prbRuleText(calc.prb, calc)}<br/>${isDeflectShot ? "DEFLECT" : isStoneStop ? "STOP STONE" : "COUNTER"} · ${dmgPart}${advText}${heavyNote}${stunNote}${matNote}${rngNote}`;
           ctaText = isDeflectShot ? "▶ DEFLECT (QUICK DRAW)" : isStoneStop ? "▶ STOP STONE (QUICK DRAW)" : "▶ COUNTER (QUICK DRAW)";
         } else if (effReactKind === "DODGE") {
           cardExtraCls = " card-dodge";
@@ -7218,7 +7337,8 @@
             const blkDesc = defCard.halfDamageBlock
               ? `Halves DMG — blocks <strong>${blk}</strong> (${chip} chip)`
               : `Blocks <strong>${blk}</strong> DMG (${chip > 0 ? chip + " chip" : "0 chip"})`;
-            detailLine = `${prbRuleText(calc.prb, calc)}<br/>STR · ${blkDesc}${reinfNote}${rngNote}`;
+            const keepNote = defCard.keepOnBlockReaction ? ` · <strong>Not consumed!</strong>` : "";
+            detailLine = `${prbRuleText(calc.prb, calc)}<br/>STR · ${blkDesc}${keepNote}${reinfNote}${rngNote}`;
             ctaText = "▶ BLOCK (QUICK DRAW)";
           }
         }
@@ -7398,20 +7518,24 @@
 
         if (effReactKind === "COUNTER") {
           const isDeflectShot = isShot && defCard.deflect;
+          const isHeavyShot = Boolean(isDeflectShot && atkCard.heavyShot);
           const isStoneStop = Boolean(pa.isStoneSlam && defCard.canPush);
-          const defDmg = isDeflectShot ? atkDmg : calcCardDamage(defCard, defender, false);
+          const defDmg = isDeflectShot ? (isHeavyShot ? 0 : atkDmg) : calcCardDamage(defCard, defender, false);
           const advText = !calc.prbMode ? (calc.styleAdv > 0 ? " (+2)" : calc.styleAdv < 0 ? " (-2)" : "") : "";
+          const heavyNote = !calc.prbMode && calc.heavyPenalty < 0 ? ` · <strong>${calc.heavyPenaltyLabel}</strong>` : "";
           const matNote = !calc.prbMode && calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
           const rngNote = !calc.prbMode && calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
-          const stunNote = (!pa.isStoneSlam && defCard.counterStun) ? ` · <strong>STUNS</strong>` : "";
+          const stunNote = (!pa.isStoneSlam && !isHeavyShot && defCard.counterStun) ? ` · <strong>STUNS</strong>` : "";
           const dmgPart = isDeflectShot
-            ? `Returns <strong>${defDmg} Shot DMG</strong> · <strong>Not consumed!</strong>`
+            ? (isHeavyShot
+                ? `Neutralizes HEAVY Shot (<strong>0 return DMG</strong>) · <strong>Not consumed!</strong>`
+                : `Returns <strong>${defDmg} Shot DMG</strong> · <strong>Not consumed!</strong>`)
             : isStoneStop
               ? (defCard.id === "solar_palm"
                   ? `Stops stone in its tracks (0 DMG; no push afterward)`
                   : `Stops stone &amp; deals <strong>${defDmg} ${defCard.statLabel}-based DMG</strong> to it (no push afterward)`)
               : `<strong>${defDmg} ${defCard.statLabel}-based DMG</strong>`;
-          detailLine = `${prbRuleText(calc.prb, calc)}<br/>${isDeflectShot ? "DEFLECT" : isStoneStop ? "STOP STONE" : "COUNTER"} · ${dmgPart}${advText}${stunNote}${matNote}${rngNote}`;
+          detailLine = `${prbRuleText(calc.prb, calc)}<br/>${isDeflectShot ? "DEFLECT" : isStoneStop ? "STOP STONE" : "COUNTER"} · ${dmgPart}${advText}${heavyNote}${stunNote}${matNote}${rngNote}`;
           ctaText = isDeflectShot ? "▶ DEFLECT (RECALL)" : isStoneStop ? "▶ STOP STONE (RECALL)" : "▶ COUNTER (RECALL)";
         } else if (effReactKind === "DODGE") {
           cardExtraCls = " card-dodge";
@@ -7441,7 +7565,8 @@
             const blkDesc = defCard.halfDamageBlock
               ? `Halves DMG — blocks <strong>${blk}</strong> (${chip} chip)`
               : `Blocks <strong>${blk}</strong> DMG (${chip > 0 ? chip + " chip" : "0 chip"})`;
-            detailLine = `${prbRuleText(calc.prb, calc)}<br/>STR · ${blkDesc}${reinfNote}${rngNote}`;
+            const keepNote = defCard.keepOnBlockReaction ? ` · <strong>Not consumed!</strong>` : "";
+            detailLine = `${prbRuleText(calc.prb, calc)}<br/>STR · ${blkDesc}${keepNote}${reinfNote}${rngNote}`;
             ctaText = "▶ BLOCK (RECALL)";
           }
         }
@@ -7619,8 +7744,11 @@
       }
     }
 
-    // DEFLECT vs Shot (Solar Edge, Hawk Knife, etc.): deflecting a shot NEVER consumes the card (whether it succeeds or fails)!
-    const keepDeflectCard = Boolean(pa.isShot && defCard.deflect && effReactKind === "COUNTER");
+    // DEFLECT vs Shot (Solar Edge, Hawk Knife) & Repeatable BLOCK cards (Vulcan Shell): NEVER consumed on reaction!
+    const keepDeflectCard = Boolean(
+      (pa.isShot && defCard.deflect && effReactKind === "COUNTER") ||
+      (defCard.keepOnBlockReaction && effReactKind === "BLOCK")
+    );
 
     const pullKeptDeckCardToHand = (deckIdx) => {
       if (deckIdx < 0 || deckIdx >= defender.deck.length) return;
@@ -7698,7 +7826,8 @@
       pushLog(`${defender.name} used ${specialInfo.quickDrawCommandId ? "Command: Quick Draw" : "Quick Draw"} to react with ${defCard.name} from Deck${keepDeflectCard ? ` (${defCard.name} kept!)` : "!"}`);
     } else {
       if (keepDeflectCard) {
-        pushLog(`${defender.name} attempted DEFLECT with ${defCard.name} — kept in Hand!`);
+        const reactVerb = effReactKind === "BLOCK" ? "BLOCK" : "DEFLECT";
+        pushLog(`${defender.name} attempted ${reactVerb} with ${defCard.name} — kept in Hand!`);
       } else {
         discardFromHand(defender, defHandIndex);
         if (usedCopyKind) {
@@ -7797,6 +7926,7 @@
     const isShot = !!pa.isShot;
     const isLunge = !!pa.isLunge;
     const isStoneSlam = !!pa.isStoneSlam;
+    const teleportedFrom = pa.teleportedFrom ? { ...pa.teleportedFrom } : null;
     const savedSlamPa = isStoneSlam ? { ...pa } : null;
     const pulledFrom = pa.pulledFrom ? { ...pa.pulledFrom } : null;
     const { defCardId, calc, succeeded, gainedPractice, rollSummary } = pa.clash;
@@ -7818,7 +7948,7 @@
           const placeLbl = coordLabel(savedPalmBlockPlan.placeRow, savedPalmBlockPlan.placeCol);
           animateObjectAlongPath(stone.id, [{ row: stone.row, col: stone.col }, { row: savedPalmBlockPlan.placeRow, col: savedPalmBlockPlan.placeCol }], 0.2, () => {
             pushLog(`Solar Palm PULL (PRB=???, d8: ${rollSummary}) moved Tile Stone ${oldLbl} → ${placeLbl} — but ${atkCard.name} (PHASING) passed right through it!`);
-            applyDamageHit(attacker, defender, atkCard, "attack", isShot);
+            applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom });
           });
           return;
         }
@@ -7854,7 +7984,7 @@
         }
         pushLog(`${defCard.name} (PRB=???, d8: ${rollSummary}) raised a ${blk} HP ${defCard.tempBlock ? "Temp Block" : "barrier"} — but ${atkCard.name} (PHASING) passed straight through it!`);
       }
-      applyDamageHit(attacker, defender, atkCard, "attack", isShot);
+      applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom });
       return;
     }
 
@@ -7961,6 +8091,14 @@
         return;
       }
       const isDeflectShot = isShot && defCard.deflect;
+      const isHeavyShot = Boolean(isDeflectShot && atkCard.heavyShot);
+      if (isDeflectShot && isHeavyShot) {
+        state.hitFx = { row: defender.row, col: defender.col, text: "DEFLECTED!", fxType: "counter", framesLeft: 44, maxFrames: 44 };
+        pushLog(`DEFLECT (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) SUCCEEDED! ${defender.name} deflected HEAVY ${atkCard.name} harmlessly (no return damage · ${defCard.name} kept!)`);
+        refreshReachable();
+        syncUI();
+        return;
+      }
       if (isDeflectShot) {
         fireShotBeam(defender, attacker, defender.id === "p1" ? "#38bdf8" : "#ff5466");
         pushLog(`DEFLECT (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) SUCCEEDED! ${defender.name} reflected ${atkCard.name} back at ${attacker.name} for ${atkDmg} Shot DMG (${defCard.name} kept!)`);
@@ -8023,7 +8161,7 @@
       finalizeTileStoneSlam(savedSlamPa, "hit");
       return;
     }
-    applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge });
+    applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom });
   }
 
   function playSyncedClashAnimation(pa) {
@@ -8054,12 +8192,13 @@
     const body = document.getElementById("react-body");
     const statDiffStr = calc.statDiff > 0 ? `+${calc.statDiff}` : String(calc.statDiff);
     const rangeB = calc.rangeBonus || 0;
-    const totalMod = calc.styleAdv + calc.tileBonus + rangeB;
+    const heavyP = calc.heavyPenalty || 0;
+    const totalMod = calc.styleAdv + calc.tileBonus + rangeB + heavyP;
     const modParts = [];
     if (effReactKind === "COUNTER" && !isShot) {
       modParts.push(`${defCard.counterStyle || "MELEE"} vs ${atkCard.counterStyle || "MELEE"} (${calc.styleAdv > 0 ? "+" + calc.styleAdv : calc.styleAdv})`);
     } else if (isDeflectShot) {
-      modParts.push("Deflect vs SHOT (0)");
+      modParts.push(heavyP < 0 ? `Deflect vs HEAVY SHOT (${heavyP})` : "Deflect vs SHOT (0)");
     }
     if (calc.tileBonus > 0) modParts.push(calc.tileBonusLabel);
     if (rangeB > 0) modParts.push(calc.rangeBonusLabel);
@@ -8154,8 +8293,10 @@
           dieEl.className = "die-box fail";
           statusEl.textContent = calc.prbReason === "CRUSH"
             ? `Rolled ${r.val} — CRUSH attacks cannot be countered! Counter fails!`
-            : calc.prbReason === "HOMING"
-              ? `Rolled ${r.val} — HOMING attacks cannot be dodged! Dodge fails!`
+            : calc.prbReason === "HUNTED"
+              ? `Rolled ${r.val} — HUNTED targets cannot dodge SHOT attacks! Dodge fails!`
+              : calc.prbReason === "HOMING"
+                ? `Rolled ${r.val} — HOMING attacks cannot be dodged! Dodge fails!`
               : `Rolled ${r.val} — Not safe. ${effReactKind} fails!`;
           showClashOutcome();
         }
@@ -8241,15 +8382,18 @@
                 : `BLOCK SUCCESS! ${defCard.name} (${blk} Power) completely negates ${atkSourceName} (${atkDmg} DMG)!`);
         }
       } else if (succeeded && effReactKind === "COUNTER") {
-        const defDmg = isDeflectShot ? atkDmg : calcCardDamage(defCard, defender, false);
-        const stunSuffix = (!pa.isStoneSlam && defCard.counterStun) ? ` & STUNS ${attacker.name} (skips next turn)!` : "!";
+        const isHeavyShot = Boolean(isDeflectShot && atkCard.heavyShot);
+        const defDmg = isDeflectShot ? (isHeavyShot ? 0 : atkDmg) : calcCardDamage(defCard, defender, false);
+        const stunSuffix = (!pa.isStoneSlam && !isHeavyShot && defCard.counterStun) ? ` & STUNS ${attacker.name} (skips next turn)!` : "!";
         outEl.className = "clash-outcome success";
         outEl.textContent = pa.isStoneSlam
           ? (defCard.id === "solar_palm"
               ? `STOP SUCCESS! ${defender.name} stops the incoming Tile Stone in its tracks with ${defCard.name} (0 DMG taken, no push afterward)!`
               : `STOP SUCCESS! ${defender.name} stops the incoming Tile Stone with ${defCard.name}, dealing ${defDmg} DMG to it (0 DMG taken, no push afterward)!`)
           : isDeflectShot
-            ? `DEFLECT SUCCESS! ${defender.name} reflects ${atkCard.name} back at ${attacker.name} for ${defDmg} Shot DMG (${defCard.name} kept)${stunSuffix}`
+            ? (isHeavyShot
+                ? `DEFLECT SUCCESS! ${defender.name} knocks aside the HEAVY ${atkCard.name} harmlessly (no return damage · ${defCard.name} kept)!`
+                : `DEFLECT SUCCESS! ${defender.name} reflects ${atkCard.name} back at ${attacker.name} for ${defDmg} Shot DMG (${defCard.name} kept)${stunSuffix}`)
             : `COUNTER SUCCESS! ${defender.name} avoids damage & hits ${attacker.name} with ${defCard.name} for ${defDmg} DMG${stunSuffix}`;
         if (pa.pulledFrom) {
           const origLbl = coordLabel(pa.pulledFrom.row, pa.pulledFrom.col);
@@ -8288,7 +8432,10 @@
           + (gainedPractice ? ` Training Mat granted a Practice Copy of ${defCard.name} (Reaction-only)!` : "");
       } else {
         outEl.className = "clash-outcome failed";
-        outEl.textContent = `${isDeflectShot ? "DEFLECT" : effReactKind} FAILED! ${attacker.name}'s ${atkSourceName} hits ${defender.name} for ${atkDmg} DMG!${isDeflectShot ? ` (${defCard.name} not consumed!)` : ""}`
+        const keptNote = (isDeflectShot || (effReactKind === "BLOCK" && defCard.keepOnBlockReaction))
+          ? ` (${defCard.name} not consumed!)`
+          : "";
+        outEl.textContent = `${isDeflectShot ? "DEFLECT" : effReactKind} FAILED! ${attacker.name}'s ${atkSourceName} hits ${defender.name} for ${atkDmg} DMG!${keptNote}`
           + (gainedPractice ? ` Training Mat granted a Practice Copy of ${defCard.name} (Reaction-only)!` : "");
       }
 
@@ -8401,10 +8548,37 @@
       return;
     }
 
+    // Hawk Knife HUNT debuff: hitting the target marks them HUNTED for 1 turn (all SHOTs vs them become SMART & HOMING!)
+    if (card.appliesHunt && !isShot && !(opts && opts.reflectedName)) {
+      victim.hunted = true;
+      victim.huntedBy = dealer.id;
+      victim.huntedAppliedTurn = state.turnNumber;
+      pushLog(`${victim.name} is now HUNTED by ${dealer.name} for 1 turn — all SHOT attacks against them become SMART & HOMING!`);
+    }
+
     // Solar Palm (optional 2px) / Vulcan Sledge (forced 3px or edge) PUSH on hit!
     if (card.canPush && !(opts && opts.skipPush)) {
       offerSolarPalmPush(dealer.id, victim.id, card);
       return;
+    }
+
+    // Shadow Scythe Unlimited Teleport: optional return to origin space on hit!
+    if (card.teleportAnywhere && !isShot && fxType === "attack" && opts && opts.teleportedFrom && !opts.skipPush) {
+      const origin = opts.teleportedFrom;
+      if ((dealer.row !== origin.row || dealer.col !== origin.col) && !isMassiveAt(origin.row, origin.col)) {
+        state.pushChoice = {
+          pushKind: "teleport_return",
+          pusherId: dealer.id,
+          targetId: victim.id,
+          options: [{ row: origin.row, col: origin.col }],
+          forced: false,
+          cardName: card.name
+        };
+        pushLog(`${dealer.name} struck with ${card.name} — click ${coordLabel(origin.row, origin.col)} to teleport back, or press Stay Here!`);
+        refreshReachable();
+        syncUI();
+        return;
+      }
     }
 
     // Solar Fangs Melee Lunge: optional Jump-Out to any non-Massive space within 2px of target on hit!
@@ -11139,6 +11313,23 @@
     const tsPlaceOpts = state.tileStonePlaceActive ? getTileStonePlacementTiles(state.units[state.activeSide]) : [];
     const tsPlaceSet = new Set(tsPlaceOpts.map((n) => tileKey(n.row, n.col)));
     const atkTargetTiles = state.attackTargetSelect ? state.attackTargetSelect.tiles : null;
+    const palmPickActive = isPalmStoneBoardPickActive();
+    const palmCoverPlans = palmPickActive
+      ? ((state.pendingAttack.palmStonePick.plans && state.pendingAttack.palmStonePick.plans.length)
+          ? state.pendingAttack.palmStonePick.plans
+          : getSolarPalmBlockPlans(state.pendingAttack, state.units[state.pendingAttack.defenderId]))
+      : null;
+    const palmStoneMap = palmCoverPlans ? new Map(palmCoverPlans.map((p) => [tileKey(p.stone.row, p.stone.col), p])) : null;
+    const palmHoveredPlan = (palmStoneMap && state.hoveredTile)
+      ? (palmStoneMap.get(tileKey(state.hoveredTile.row, state.hoveredTile.col)) || null)
+      : null;
+    const palmCoverSet = palmCoverPlans
+      ? new Set(
+          palmHoveredPlan
+            ? [tileKey(palmHoveredPlan.placeRow, palmHoveredPlan.placeCol)]
+            : palmCoverPlans.map((p) => tileKey(p.placeRow, p.placeCol))
+        )
+      : null;
     const magOptSet = state.magnetChoice ? new Set(state.magnetChoice.options.map((m) => tileKey(m.row, m.col))) : null;
     const pushOptSet = state.pushChoice ? new Set(state.pushChoice.options.map((m) => tileKey(m.row, m.col))) : null;
     const adminPusherCur = state.objectPusherOpen ? getObjectPusherTargetEntity() : null;
@@ -11241,6 +11432,14 @@
           const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
           const isMetal = tType === "metal";
           fillPoly3D(hPts, isHov ? "rgba(251, 191, 36, 0.46)" : isMetal ? "rgba(251, 191, 36, 0.28)" : "rgba(203, 213, 225, 0.26)", isHov ? "#fef3c7" : isMetal ? "#fbbf24" : "#e2e8f0", isHov ? 2.2 : 1.6);
+        } else if (palmPickActive && (palmStoneMap.has(k) || palmCoverSet.has(k))) {
+          const pPulse = 0.65 + 0.35 * Math.sin(state.tick * 0.24);
+          const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
+          if (palmStoneMap.has(k)) {
+            fillPoly3D(hPts, isHov ? "rgba(217, 70, 239, 0.52)" : `rgba(217, 70, 239, ${(0.28 * pPulse).toFixed(2)})`, isHov ? "#fdf4ff" : "#e879f9", isHov ? 2.5 : 1.9);
+          } else {
+            fillPoly3D(hPts, palmHoveredPlan ? "rgba(56, 189, 248, 0.52)" : `rgba(56, 189, 248, ${(0.32 * pPulse).toFixed(2)})`, palmHoveredPlan ? "#e0f2fe" : "#38bdf8", palmHoveredPlan ? 2.5 : 2.0);
+          }
         } else if (atkTargetTiles && atkTargetTiles.has(k)) {
           const tPulse = 0.65 + 0.35 * Math.sin(state.tick * 0.24);
           const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
@@ -11256,7 +11455,15 @@
         } else if (pushOptSet && pushOptSet.has(k)) {
           const pPulse = 0.65 + 0.35 * Math.sin(state.tick * 0.22);
           const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
-          fillPoly3D(hPts, isHov ? "rgba(251, 146, 60, 0.48)" : `rgba(251, 146, 60, ${(0.24 * pPulse).toFixed(2)})`, isHov ? "#fff7ed" : "#fb923c", isHov ? 2.2 : 1.7);
+          const isReturn = state.pushChoice && state.pushChoice.pushKind === "teleport_return";
+          fillPoly3D(
+            hPts,
+            isReturn
+              ? (isHov ? "rgba(244, 63, 94, 0.52)" : `rgba(244, 63, 94, ${(0.26 * pPulse).toFixed(2)})`)
+              : (isHov ? "rgba(251, 146, 60, 0.48)" : `rgba(251, 146, 60, ${(0.24 * pPulse).toFixed(2)})`),
+            isReturn ? (isHov ? "#ffe4e6" : "#fb7185") : (isHov ? "#fff7ed" : "#fb923c"),
+            isHov ? 2.4 : 1.8
+          );
         } else if (magOptSet && magOptSet.has(k)) {
           const mPulse = 0.65 + 0.35 * Math.sin(state.tick * 0.2);
           const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
@@ -11307,6 +11514,48 @@
 
     // Hover / pending-move path, magnet preview, Ice/Thin Ice slide preview & MP cost badge
     const previewTile3D = state.touchPendingMove || state.hoveredTile;
+    // Active 3D dashed pull trajectory & COVER label when picking a Solar Palm Pull Cover stone on-board
+    if (palmPickActive && palmCoverPlans && palmCoverPlans.length > 0) {
+      const shownPlans = palmHoveredPlan ? [palmHoveredPlan] : (palmCoverPlans.length === 1 ? [palmCoverPlans[0]] : []);
+      shownPlans.forEach((plan) => {
+        const spFrom = proj.project(tileWx(plan.stone.col), tileWy(plan.stone.row), tileHeight3D(tileAt(plan.stone.row, plan.stone.col)) + 4);
+        const spTo = proj.project(tileWx(plan.placeCol), tileWy(plan.placeRow), tileHeight3D(tileAt(plan.placeRow, plan.placeCol)) + 4);
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(spFrom.x, spFrom.y);
+        ctx.lineTo(spTo.x, spTo.y);
+        ctx.strokeStyle = "#7dd3fc";
+        ctx.lineWidth = 2.8;
+        ctx.setLineDash([6, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = "#bae6fd";
+        ctx.beginPath();
+        ctx.arc(spTo.x, spTo.y, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      });
+      const labeledCover = new Set();
+      (palmHoveredPlan ? [palmHoveredPlan] : palmCoverPlans).forEach((plan) => {
+        const ck = tileKey(plan.placeRow, plan.placeCol);
+        if (labeledCover.has(ck)) return;
+        labeledCover.add(ck);
+        const cp = proj.project(tileWx(plan.placeCol), tileWy(plan.placeRow), tileHeight3D(tileAt(plan.placeRow, plan.placeCol)) + 3.5);
+        ctx.save();
+        ctx.font = "bold 10px ui-monospace, SFMono-Regular, Consolas, monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "rgba(7, 25, 44, 0.88)";
+        ctx.fillRect(cp.x - 22, cp.y - 7.5, 44, 15);
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = 1.1;
+        ctx.strokeRect(cp.x - 22, cp.y - 7.5, 44, 15);
+        ctx.fillStyle = "#bae6fd";
+        ctx.fillText("COVER", cp.x, cp.y + 0.5);
+        ctx.restore();
+      });
+    }
+
     if (!state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pendingAttack && !state.quickStepActive && !state.magnetChoice && !state.pushChoice && !state.attackTargetSelect && previewTile3D) {
       const hKey = tileKey(previewTile3D.row, previewTile3D.col);
       const entry = state.reachable.get(hKey);
@@ -12053,6 +12302,62 @@
         ctx.strokeStyle = isHov ? "#fef3c7" : isMetal ? "#fbbf24" : "#cbd5e1";
         ctx.stroke();
       });
+    } else if (isPalmStoneBoardPickActive()) {
+      const pa = state.pendingAttack;
+      const pick = pa.palmStonePick;
+      const plans = (pick.plans && pick.plans.length) ? pick.plans : getSolarPalmBlockPlans(pa, state.units[pa.defenderId]);
+      const pulse = 0.65 + 0.35 * Math.sin(state.tick * 0.24);
+      const hoveredPlan = state.hoveredTile
+        ? (plans.find((p) => p.stone.row === state.hoveredTile.row && p.stone.col === state.hoveredTile.col) || null)
+        : null;
+      const drawnCover = new Set();
+      (hoveredPlan ? [hoveredPlan] : plans).forEach((plan) => {
+        const ck = tileKey(plan.placeRow, plan.placeCol);
+        if (drawnCover.has(ck)) return;
+        drawnCover.add(ck);
+        const ccx = ORIGIN_X + plan.placeCol * CELL + CELL / 2;
+        const ccy = ORIGIN_Y + plan.placeRow * CELL + CELL / 2;
+        drawOctagonPath(ctx, ccx, ccy, CELL / 2 - 1.6, OCT_CUT - 0.4);
+        ctx.fillStyle = hoveredPlan ? "rgba(56, 189, 248, 0.50)" : `rgba(56, 189, 248, ${(0.30 * pulse).toFixed(2)})`;
+        ctx.fill();
+        ctx.lineWidth = hoveredPlan ? 2.8 : 2.2;
+        ctx.strokeStyle = hoveredPlan ? "#e0f2fe" : "#38bdf8";
+        ctx.stroke();
+        ctx.save();
+        ctx.font = "bold 8.5px ui-monospace, SFMono-Regular, Consolas, monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "rgba(7, 25, 44, 0.9)";
+        ctx.fillRect(ccx - 16, ccy - 5.5, 32, 11);
+        ctx.fillStyle = "#bae6fd";
+        ctx.fillText("COVER", ccx, ccy + 0.3);
+        ctx.restore();
+      });
+      plans.forEach((plan) => {
+        const st = plan.stone;
+        const scx = ORIGIN_X + st.col * CELL + CELL / 2;
+        const scy = ORIGIN_Y + st.row * CELL + CELL / 2;
+        const isHov = state.hoveredTile && state.hoveredTile.row === st.row && state.hoveredTile.col === st.col;
+        drawOctagonPath(ctx, scx, scy, CELL / 2 - 1.6, OCT_CUT - 0.4);
+        ctx.fillStyle = isHov ? "rgba(217, 70, 239, 0.50)" : `rgba(217, 70, 239, ${(0.26 * pulse).toFixed(2)})`;
+        ctx.fill();
+        ctx.lineWidth = isHov ? 2.8 : 2.1;
+        ctx.strokeStyle = isHov ? "#fdf4ff" : "#e879f9";
+        ctx.stroke();
+        if (isHov || plans.length === 1) {
+          const ccx = ORIGIN_X + plan.placeCol * CELL + CELL / 2;
+          const ccy = ORIGIN_Y + plan.placeRow * CELL + CELL / 2;
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(scx, scy);
+          ctx.lineTo(ccx, ccy);
+          ctx.strokeStyle = "#7dd3fc";
+          ctx.lineWidth = 2.6;
+          ctx.setLineDash([4, 3]);
+          ctx.stroke();
+          ctx.restore();
+        }
+      });
     } else if (state.attackTargetSelect) {
       const sel = state.attackTargetSelect;
       const au = state.units[state.activeSide];
@@ -12092,7 +12397,8 @@
       });
     } else if (state.pushChoice) {
       const pc = state.pushChoice;
-      const target = pc.pushKind === "tile_stone" ? objectById(pc.stoneId) : state.units[pc.targetId];
+      const isReturn = pc.pushKind === "teleport_return";
+      const target = pc.pushKind === "tile_stone" ? objectById(pc.stoneId) : isReturn ? state.units[pc.pusherId] : state.units[pc.targetId];
       if (target) {
       const tcx = ORIGIN_X + target.col * CELL + CELL / 2;
       const tcy = ORIGIN_Y + target.row * CELL + CELL / 2;
@@ -12102,17 +12408,19 @@
         const ocy = ORIGIN_Y + o.row * CELL + CELL / 2;
         const isHov = state.hoveredTile && state.hoveredTile.row === o.row && state.hoveredTile.col === o.col;
         drawOctagonPath(ctx, ocx, ocy, CELL / 2 - 1.6, OCT_CUT - 0.4);
-        ctx.fillStyle = isHov ? "rgba(251, 146, 60, 0.45)" : `rgba(251, 146, 60, ${(0.22 * pulse).toFixed(2)})`;
+        ctx.fillStyle = isReturn
+          ? (isHov ? "rgba(244, 63, 94, 0.50)" : `rgba(244, 63, 94, ${(0.26 * pulse).toFixed(2)})`)
+          : (isHov ? "rgba(251, 146, 60, 0.45)" : `rgba(251, 146, 60, ${(0.22 * pulse).toFixed(2)})`);
         ctx.fill();
         ctx.lineWidth = isHov ? 2.8 : 2.0;
-        ctx.strokeStyle = isHov ? "#fff7ed" : "#fb923c";
+        ctx.strokeStyle = isReturn ? (isHov ? "#ffe4e6" : "#fb7185") : (isHov ? "#fff7ed" : "#fb923c");
         ctx.stroke();
-        if (isHov) {
+        if (isHov || isReturn) {
           ctx.save();
           ctx.beginPath();
           ctx.moveTo(tcx, tcy);
           ctx.lineTo(ocx, ocy);
-          ctx.strokeStyle = "#fed7aa";
+          ctx.strokeStyle = isReturn ? "#fda4af" : "#fed7aa";
           ctx.lineWidth = 2.8;
           ctx.setLineDash([4, 3]);
           ctx.stroke();
@@ -12844,11 +13152,18 @@
 
     const skipPushBtn = document.getElementById("btn-skip-push");
     if (skipPushBtn) {
-      const showSkipPush = Boolean(state.pushChoice && !state.pushChoice.forced && isLocalPlayerSide(state.pushChoice.pusherId));
-      const showCancelTarget = !showSkipPush && Boolean(state.attackTargetSelect);
-      skipPushBtn.classList.toggle("hidden", !(showSkipPush || showCancelTarget));
-      if (showSkipPush) {
-        skipPushBtn.textContent = state.pushChoice.pushKind === "jump_out" ? "Skip Jump-Out" : "Skip Push";
+      const showBackPalmCover = isPalmStoneBoardPickActive();
+      const showSkipPush = !showBackPalmCover && Boolean(state.pushChoice && !state.pushChoice.forced && isLocalPlayerSide(state.pushChoice.pusherId));
+      const showCancelTarget = !showBackPalmCover && !showSkipPush && Boolean(state.attackTargetSelect);
+      skipPushBtn.classList.toggle("hidden", !(showBackPalmCover || showSkipPush || showCancelTarget));
+      if (showBackPalmCover) {
+        skipPushBtn.textContent = "← Back to Reactions";
+      } else if (showSkipPush) {
+        skipPushBtn.textContent = state.pushChoice.pushKind === "teleport_return"
+          ? "Stay Here"
+          : state.pushChoice.pushKind === "jump_out"
+            ? "Skip Jump-Out"
+            : "Skip Push";
       } else if (showCancelTarget) {
         skipPushBtn.textContent = "Cancel Target";
       }
@@ -12881,9 +13196,18 @@
       hint.innerHTML = !net.classReady[mySide]
         ? `<strong>Class Selection:</strong> Pick and confirm your Class to enter battle!`
         : `<strong>Waiting for ${state.units[oppSide].name}</strong> to select and confirm their Class…`;
+    } else if (isPalmStoneBoardPickActive()) {
+      hint.innerHTML = `<strong>Solar Palm · Pull Cover:</strong> Click a highlighted <strong style="color:#e879f9">purple Tile Stone</strong> to pull it into the <strong style="color:#38bdf8">blue Cover space</strong> — or press <strong>← Back to Reactions</strong>.`;
     } else if (state.pushChoice) {
       const pusher = state.units[state.pushChoice.pusherId];
-      if (state.pushChoice.pushKind === "jump_out") {
+      if (state.pushChoice.pushKind === "teleport_return") {
+        const retPt = state.pushChoice.options && state.pushChoice.options[0];
+        const retLbl = retPt ? coordLabel(retPt.row, retPt.col) : "origin";
+        const rName = state.pushChoice.cardName || "Shadow Scythe";
+        hint.innerHTML = isLocalPlayerSide(state.pushChoice.pusherId)
+          ? `<strong>${rName} RETURN!</strong> Click highlighted space <strong>${retLbl}</strong> to teleport back, or press <strong>Stay Here</strong>.`
+          : `<strong>${rName} RETURN!</strong> Waiting for <strong>${pusher.name}</strong> to choose whether to teleport back…`;
+      } else if (state.pushChoice.pushKind === "jump_out") {
         const jumpedFrom = state.units[state.pushChoice.targetId];
         const jName = state.pushChoice.cardName || "Solar Fangs";
         hint.innerHTML = isLocalPlayerSide(state.pushChoice.pusherId)
@@ -13131,6 +13455,7 @@
         : `<div class="tt-buff-badge">BARRIER: +${effDef} DEF</div>`);
     }
     if (entity.stunned) badges.push(`<div class="tt-buff-badge tt-stun">STUNNED: NEXT TURN SKIPPED</div>`);
+    if (entity.hunted) badges.push(`<div class="tt-buff-badge tt-hunt">HUNTED: INCOMING SHOTS ARE SMART &amp; HOMING</div>`);
     if (entity.mblPenalty > 0) badges.push(`<div class="tt-buff-badge tt-slow">${(entity.mblPenaltySource || "OCEAN").toUpperCase()} SLOW: -1 MBL</div>`);
     if (isOnTileType(entity, "ice")) badges.push(`<div class="tt-buff-badge tt-slow">ICE TILE: SLIDE ON END TURN</div>`);
     if (isOnTileType(entity, "thin_ice")) badges.push(`<div class="tt-buff-badge tt-slow">THIN ICE: SLIDE ON END TURN</div>`);
@@ -13370,6 +13695,7 @@
           : `<span class="msp-badge">BARRIER: +${effDef} DEF</span>`);
       }
       if (u.stunned) uBadges.push(`<span class="msp-badge danger">STUNNED: Next Turn Skipped</span>`);
+      if (u.hunted) uBadges.push(`<span class="msp-badge danger">HUNTED: Incoming SHOTs are SMART &amp; HOMING</span>`);
       if (u.mblPenalty > 0) uBadges.push(`<span class="msp-badge fog">${(u.mblPenaltySource || "OCEAN").toUpperCase()} SLOW: -1 MBL</span>`);
       if (!hideOppClass && isEntityHeavy(u)) uBadges.push(`<span class="msp-badge heavy">HEAVY · Stops Pushed Stones</span>`);
       sections.push(`
@@ -13650,7 +13976,8 @@
 
   canvas.addEventListener("mousemove", (e) => {
     if (lastPointerType === "touch") return;
-    if (isAnyModalOpen() || state.winnerId || state.pendingAttack) {
+    const palmPick = isPalmStoneBoardPickActive();
+    if (isAnyModalOpen() || state.winnerId || (state.pendingAttack && !palmPick)) {
       hideEntityTooltip();
       hideCursorTooltip();
       return;
@@ -13683,7 +14010,13 @@
   });
 
   canvas.addEventListener("click", (e) => {
-    if (isAnyModalOpen() || state.busy || state.pendingAttack) return;
+    if (isAnyModalOpen() || state.busy) return;
+    if (isPalmStoneBoardPickActive()) {
+      const hit = hitTestTile(e.clientX, e.clientY);
+      handlePalmStoneBoardClick(hit);
+      return;
+    }
+    if (state.pendingAttack) return;
     const isTouch = lastPointerType === "touch";
     const { bx, by, sx, sy } = canvasToBoardXY(e.clientX, e.clientY);
     const hit = hitTestTile(e.clientX, e.clientY);
@@ -13876,6 +14209,7 @@
 
   const btnSkipPushEl = document.getElementById("btn-skip-push");
   if (btnSkipPushEl) btnSkipPushEl.addEventListener("click", () => {
+    if (isPalmStoneBoardPickActive()) { cancelPalmStoneBoardPick(); return; }
     if (state.attackTargetSelect) { cancelAttackTargetSelect(); return; }
     skipSolarPalmPush();
   });
@@ -14047,6 +14381,9 @@
       defenseBuff: u.defenseBuff,
       defenseBuffType: u.defenseBuffType || null,
       stunned: !!u.stunned,
+      hunted: !!u.hunted,
+      huntedBy: u.huntedBy || null,
+      huntedAppliedTurn: u.huntedAppliedTurn || 0,
       mblPenalty: u.mblPenalty,
       mblPenaltySource: u.mblPenaltySource,
       mblSlowPending: u.mblSlowPending,
@@ -14124,6 +14461,7 @@
             lungedFrom: state.pendingAttack.lungedFrom ? { ...state.pendingAttack.lungedFrom } : null,
             lungePath: Array.isArray(state.pendingAttack.lungePath) ? state.pendingAttack.lungePath.map((p) => ({ row: p.row, col: p.col })) : null,
             pulledFrom: state.pendingAttack.pulledFrom ? { ...state.pendingAttack.pulledFrom } : null,
+            teleportedFrom: state.pendingAttack.teleportedFrom ? { ...state.pendingAttack.teleportedFrom } : null,
             phase: state.pendingAttack.phase === "clash" ? "clash" : "choose",
             defCardId: state.pendingAttack.defCardId || null,
             clash: state.pendingAttack.clash ? JSON.parse(JSON.stringify(state.pendingAttack.clash)) : null
@@ -14264,7 +14602,7 @@
 
     if (snap.pendingAttack) {
       const hadLocalSubMenu = state.pendingAttack &&
-        (state.pendingAttack.phase === "quick_draw_choose" || state.pendingAttack.phase === "recall_choose") &&
+        (state.pendingAttack.phase === "quick_draw_choose" || state.pendingAttack.phase === "recall_choose" || state.pendingAttack.phase === "palm_stone_choose") &&
         snap.pendingAttack.phase === "choose" &&
         state.pendingAttack.atkCardId === snap.pendingAttack.atkCardId;
       if (!hadLocalSubMenu) {
