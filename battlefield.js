@@ -1225,7 +1225,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v93";
+  const BUILD_VERSION = "v94";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
@@ -10753,6 +10753,9 @@
     return 15.75;
   }
 
+  function tileWx(c) { return (c - (GRID_SIZE - 1) / 2) * CELL; }
+  function tileWy(r) { return (r - (GRID_SIZE - 1) / 2) * CELL; }
+
   function makeProjector3D(viewMode, projMode, cw, ch) {
     const isSE = viewMode === "se";
     const isPersp = projMode === "persp";
@@ -10913,8 +10916,6 @@
 
     // Painter-sorted individual Border Wall segments, Half Spaces & Tiles (no solid underside sheet so Void spaces open transparently onto the Matrix backdrop!)
     const items = [];
-    const tileWx = (c) => (c - (GRID_SIZE - 1) / 2) * CELL;
-    const tileWy = (r) => (r - (GRID_SIZE - 1) / 2) * CELL;
 
     // 20 individual sharpened trapezoidal border wall pieces tucked snugly between the outer Half Spaces (48-unit grid)
     for (let i = 0; i < GRID_SIZE; i++) {
@@ -11174,7 +11175,7 @@
           }
         }
 
-        const badgeP = proj.project(tileWx(state.hoveredTile.col), tileWy(state.hoveredTile.row), destZ + 21);
+        const badgeP = proj.project(tileWx(previewTile3D.col), tileWy(previewTile3D.row), destZ + 21);
         const costText = `${formatMp(entry.costHalf)} MP`;
         ctx.save();
         ctx.font = "bold 10px ui-monospace, SFMono-Regular, Consolas, monospace";
@@ -11318,27 +11319,6 @@
       drawTexturedQuad3D(topImg, TILE_STONE_SZ, TILE_STONE_SZ, proj, wx - h, wy - h, wx + h, wy + h, z1, 2);
       fillPoly3D([tNW, tNE, tSE, tSW], null, edgeStroke, 1.1);
       ctx.restore();
-
-      // Compact HP & Status pill hovering right above the Tile Stone (hidden on mobile; shown in tap space readout popup)
-      if (!isMobileViewport()) {
-        const sharedWithUnit = intangible && unitsAt(obj.row, obj.col).length > 0;
-        const hpAnchor = proj.project(wx, wy, z1 + (sharedWithUnit ? 12.5 : 3.5));
-        const hpStr = intangible ? `INTANG · ${obj.hp}` : `${obj.hp} HP`;
-        ctx.save();
-        ctx.font = "bold 9px ui-monospace, SFMono-Regular, Consolas, monospace";
-        ctx.textAlign = "center"; ctx.textBaseline = "middle";
-        const bw = Math.max(36, hpStr.length * 6.0 + 10);
-        ctx.fillStyle = intangible ? "rgba(7, 16, 28, 0.78)" : "rgba(7, 10, 15, 0.86)";
-        ctx.fillRect(hpAnchor.x - bw / 2, hpAnchor.y - 7, bw, 13);
-        ctx.strokeStyle = intangible
-          ? "rgba(186, 230, 253, 0.85)"
-          : obj.reinforcedBonus ? "rgba(251, 191, 36, 0.8)" : "rgba(148, 163, 184, 0.72)";
-        ctx.lineWidth = 1;
-        ctx.strokeRect(hpAnchor.x - bw / 2, hpAnchor.y - 7, bw, 13);
-        ctx.fillStyle = intangible ? "#bae6fd" : isDmg ? "#fca5a5" : obj.reinforcedBonus ? "#fde68a" : "#e2e8f0";
-        ctx.fillText(hpStr, hpAnchor.x, hpAnchor.y);
-        ctx.restore();
-      }
     }
 
     // Build depth-sorted draw queue combining Tile Stones and Cyber-Fighters!
@@ -12058,7 +12038,7 @@
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(costText, cx, cy - 12.5);
-      } else if (tileAt(state.hoveredTile.row, state.hoveredTile.col) !== "void") {
+      } else if (tileAt(previewTile2D.row, previewTile2D.col) !== "void") {
         drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.5, OCT_CUT - 0.4);
         ctx.lineWidth = 1.6;
         ctx.strokeStyle = isP2 ? "rgba(255, 200, 206, 0.48)" : "rgba(220, 255, 232, 0.45)";
@@ -12177,20 +12157,6 @@
         ctx.strokeRect(ox + 0.5, oy + 0.5, TILE_STONE_SZ - 1, TILE_STONE_SZ - 1);
       }
       ctx.restore();
-
-      // Compact HP readout along bottom of stone (hidden on mobile; shown in tap space readout popup)
-      if (!isMobileViewport()) {
-        const cx = ox + TILE_STONE_SZ / 2;
-        const by = oy + TILE_STONE_SZ - 4;
-        ctx.save();
-        ctx.font = "bold 7px ui-monospace, SFMono-Regular, Consolas, monospace";
-        ctx.textAlign = "center"; ctx.textBaseline = "middle";
-        ctx.fillStyle = intangible ? "rgba(7, 16, 28, 0.78)" : "rgba(6, 9, 14, 0.86)";
-        ctx.fillRect(cx - 12, by - 4.5, 24, 9);
-        ctx.fillStyle = intangible ? "#bae6fd" : isDmg ? "#fca5a5" : obj.reinforcedBonus ? "#fde68a" : "#e2e8f0";
-        ctx.fillText(String(obj.hp), cx, by);
-        ctx.restore();
-      }
     });
 
     // Draw P1 & P2 Full-Size Front-Facing Helmet Icons (clash head-to-head with sparks when sharing a space!)
@@ -13024,8 +12990,9 @@
 
   function getTileScreenCenter(row, col) {
     const rect = canvas.getBoundingClientRect();
-    if (state.viewMode !== "2d" && lastProj3D) {
-      const p = lastProj3D.project(tileWx(col), tileWy(row), tileHeight3D(tileAt(row, col)) + 0.5);
+    if (state.viewMode !== "2d") {
+      const proj = lastProj3D || makeProjector3D(state.viewMode, state.projMode, rect.width, rect.height);
+      const p = proj.project(tileWx(col), tileWy(row), tileHeight3D(tileAt(row, col)) + 0.5);
       return { x: rect.left + p.x, y: rect.top + p.y };
     }
     const cx = ORIGIN_X + col * CELL + CELL / 2;
