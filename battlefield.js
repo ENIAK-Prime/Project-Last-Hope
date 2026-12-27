@@ -93,32 +93,32 @@
       id: "standard",
       name: "Standard (MEMORY)",
       short: "Standard",
-      summary: "All-rounder 30-card MEMORY starter deck blending Solar core cards with Shadow Scythe (BREACH), Vulcan Shell (SECURE), and Hawk Tracer (DETECT)."
+      summary: "All-rounder 30-card MEMORY starter deck blending Solar core cards with Shadow Scythe, Shadow Star (PHASING), Vulcan Shell (SECURE), and Hawk Tracer (DETECT)."
     },
     secure: {
       id: "secure",
       name: "SECURE Deck",
       short: "SECURE",
-      summary: "Trades Solar Fangs & Solar Arrow for Vulcan Sledge (CRUSH) & Vulcan Shell (HEAVY/SMART Mortar + Half-DMG BLOCK Shot) to maximize STR output."
+      summary: "Fortress STR deck featuring Vulcan Sledge (CRUSH), Vulcan Shell (HEAVY/SMART), and Siege Mode (ROOTED / Refreshing Barrier / +2px Range)."
     },
     detect: {
       id: "detect",
       name: "DETECT Deck",
       short: "DETECT",
-      summary: "Trades Solar Magnum & Brace for Impact for Hawk Knife (HOMING/STUN/HUNT) & Hawk Tracer (SMART/HOMING Cover Bypass)."
+      summary: "Recon TAC deck featuring Hawk Knife (HOMING/STUN/HUNT), Hawk Tracer (SMART/HOMING), and Scout Drone (AIRBORNE Spotter & Target Lock)."
     },
     breach: {
       id: "breach",
       name: "BREACH Deck",
       short: "BREACH",
-      summary: "Trades Solar Edge & Solar Arrow for Shadow Scythe (UNLIMITED TELEPORT/PHASING) & Shadow Star (PHASING)."
+      summary: "High-speed MBL deck featuring Shadow Scythe (UNLIMITED TELEPORT/PHASING), Shadow Star (PHASING), and Demon Time (Ultra Instinct DODGE)."
     },
     tester: {
       id: "tester",
       name: "TESTER Deck (All Cards · ∞)",
       short: "TESTER (All Cards)",
       isTestDeck: true,
-      summary: "TESTER-only deck with 1 reusable copy of every card (17 total). Download any card multiple times up to your TAC limit; downloaded cards are TEST copies that vanish on use."
+      summary: "TESTER-only deck with 1 reusable copy of every card (20 total). Download any card multiple times up to your TAC limit; downloaded cards are TEST copies that vanish on use."
     }
   };
 
@@ -127,14 +127,13 @@
       "solar_edge",
       "solar_palm", "solar_palm", "solar_palm",
       "solar_fangs", "solar_fangs", "solar_fangs",
-      "shadow_scythe", "shadow_scythe",
-      "solar_arrow", "solar_arrow",
-      "solar_magnum", "solar_magnum",
-      "vulcan_buster", "vulcan_buster",
-      "hawk_tracer", "hawk_tracer",
+      "shadow_scythe", "shadow_scythe", "shadow_scythe",
+      "vulcan_buster", "vulcan_buster", "vulcan_buster",
+      "hawk_tracer", "hawk_tracer", "hawk_tracer",
+      "shadow_star", "shadow_star", "shadow_star",
       "tile_stone", "tile_stone", "tile_stone",
-      "quick_step", "quick_step",
-      "brace_for_impact", "brace_for_impact",
+      "quick_step",
+      "brace_for_impact",
       "quick_draw", "quick_draw",
       "card_return", "card_return",
       "emergency_recall", "emergency_recall"
@@ -147,7 +146,7 @@
       "vulcan_buster", "vulcan_buster", "vulcan_buster",
       "tile_stone", "tile_stone", "tile_stone",
       "quick_step", "quick_step", "quick_step",
-      "brace_for_impact", "brace_for_impact", "brace_for_impact",
+      "siege_mode", "siege_mode", "siege_mode",
       "quick_draw", "quick_draw",
       "card_return", "card_return",
       "emergency_recall", "emergency_recall"
@@ -155,10 +154,10 @@
     detect: [
       "solar_edge", "solar_edge", "solar_edge",
       "solar_palm", "solar_palm", "solar_palm",
-      "solar_fangs", "solar_fangs", "solar_fangs",
       "hawk_knife", "hawk_knife", "hawk_knife",
       "solar_arrow", "solar_arrow", "solar_arrow",
       "hawk_tracer", "hawk_tracer", "hawk_tracer",
+      "scout_drone", "scout_drone", "scout_drone",
       "tile_stone", "tile_stone", "tile_stone",
       "quick_step", "quick_step", "quick_step",
       "quick_draw", "quick_draw",
@@ -172,7 +171,7 @@
       "solar_magnum", "solar_magnum", "solar_magnum",
       "shadow_star", "shadow_star", "shadow_star",
       "tile_stone", "tile_stone", "tile_stone",
-      "quick_step", "quick_step", "quick_step",
+      "demon_time", "demon_time", "demon_time",
       "brace_for_impact", "brace_for_impact", "brace_for_impact",
       "quick_draw", "quick_draw",
       "card_return", "card_return",
@@ -181,9 +180,9 @@
     tester: [
       "solar_edge", "solar_palm", "solar_fangs",
       "solar_arrow", "solar_magnum",
-      "vulcan_sledge", "vulcan_buster",
-      "hawk_knife", "hawk_tracer",
-      "shadow_scythe", "shadow_star",
+      "vulcan_sledge", "vulcan_buster", "siege_mode",
+      "hawk_knife", "hawk_tracer", "scout_drone",
+      "shadow_scythe", "shadow_star", "demon_time",
       "tile_stone", "quick_step", "brace_for_impact",
       "quick_draw", "card_return", "emergency_recall"
     ]
@@ -278,6 +277,7 @@
       id: "brace_for_impact",
       name: "Brace for Impact",
       kind: "defense",
+      hasBarrier: true,
       tempBlock: true, // Temp Block: vanishes the moment the player moves or attacks
       reactionKind: "BLOCK",
       defStatKey: "tgh",
@@ -333,6 +333,7 @@
       reactionKind: "COUNTER",
       counterStyle: "CRUSH", // Uncounterable (PRB=??? fails on any roll); +2 PRB vs non-Crush; mutual DMG if counter fails
       blockVsShot: true,     // Can be used as a BLOCK reaction vs SHOT attacks (generates Melee-Only copy)
+      hasBarrier: true,
       fixedBlock: 50,
       grantBarrierHp: 50,    // Grants 50 HP barrier if user has no barrier (skipped on Melee-Only copy)
       blockCopyKind: "melee_only",
@@ -434,6 +435,72 @@
       perStat: 25,
       minDmg: 75,
       flavor: "A large and ominous tech-scythe with neon trim etched all over it. A ruthless murderer's weapon."
+    },
+    demon_time: {
+      id: "demon_time",
+      name: "Demon Time",
+      cardClass: "breach",
+      kind: "defense",
+      buffKind: "demon_time", // Action: locks actions like Brace & grants Demon Time until next turn; Reaction: stationary DODGE, grants buff on first success!
+      reactionKind: "DODGE",
+      stationaryDodge: true,  // DODGE without MOVEMENT (stays in same space)
+      statKey: "mbl",
+      statLabel: "MBL",
+      flavor: "Unlock your Ultra Instinct! Dodge EVERYTHING!"
+    },
+    siege_mode: {
+      id: "siege_mode",
+      name: "Siege Mode",
+      cardClass: "secure",
+      kind: "defense",
+      buffKind: "siege_mode", // Action-only setup: activates at start of next turn (ROOTED + refreshing 25 HP Barrier + +2px non-SHOT range); voluntary move cancels!
+      reactionKind: null,
+      hasBarrier: true,
+      rootedTag: true,
+      statKey: "tgh",
+      statLabel: "STR",
+      flavor: "Become a fortress and lay siege to the battlefield!"
+    },
+    scout_drone: {
+      id: "scout_drone",
+      name: "Scout Drone",
+      cardClass: "detect",
+      kind: "object",
+      objectKind: "scout_drone",
+      usageTypeOverride: "other",
+      reactionKind: null,
+      airborneTag: true,
+      baseHp: 120,
+      statKey: "tac",
+      statLabel: "TAC",
+      flavor: "Deploy a hovering drone to help you land your shots! Only one can exist at a time!"
+    },
+    drone_lock: {
+      id: "drone_lock",
+      name: "Lock Target",
+      cardClass: "detect",
+      kind: "drone_cmd",
+      isDroneCommand: true,
+      reactionKind: null,
+      flavor: "Lock onto a target to apply HUNT! Battlefield-wide while Airborne, or 3px radius while Low Hovering."
+    },
+    drone_reposition: {
+      id: "drone_reposition",
+      name: "Reposition",
+      cardClass: "detect",
+      kind: "drone_cmd",
+      isDroneCommand: true,
+      reactionKind: null,
+      flavor: "Fly your Scout Drone up to 2px in any direction to claim cover or tile advantages."
+    },
+    drone_altitude: {
+      id: "drone_altitude",
+      name: "Take to the Skies",
+      cardClass: "detect",
+      kind: "drone_cmd",
+      isDroneCommand: true,
+      reactionKind: null,
+      flavor: "Toggle your Scout Drone between AIRBORNE (SHOT-only, tile-immune, full-map lock) and LOW HOVER (cover & tile effects, 3px lock)."
     }
   };
 
@@ -528,6 +595,118 @@
     return true;
   }
 
+  function isEntityRooted(entity) {
+    return Boolean(entity && entity.siegeState === "active");
+  }
+
+  function siegeRangeBonusHalf(entity) {
+    return (entity && entity.siegeState === "active") ? 4 : 0;
+  }
+
+  function cancelSiegeModeOnMove(entity, reason = "moved") {
+    if (!entity || !entity.siegeState) return false;
+    const wasSetup = entity.siegeState === "setup";
+    entity.siegeState = null;
+    if (entity.defenseBuffType === "siege_barrier") {
+      entity.defenseBuff = 0;
+      entity.defenseBuffType = null;
+    }
+    pushLog(
+      wasSetup
+        ? `${entity.name} ${reason} — Siege Mode setup cancelled!`
+        : `${entity.name} ${reason} — Siege Mode ended!`
+    );
+    return true;
+  }
+
+  function isScoutDroneObject(obj) {
+    return Boolean(obj && obj.kind === "scout_drone");
+  }
+
+  function getUnitScoutDrone(ownerId) {
+    if (!ownerId || !state || !Array.isArray(state.objects)) return null;
+    for (let i = 0; i < state.objects.length; i++) {
+      const o = state.objects[i];
+      if (o.kind === "scout_drone" && o.ownerId === ownerId) return o;
+    }
+    return null;
+  }
+
+  function getScoutDroneAt(row, col, ignoreId = null) {
+    if (!state || !Array.isArray(state.objects)) return null;
+    for (let i = 0; i < state.objects.length; i++) {
+      const o = state.objects[i];
+      if (o.kind === "scout_drone" && o.id !== ignoreId && o.row === row && o.col === col) return o;
+    }
+    return null;
+  }
+
+  function clearDroneHuntLock(drone, reason = "") {
+    if (!drone || !drone.lockedTargetId) return;
+    const tgt = state.units[drone.lockedTargetId];
+    drone.lockedTargetId = null;
+    if (tgt && tgt.hunted && tgt.huntedSource === "drone" && tgt.huntedBy === drone.ownerId) {
+      tgt.hunted = false;
+      tgt.huntedBy = null;
+      tgt.huntedAppliedTurn = 0;
+      tgt.huntedSource = null;
+      if (reason) pushLog(`${drone.name} lost HUNT lock on ${tgt.name} (${reason}).`);
+    }
+  }
+
+  function isDroneLockTargetInRange(drone, target) {
+    if (!drone || !target) return false;
+    if (drone.airborne) return true; // Battlefield-wide lock while Airborne!
+    return calcGridDistHalf(drone.row, drone.col, target.row, target.col) <= 6; // 3px scan radius while Low Hovering
+  }
+
+  function syncDroneHuntLocks() {
+    if (!state || !Array.isArray(state.objects)) return;
+    state.objects.forEach((o) => {
+      if (o.kind !== "scout_drone" || !o.lockedTargetId) return;
+      const tgt = state.units[o.lockedTargetId];
+      if (!tgt || tgt.hp <= 0) {
+        clearDroneHuntLock(o, "");
+        return;
+      }
+      if (!isDroneLockTargetInRange(o, tgt)) {
+        clearDroneHuntLock(o, "out of 3px Low-Hover scan range");
+      }
+    });
+  }
+
+  function getScoutDronePlacementTiles(user) {
+    if (!user || getUnitScoutDrone(user.id)) return [];
+    const out = [];
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        if (dr === 0 && dc === 0) continue;
+        const nr = user.row + dr, nc = user.col + dc;
+        if (!canCreateTileStoneOn(nr, nc)) continue;
+        if (isMassiveAt(nr, nc)) continue;
+        if (getScoutDroneAt(nr, nc)) continue;
+        out.push({ row: nr, col: nc });
+      }
+    }
+    return out;
+  }
+
+  function getScoutDroneRepositionTiles(drone) {
+    if (!drone) return [];
+    const out = [];
+    for (let r = 0; r < GRID_SIZE; r++) {
+      for (let c = 0; c < GRID_SIZE; c++) {
+        if (r === drone.row && c === drone.col) continue;
+        const d = calcGridDistHalf(drone.row, drone.col, r, c);
+        if (d > 4) continue; // up to 2px in any direction
+        if (getScoutDroneAt(r, c, drone.id)) continue;
+        if (!drone.airborne && isMassiveAt(r, c, drone.id)) continue;
+        out.push({ row: r, col: c });
+      }
+    }
+    return out;
+  }
+
   function calcTileStoneHp(user, targetOnMetal = false) {
     const card = BATTLE_CARDS.tile_stone;
     const base = card.baseHp + card.perStat * effectiveStat(user, "tgh");
@@ -558,16 +737,16 @@
   function isReactionCardUsableAgainstAttack(defCard, pa, copyKind = null, reactMode = null) {
     if (!defCard || !pa) return false;
     const d = state.units[pa.defenderId];
+    const siegeBonus = siegeRangeBonusHalf(d);
+    const canCloseCounterShot = (a) => Boolean(a && d && calcGridDistHalf(a.row, a.col, d.row, d.col) <= siegeBonus);
     if (defCard.id === "solar_palm") {
       if (reactMode === "palm_block") return Boolean(d && getSolarPalmBlockPlans(pa, d).length > 0);
       if (reactMode === "counter") {
         if (!pa.isShot) return true;
-        const a = state.units[pa.attackerId];
-        return Boolean(a && d && a.row === d.row && a.col === d.col);
+        return canCloseCounterShot(state.units[pa.attackerId]);
       }
       // General check (e.g., Quick Draw / Recall eligibility): usable if Counter (or Stop Stone) or Pull Cover is available!
-      const a = state.units[pa.attackerId];
-      const canCounter = !pa.isShot || Boolean(a && d && a.row === d.row && a.col === d.col);
+      const canCounter = !pa.isShot || canCloseCounterShot(state.units[pa.attackerId]);
       return canCounter || Boolean(d && getSolarPalmBlockPlans(pa, d).length > 0);
     }
     const effKind = getEffectiveReactionKind(defCard, pa, copyKind, reactMode);
@@ -579,10 +758,9 @@
     if (effKind === "COUNTER") {
       if (pa.isStoneSlam) return Boolean(defCard.canPush);
       if (!pa.isShot) return true;
-      // Against SHOT attacks: requires DEFLECT tag, OR attacker & defender sharing exact same space (lunge does NOT count!)
+      // Against SHOT attacks: requires DEFLECT tag, OR attacker within close counter range (0px normally, 2px in Siege Mode!)
       if (defCard.deflect) return true;
-      const a = state.units[pa.attackerId];
-      return Boolean(a && d && a.row === d.row && a.col === d.col);
+      return canCloseCounterShot(state.units[pa.attackerId]);
     }
     return false;
   }
@@ -738,6 +916,7 @@
 
   function getCardUsageType(card) {
     if (!card) return "other";
+    if (card.usageTypeOverride) return card.usageTypeOverride;
     if (card.kind === "melee" || card.kind === "shot") return "attack";
     if (card.kind === "movement") return "movement";
     if (card.kind === "defense" || card.id === "tile_stone") return "defense";
@@ -773,6 +952,7 @@
       if (card.canPull) pills.push(`<span class="card-tag-pill tag-pull">PULL</span>`);
       if (card.canPush) pills.push(`<span class="card-tag-pill tag-push">PUSH</span>`);
       if (card.blockVsShot && copyKind !== "melee_only") pills.push(`<span class="card-tag-pill tag-block">BLOCK</span>`);
+      if (card.hasBarrier && copyKind !== "melee_only") pills.push(`<span class="card-tag-pill tag-barrier">BARRIER</span>`);
       if (card.reactionKind === "COUNTER" && card.counterStyle) {
         pills.push(`<span class="card-tag-pill style-${card.counterStyle.toLowerCase()}">COUNTER (${card.counterStyle})</span>`);
       }
@@ -819,6 +999,36 @@
           <span class="card-tag-pill tag-instant">INSTANT</span>
         </div>`;
     }
+    if (card.id === "scout_drone") {
+      return `
+        <div class="card-tags-row">
+          ${classPill}
+          <span class="card-tag-pill tag-airborne">AIRBORNE</span>
+          <span class="card-tag-pill tag-drone">DRONE</span>
+        </div>`;
+    }
+    if (card.kind === "drone_cmd") {
+      return `
+        <div class="card-tags-row">
+          ${classPill}
+          <span class="card-tag-pill tag-drone">DRONE CMD</span>
+        </div>`;
+    }
+    if (card.id === "demon_time") {
+      return `
+        <div class="card-tags-row">
+          ${classPill}
+          <span class="card-tag-pill tag-dodge">DODGE</span>
+        </div>`;
+    }
+    if (card.id === "siege_mode") {
+      return `
+        <div class="card-tags-row">
+          ${classPill}
+          <span class="card-tag-pill tag-barrier">BARRIER</span>
+          <span class="card-tag-pill tag-rooted">ROOTED</span>
+        </div>`;
+    }
     if (card.kind === "object") {
       return `
         <div class="card-tags-row">
@@ -832,6 +1042,7 @@
       <div class="card-tags-row">
         ${classPill}
         <span class="card-tag-pill tag-block">BLOCK</span>
+        ${card.hasBarrier ? `<span class="card-tag-pill tag-barrier">BARRIER</span>` : ""}
       </div>`;
   }
 
@@ -845,7 +1056,11 @@
   }
 
   function getUnitCommands(unit) {
-    return getUnitClass(unit).commands || [];
+    const base = [...(getUnitClass(unit).commands || [])];
+    if (unit && getUnitScoutDrone(unit.id)) {
+      base.push("drone_lock", "drone_reposition", "drone_altitude");
+    }
+    return base;
   }
 
   function isCommandUsed(unit, cardId) {
@@ -920,11 +1135,14 @@
       maxHp,
       mpHalf: 0,
       defenseBuff: 0,
-      defenseBuffType: null, // null | "temp_block" | "barrier"
+      defenseBuffType: null, // null | "temp_block" | "barrier" | "siege_barrier"
+      demonTime: false,      // Demon Time buff active until start of unit's next turn
+      siegeState: null,      // null | "setup" | "active"
       stunned: false,
-      hunted: false,         // Hawk Knife HUNT debuff (1 hunter turn: incoming SHOTs become SMART & HOMING)
+      hunted: false,         // HUNT debuff (incoming SHOTs become SMART & HOMING)
       huntedBy: null,        // unitId of the hunter who applied HUNT
       huntedAppliedTurn: 0,  // turnNumber when HUNT was applied
+      huntedSource: null,    // "knife" | "drone" | null
       lastMoveDir: null,      // { dr, dc } of most recent step into current space (used by Ice Tile slide)
       mblSlowPending: false,
       mblSlowSource: null,    // "Ocean" | "Ice" | null
@@ -1213,12 +1431,16 @@
     quickStepQuickDrawCommandId: null,
     quickStepRecallInfo: null, // { source, discardIdx, qdDeckIdx } when Quick Step is launched via Emergency Recall
     palmApproach: null,        // { sourceInfo, fromLabel, toLabel, distStr } when choosing Lunge vs Pull for Solar Palm
+    actionConfirm: null,       // { kind: "command"|"hand", cardId?, handIdx? } secondary confirmation screen from Actions nametags
     attackTargetChoice: null,  // { cardId, src, enemyInfo, objTargets } disambiguation modal if a single clicked tile has >1 action
     attackTargetSelect: null,  // { cardId, src, usedCopyKind, enemyInfo, objTargets, tiles: Map<key, {row,col,enemy,objs}> } on-board target picker
     pushChoice: null,          // { pushKind: "unit"|"tile_stone", pusherId, targetId, stoneId, options: [{row,col}...] }
     tileStonePlaceActive: false,
     tileStonePlaceSrc: null,   // { kind: "hand"|"quick_draw"|"recall", ... }
-    objects: [],               // Battlefield objects (e.g. Tile Stones: { id, kind, name, ownerId, row, col, hp, maxHp, massive, reinforcedBonus })
+    dronePlaceActive: false,
+    dronePlaceSrc: null,       // { kind: "hand"|"quick_draw"|"recall", ... }
+    droneRepositionActive: false,
+    objects: [],               // Battlefield objects (Tile Stones & Scout Drones)
     objectAnim: null,          // { objId, path, segIdx, progress, speed, onDone }
     objSeq: 0,
     shotBeam: null,            // { _id, fromRow, fromCol, toRow, toCol, color, framesLeft, maxFrames }
@@ -1262,7 +1484,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v97";
+  const BUILD_VERSION = "v99";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
@@ -1511,12 +1733,15 @@
   }
 
   function isMassiveAt(row, col, ignoreId = null) {
-    const o = objectAt(row, col, ignoreId);
-    return isObjectMassive(o);
+    for (let i = 0; i < state.objects.length; i++) {
+      const o = state.objects[i];
+      if (o.id !== ignoreId && o.row === row && o.col === col && isObjectMassive(o)) return true;
+    }
+    return false;
   }
 
   function isEntityHeavy(unit) {
-    return Boolean(unit && getUnitClass(unit).heavy);
+    return Boolean(unit && (getUnitClass(unit).heavy || isEntityRooted(unit)));
   }
 
   function isObjectHeavy(obj) {
@@ -1667,9 +1892,11 @@
 
     if (pa.isShot) {
       if (Math.max(Math.abs(attacker.row - defender.row), Math.abs(attacker.col - defender.col)) <= 1) return [];
+      const maxPullHalf = 4 + siegeRangeBonusHalf(defender);
       state.objects.forEach((stone) => {
+        if (!isStructureObject(stone)) return;
         const distHalf = calcGridDistHalf(defender.row, defender.col, stone.row, stone.col);
-        if (distHalf === 0 || distHalf > 4) return;
+        if (distHalf === 0 || distHalf > maxPullHalf) return;
         if (!hasLineOfSight(defender.row, defender.col, stone.row, stone.col, stone.id)) return;
         const prefR = defender.row + Math.sign(attacker.row - defender.row);
         const prefC = defender.col + Math.sign(attacker.col - defender.col);
@@ -1721,10 +1948,12 @@
       const placeC = defender.col + stepC;
       const bounceR = placeR + stepR;
       const bounceC = placeC + stepC;
+      const maxPullHalf = 4 + siegeRangeBonusHalf(defender);
       state.objects.forEach((stone) => {
+        if (!isStructureObject(stone)) return;
         if (stone.row === placeR && stone.col === placeC) return;
         const distHalf = calcGridDistHalf(defender.row, defender.col, stone.row, stone.col);
-        if (distHalf === 0 || distHalf > 4) return;
+        if (distHalf === 0 || distHalf > maxPullHalf) return;
         if (!hasLineOfSight(defender.row, defender.col, stone.row, stone.col, stone.id)) return;
         const canBounce = bounceR >= 0 && bounceR < GRID_SIZE && bounceC >= 0 && bounceC < GRID_SIZE && !isMassiveAt(bounceR, bounceC, stone.id);
         if (isSolidOpen(placeR, placeC, stone.id) && canBounce) {
@@ -1763,7 +1992,8 @@
   function getTileStonePushOptions(obj, pusher = null) {
     const out = [];
     if (pusher) {
-      // Push range centered on the player (any space within 2px of pusher, excluding stone's current tile and pusher's own tile unless Fog/Cloud)
+      const maxPushHalf = 4 + siegeRangeBonusHalf(pusher);
+      // Push range centered on the player (2px normally, 4px in Siege Mode)
       for (let r = 0; r < GRID_SIZE; r++) {
         for (let c = 0; c < GRID_SIZE; c++) {
           if (r === obj.row && c === obj.col) continue;
@@ -1772,7 +2002,7 @@
             if (pt !== "mist" && pt !== "cloud") continue;
           }
           const d = calcGridDistHalf(pusher.row, pusher.col, r, c);
-          if (d <= 4) out.push({ row: r, col: c });
+          if (d <= maxPushHalf) out.push({ row: r, col: c });
         }
       }
       return out;
@@ -2005,7 +2235,8 @@
       return { canHit: false, isLunge: false, isTeleport: true, costHalf: distHalf, path: null };
     }
     if (card.lungeHalf > 0) {
-      const lunge = findLungePath(attacker, target, card.lungeHalf);
+      const effLungeHalf = card.lungeHalf + siegeRangeBonusHalf(attacker);
+      const lunge = findLungePath(attacker, target, effLungeHalf);
       if (lunge) {
         return { canHit: true, isLunge: true, isTeleport: false, costHalf: lunge.costHalf, path: lunge.path };
       }
@@ -2013,22 +2244,31 @@
     return { canHit: false, isLunge: false, isTeleport: false, costHalf: Infinity, path: null };
   }
 
-  // Melee / Palm reach to a Tile Stone (adjacent, or same-space if INTANGIBLE; or lunge <= lungeHalf)
+  // Melee / Palm reach to a Tile Stone or Low-Hovering Scout Drone (adjacent, or same-space if INTANGIBLE/drone; or lunge <= effLungeHalf)
   function getMeleeStrikeInfoForObject(attacker, obj, card) {
-    const intangible = isObjectIntangible(obj);
+    const isDrone = isScoutDroneObject(obj);
+    if (isDrone && obj.airborne) {
+      return { canHit: false, isLunge: false, isTeleport: false, costHalf: Infinity, path: null };
+    }
+    if (isDrone && card.teleportAnywhere) {
+      const distHalf = calcGridDistHalf(attacker.row, attacker.col, obj.row, obj.col);
+      return { canHit: true, isLunge: false, isTeleport: distHalf > 0, costHalf: distHalf, path: null, standRow: obj.row, standCol: obj.col };
+    }
+    const intangible = isObjectIntangible(obj) || isDrone;
     const dr = Math.abs(attacker.row - obj.row);
     const dc = Math.abs(attacker.col - obj.col);
     if ((intangible && dr === 0 && dc === 0) || Math.max(dr, dc) === 1) {
       return { canHit: true, isLunge: false, costHalf: 0, path: null, standRow: attacker.row, standCol: attacker.col };
     }
     if (card.lungeHalf > 0) {
+      const effLungeHalf = card.lungeHalf + siegeRangeBonusHalf(attacker);
       let best = null;
       for (let r = obj.row - 1; r <= obj.row + 1; r++) {
         for (let c = obj.col - 1; c <= obj.col + 1; c++) {
           if (!intangible && r === obj.row && c === obj.col) continue;
           if (r < 0 || r >= GRID_SIZE || c < 0 || c >= GRID_SIZE) continue;
           if (isMassiveAt(r, c)) continue;
-          const p = findLungePath(attacker, { row: r, col: c }, card.lungeHalf);
+          const p = findLungePath(attacker, { row: r, col: c }, effLungeHalf);
           if (p && (!best || p.costHalf < best.costHalf)) {
             best = { canHit: true, isLunge: p.costHalf > 0, costHalf: p.costHalf, path: p.path, standRow: r, standCol: c };
           }
@@ -2039,10 +2279,12 @@
     return { canHit: false, isLunge: false, costHalf: Infinity, path: null };
   }
 
-  // Solar Palm PULL (Reel) eligibility on a Tile Stone (within 2px, clear LOS; adjacent allowed if user is on Fog/Cloud)
+  // Solar Palm PULL (Reel) eligibility on a Tile Stone (within 2px normally, 4px in Siege Mode; clear LOS)
   function getPalmPullInfoForObject(user, obj) {
+    if (!isStructureObject(obj)) return null;
+    const maxPullHalf = 4 + siegeRangeBonusHalf(user);
     const distHalf = calcGridDistHalf(user.row, user.col, obj.row, obj.col);
-    if (distHalf === 0 || distHalf > 4) return null;
+    if (distHalf === 0 || distHalf > maxPullHalf) return null;
     if (!hasLineOfSight(user.row, user.col, obj.row, obj.col, obj.id)) return null;
     if (Math.max(Math.abs(user.row - obj.row), Math.abs(user.col - obj.col)) <= 1) {
       const userTile = tileAt(user.row, user.col);
@@ -2057,15 +2299,31 @@
     return { distHalf, landRow: landR, landCol: landC, dr: -stepR, dc: -stepC };
   }
 
-  // Enumerate all Tile Stone targets valid for a given attack card from `user`
+  // Enumerate all Tile Stone & enemy Scout Drone targets valid for a given attack card from `user`
   function getAttackableObjectsForCard(user, card, copyKind = null) {
     if (!state.objects.length || !card) return [];
-    // PHASING attacks pass straight through structures like a ghost to hit HP directly!
-    if (card.phasing) return [];
     const isMeleeOnly = copyKind === "melee_only";
     const isShotOnly = copyKind === "shot_only";
     const out = [];
     state.objects.forEach((obj) => {
+      if (isScoutDroneObject(obj)) {
+        // Only enemy Scout Drones can be attacked!
+        if (obj.ownerId === user.id) return;
+        const shotBypassCover = Boolean(obj.airborne || card.smartShot || card.ignoresExistingCover || card.phasing);
+        const losOk = shotBypassCover || hasLineOfSight(user.row, user.col, obj.row, obj.col, obj.id);
+        if (card.kind === "shot" || isShotOnly) {
+          if (losOk) out.push({ obj, asShot: true, strike: null, pullInfo: null, intangible: false, isDrone: true });
+        } else if (card.kind === "melee") {
+          const strike = obj.airborne ? { canHit: false, isLunge: false, costHalf: Infinity, path: null } : getMeleeStrikeInfoForObject(user, obj, card);
+          const asThrow = !isMeleeOnly && !strike.canHit && Boolean(card.throwable) && losOk;
+          if (strike.canHit || asThrow) {
+            out.push({ obj, asShot: asThrow, strike, pullInfo: null, intangible: false, isDrone: true });
+          }
+        }
+        return;
+      }
+      // PHASING attacks pass straight through structures like a ghost to hit HP directly!
+      if (card.phasing) return;
       const intangible = isObjectIntangible(obj);
       // INTANGIBLE Structures cannot be hit/blocked by normal attacks — only Solar Palm can PUSH/PULL them!
       if (intangible && card.id !== "solar_palm") return;
@@ -2086,7 +2344,7 @@
   }
 
   function refreshReachable() {
-    if (!state.busy && !state.winnerId && !state.pendingAttack && !state.quickStepActive && !state.tileStonePlaceActive && !state.attackTargetSelect && !state.pushChoice && !isAdminBoardMode() && isMyTurn() && areOnlineClassesReady()) {
+    if (!state.busy && !state.winnerId && !state.pendingAttack && !state.quickStepActive && !state.tileStonePlaceActive && !state.dronePlaceActive && !state.droneRepositionActive && !state.attackTargetSelect && !state.pushChoice && !isAdminBoardMode() && isMyTurn() && areOnlineClassesReady()) {
       state.reachable = computeReachable(state.activeSide);
     } else {
       state.reachable = new Map();
@@ -4082,12 +4340,67 @@
     return tileStoneFaceCache[key];
   }
 
+  function bakeScoutDroneSprite(isP2) {
+    const S = 24;
+    const c = makeCanvas(S, S);
+    const ctx = c.getContext("2d");
+    ctx.imageSmoothingEnabled = false;
+    const bodyDark = "#141923";
+    const bodyMid = "#2b3648";
+    const bodyHi = "#53657f";
+    const wingCol = "#1f2937";
+    const rimCol = isP2 ? "#f43f5e" : "#38bdf8";
+    const rimHi = isP2 ? "#fda4af" : "#bae6fd";
+    const lensGlow = isP2 ? "#ff2d55" : "#22d3ee";
+
+    const px = (x, y, w, h, col) => { ctx.fillStyle = col; ctx.fillRect(x, y, w, h); };
+    // Twin side rotor blades (top)
+    px(1, 5, 6, 1, "#94a3b8");
+    px(17, 5, 6, 1, "#94a3b8");
+    px(3, 6, 2, 2, "#475569");
+    px(19, 6, 2, 2, "#475569");
+    // Rotor thruster pods
+    px(2, 8, 4, 5, bodyDark);
+    px(3, 9, 2, 3, wingCol);
+    px(3, 12, 2, 1, rimCol);
+    px(18, 8, 4, 5, bodyDark);
+    px(19, 9, 2, 3, wingCol);
+    px(19, 12, 2, 1, rimCol);
+    // Struts connecting pods to central hull
+    px(6, 9, 2, 3, bodyDark);
+    px(6, 10, 2, 1, bodyHi);
+    px(16, 9, 2, 3, bodyDark);
+    px(16, 10, 2, 1, bodyHi);
+    // Central armored chassis (hex-like stealth hull)
+    px(8, 6, 8, 10, bodyDark);
+    px(7, 7, 10, 8, bodyDark);
+    px(8, 7, 8, 8, bodyMid);
+    px(9, 7, 6, 2, bodyHi);
+    // Team accent trim stripes
+    px(8, 8, 1, 5, rimCol);
+    px(15, 8, 1, 5, rimCol);
+    // Top sensor antenna
+    px(11, 3, 2, 3, bodyDark);
+    px(11, 3, 2, 1, rimHi);
+    // Central optical scanner lens
+    px(10, 9, 4, 4, "#060b14");
+    px(10, 10, 4, 2, lensGlow);
+    px(11, 10, 2, 1, "#ffffff");
+    // Bottom landing / scanner skids
+    px(9, 16, 2, 2, bodyDark);
+    px(13, 16, 2, 2, bodyDark);
+    px(11, 16, 2, 1, rimCol);
+    return c;
+  }
+
   const ZERO_IDX = { lava: 0, coal: 0, circuit: 0, magnet: 0, ocean: 0, mist: 0, fan: 0, dark: 0, cloud: 0, sand: 0, earth: 0 };
 
   const sprites = {
     boardFrames: { 5: bakeBoardFrame(5) },
     concrete: bakeConcreteTile(),
     tileStone: null,
+    droneP1: bakeScoutDroneSprite(false),
+    droneP2: bakeScoutDroneSprite(true),
     cracked: bakeCrackedTile(false),
     crackedCrumbling: bakeCrackedTile(true),
     voidTile: bakeVoidTile(),
@@ -4445,6 +4758,7 @@
     markMatchStarted();
     const mover = state.units[state.activeSide];
     breakTempBlockIfAny(mover, "moved");
+    cancelSiegeModeOnMove(mover, "moved");
     const fromLabel = coordLabel(mover.row, mover.col);
     const toLabel = coordLabel(row, col);
     mover.mpHalf -= entry.costHalf;
@@ -4453,6 +4767,7 @@
     animateUnitAlongPath(mover.id, entry.path, 0.11, () => {
       pushLog(`${mover.name} moved ${fromLabel} → ${toLabel} (${formatMp(entry.costHalf)} MP).`);
       state.inspectedTile = { row, col };
+      syncDroneHuntLocks();
       refreshReachable();
       syncUI();
     });
@@ -4522,6 +4837,9 @@
     state.quickStepRecallInfo = null;
     state.tileStonePlaceActive = false;
     state.tileStonePlaceSrc = null;
+    state.dronePlaceActive = false;
+    state.dronePlaceSrc = null;
+    state.droneRepositionActive = false;
     state.attackTargetChoice = null;
     state.touchPendingMove = null;
     state.touchEntityTooltipId = null;
@@ -4538,16 +4856,30 @@
         endingUnit.mblPenalty = 0;
         endingUnit.mblPenaltySource = null;
 
-        // Expire HUNT debuffs once the hunter finishes their 1 follow-up turn
+        // Expire non-Drone HUNT debuffs once the hunter finishes their 1 follow-up turn
         ["p1", "p2"].forEach((uid) => {
           const u = state.units[uid];
-          if (u && u.hunted && u.huntedBy === endingId && state.turnNumber > (u.huntedAppliedTurn || 0)) {
+          if (u && u.hunted && u.huntedSource !== "drone" && u.huntedBy === endingId && state.turnNumber > (u.huntedAppliedTurn || 0)) {
             u.hunted = false;
             u.huntedBy = null;
             u.huntedAppliedTurn = 0;
+            u.huntedSource = null;
             pushLog(`HUNT wore off on ${u.name}.`);
           }
         });
+
+        // Low-Hovering Scout Drone end-of-turn Void Space check (Airborne drones are immune to all tile effects!)
+        const endDrone = getUnitScoutDrone(endingId);
+        if (endDrone && !endDrone.airborne && tileAt(endDrone.row, endDrone.col) === "void") {
+          endDrone.hp = Math.max(0, endDrone.hp - 50);
+          if (endDrone.hp <= 0) {
+            clearDroneHuntLock(endDrone, "drone destroyed by Void");
+            state.objects = state.objects.filter((o) => o.id !== endDrone.id);
+            pushLog(`${endDrone.name} hovered low over a Void Space and was destroyed by the Abyss!`);
+          } else {
+            pushLog(`${endDrone.name} hovered low over a Void Space — took 50 Abyss DMG (${endDrone.hp}/${endDrone.maxHp} HP)!`);
+          }
+        }
 
         // Apply end-of-turn tile effect on the space the ending unit finishes on
         const endTile = tileAt(endingUnit.row, endingUnit.col);
@@ -4623,6 +4955,40 @@
         pruneExpiredCommands(state.units.p1);
         pruneExpiredCommands(state.units.p2);
         const nextUnit = state.units[nextId];
+        // Demon Time expires at the start of the buffed player's next turn
+        if (nextUnit.demonTime) {
+          nextUnit.demonTime = false;
+          pushLog(`Demon Time wore off on ${nextUnit.name}.`);
+        }
+        // Siege Mode: activates at start of next turn (+25 HP Barrier, or +75 HP initial on Reinforced Tile!), then refreshes to 25 HP each turn while rooted!
+        if (nextUnit.siegeState === "setup") {
+          nextUnit.siegeState = "active";
+          const onReinf = isOnTileType(nextUnit, "metal");
+          const initBarrier = onReinf ? 75 : 25;
+          if (initBarrier > effectiveDefenseBuff(nextUnit)) {
+            setUnitDefenseBuff(nextUnit, initBarrier, "siege_barrier");
+          }
+          state.hitFx = { row: nextUnit.row, col: nextUnit.col, text: "SIEGE MODE!", fxType: "block", framesLeft: 46, maxFrames: 46 };
+          pushLog(`${nextUnit.name}'s SIEGE MODE activated! (+${initBarrier} HP Barrier${onReinf ? " · +50 Reinforced!" : ""} · ROOTED · +2px non-SHOT range!)`);
+        } else if (nextUnit.siegeState === "active") {
+          if (effectiveDefenseBuff(nextUnit) < 25) {
+            setUnitDefenseBuff(nextUnit, 25, "siege_barrier");
+            pushLog(`${nextUnit.name}'s Siege Mode refreshed its 25 HP Barrier!`);
+          }
+        }
+        // Low-Hovering Scout Drone start-of-turn Lava burn (Airborne drones are immune!)
+        const nextDrone = getUnitScoutDrone(nextId);
+        if (nextDrone && !nextDrone.airborne && tileAt(nextDrone.row, nextDrone.col) === "lava") {
+          nextDrone.hp = Math.max(0, nextDrone.hp - 30);
+          if (nextDrone.hp <= 0) {
+            clearDroneHuntLock(nextDrone, "drone burned by Lava");
+            state.objects = state.objects.filter((o) => o.id !== nextDrone.id);
+            pushLog(`${nextDrone.name} hovered low over Lava and was destroyed!`);
+          } else {
+            pushLog(`${nextDrone.name} hovered low over Lava — took 30 burn DMG (${nextDrone.hp}/${nextDrone.maxHp} HP)!`);
+          }
+        }
+        syncDroneHuntLocks();
         // Temp Block stays active while holding defensive stance (vanishes on move or attack instead of on turn start)
         // Activate Ocean Space / Ice Tile MBL -1 penalty on turn start
         const standingCold = isOnTileType(nextUnit, "ocean") || isOnTileType(nextUnit, "ice");
@@ -4875,12 +5241,22 @@
     return out;
   }
 
-  function offerSolarPalmPush(pusherId, targetId, card = null) {
+  function offerSolarPalmPush(pusherId, targetId, card = null, fromSiege = false) {
+    const pusher = state.units[pusherId];
     const targetUnit = state.units[targetId];
     if (!targetUnit || targetUnit.hp <= 0) return;
-    const forced = Boolean(card && card.forcedPush);
-    const distHalf = (card && card.pushDistHalf) || 4;
-    const options = forced
+    if (isEntityRooted(targetUnit)) {
+      pushLog(`${targetUnit.name} is ROOTED (Siege Mode) — immune to ${card ? card.name : "Solar Palm"} PUSH!`);
+      refreshReachable();
+      syncUI();
+      return;
+    }
+    const siegeActive = Boolean(fromSiege || (pusher && pusher.siegeState === "active"));
+    // Siege Mode bonus: Vulcan Sledge gains the option to skip its forced push, and all pushes gain +2px range!
+    const forced = Boolean(card && card.forcedPush && !siegeActive);
+    const baseDistHalf = (card && card.pushDistHalf) || 4;
+    const distHalf = baseDistHalf + (siegeActive ? 4 : 0);
+    const options = (card && card.forcedPush)
       ? getForcedPushTilesForTarget(targetUnit, distHalf)
       : getPushTilesForTarget(targetUnit, distHalf);
     if (options.length === 0) return;
@@ -5203,6 +5579,7 @@
     state.touchPendingMove = null;
     if (pc.pushKind === "teleport_return") {
       breakTempBlockIfAny(pusher, "teleported back");
+      cancelSiegeModeOnMove(pusher, "teleported back");
       const fromLabel = coordLabel(pusher.row, pusher.col);
       const toLabel = coordLabel(row, col);
       pusher.row = row;
@@ -5212,18 +5589,21 @@
       pushLog(`${pusher.name} teleported back ${fromLabel} → ${toLabel} with ${pc.cardName || "Shadow Scythe"}!`);
       state.inspectedTile = { row, col };
       triggerCrumbleAt(row, col);
+      syncDroneHuntLocks();
       refreshReachable();
       syncUI();
       return;
     }
     if (pc.pushKind === "jump_out") {
       breakTempBlockIfAny(pusher, "jumped out");
+      cancelSiegeModeOnMove(pusher, "jumped out");
       const fromLabel = coordLabel(pusher.row, pusher.col);
       const toLabel = coordLabel(row, col);
       animateUnitAlongPath(pusher.id, [{ row: pusher.row, col: pusher.col }, { row, col }], 0.16, () => {
         state.hitFx = { row, col, text: "JUMP OUT!", fxType: "dodge", framesLeft: 40, maxFrames: 40 };
         pushLog(`${pusher.name} jumped out ${fromLabel} → ${toLabel} with ${pc.cardName || "Solar Fangs"}!`);
         state.inspectedTile = { row, col };
+        syncDroneHuntLocks();
         refreshReachable();
         syncUI();
       });
@@ -5266,6 +5646,204 @@
     } else {
       pushLog(`${pusher.name} chose not to push ${targetName}.`);
     }
+    refreshReachable();
+    syncUI();
+  }
+
+  function startScoutDronePlacement(src) {
+    const activeUnit = state.units[state.activeSide];
+    if (getScoutDronePlacementTiles(activeUnit).length === 0) return;
+    closeCardModal();
+    state.dronePlaceActive = true;
+    state.dronePlaceSrc = src;
+    state.droneRepositionActive = false;
+    refreshReachable();
+    syncUI();
+  }
+
+  function executeScoutDronePlace(row, col) {
+    if (!isMyTurn() || !state.dronePlaceActive) return;
+    const activeUnit = state.units[state.activeSide];
+    const valid = getScoutDronePlacementTiles(activeUnit).some((t) => t.row === row && t.col === col);
+    if (!valid) {
+      state.dronePlaceActive = false;
+      state.dronePlaceSrc = null;
+      refreshReachable();
+      syncUI();
+      return;
+    }
+    const src = state.dronePlaceSrc;
+    if (isGuest()) {
+      sendGuestAction("PLACE_SCOUT_DRONE", { row, col, src });
+      state.dronePlaceActive = false;
+      state.dronePlaceSrc = null;
+      refreshReachable();
+      syncUI();
+      return;
+    }
+    markMatchStarted();
+    consumeAttackCardSource(activeUnit, src);
+    state.dronePlaceActive = false;
+    state.dronePlaceSrc = null;
+
+    const drone = {
+      id: `obj_${++state.objSeq}`,
+      kind: "scout_drone",
+      name: `${activeUnit.name}'s Scout Drone`,
+      ownerId: activeUnit.id,
+      row,
+      col,
+      hp: 120,
+      maxHp: 120,
+      massive: false,
+      airborne: false,       // Starts in Low-Hovering state so player can deploy behind cover!
+      lockedTargetId: null
+    };
+    state.objects.push(drone);
+    state.hitFx = { row, col, text: "DRONE 120HP", fxType: "dodge", framesLeft: 44, maxFrames: 44 };
+    const via = formatAttackSourcePrefix(src);
+    pushLog(`${activeUnit.name} ${via}deployed a Scout Drone at ${coordLabel(row, col)} (120 HP · Low Hover — 3 Drone Commands added)!`);
+    state.inspectedTile = { row, col };
+    refreshReachable();
+    syncUI();
+  }
+
+  function executeDroneLockCommand() {
+    if (state.busy || state.winnerId || state.pendingAttack || state.pushChoice || !isMyTurn()) return;
+    const activeUnit = state.units[state.activeSide];
+    const drone = getUnitScoutDrone(activeUnit.id);
+    if (!drone || isCommandUsed(activeUnit, "drone_lock")) return;
+    const targetId = opponentIdOf(activeUnit.id);
+    const target = state.units[targetId];
+    if (!target || !isDroneLockTargetInRange(drone, target)) return;
+    if (isGuest()) {
+      closeCardModal();
+      sendGuestAction("PLAY_COMMAND", { cardId: "drone_lock" });
+      return;
+    }
+    markMatchStarted();
+    markCommandUsed(activeUnit, "drone_lock");
+    closeCardModal();
+    if (drone.lockedTargetId && drone.lockedTargetId !== targetId) {
+      clearDroneHuntLock(drone, "swapped target");
+    }
+    drone.lockedTargetId = targetId;
+    target.hunted = true;
+    target.huntedBy = activeUnit.id;
+    target.huntedAppliedTurn = state.turnNumber;
+    target.huntedSource = "drone";
+    state.hitFx = { row: target.row, col: target.col, text: "LOCKED! HUNT", fxType: "attack", framesLeft: 46, maxFrames: 46 };
+    pushLog(`${drone.name} locked onto ${target.name} (${drone.airborne ? "AIRBORNE" : "3px Low-Hover"}) — ${target.name} is HUNTED (incoming SHOTs become SMART & HOMING)!`);
+    refreshReachable();
+    syncUI();
+  }
+
+  function startDroneRepositionCommand() {
+    if (state.busy || state.winnerId || state.pendingAttack || state.pushChoice || !isMyTurn()) return;
+    const activeUnit = state.units[state.activeSide];
+    const drone = getUnitScoutDrone(activeUnit.id);
+    if (!drone || isCommandUsed(activeUnit, "drone_reposition")) return;
+    if (getScoutDroneRepositionTiles(drone).length === 0) return;
+    closeCardModal();
+    state.droneRepositionActive = true;
+    refreshReachable();
+    syncUI();
+  }
+
+  function executeDroneReposition(row, col) {
+    if (!isMyTurn() || !state.droneRepositionActive) return;
+    const activeUnit = state.units[state.activeSide];
+    const drone = getUnitScoutDrone(activeUnit.id);
+    const valid = drone && getScoutDroneRepositionTiles(drone).some((t) => t.row === row && t.col === col);
+    if (!valid) {
+      state.droneRepositionActive = false;
+      refreshReachable();
+      syncUI();
+      return;
+    }
+    if (isGuest()) {
+      sendGuestAction("DRONE_REPOSITION", { row, col });
+      state.droneRepositionActive = false;
+      refreshReachable();
+      syncUI();
+      return;
+    }
+    markMatchStarted();
+    markCommandUsed(activeUnit, "drone_reposition");
+    state.droneRepositionActive = false;
+    const fromLbl = coordLabel(drone.row, drone.col);
+    const toLbl = coordLabel(row, col);
+    animateObjectAlongPath(drone.id, [{ row: drone.row, col: drone.col }, { row, col }], 0.18, () => {
+      pushLog(`${drone.name} repositioned ${fromLbl} → ${toLbl} (${drone.airborne ? "Airborne" : "Low Hover"}).`);
+      state.inspectedTile = { row, col };
+      syncDroneHuntLocks();
+      refreshReachable();
+      syncUI();
+    });
+  }
+
+  function executeDroneAltitudeCommand() {
+    if (state.busy || state.winnerId || state.pendingAttack || state.pushChoice || !isMyTurn()) return;
+    const activeUnit = state.units[state.activeSide];
+    const drone = getUnitScoutDrone(activeUnit.id);
+    if (!drone || isCommandUsed(activeUnit, "drone_altitude")) return;
+    // Prevent lowering directly into a Massive Tile Stone on the same square
+    if (drone.airborne && isMassiveAt(drone.row, drone.col, drone.id)) return;
+    if (isGuest()) {
+      closeCardModal();
+      sendGuestAction("PLAY_COMMAND", { cardId: "drone_altitude" });
+      return;
+    }
+    markMatchStarted();
+    markCommandUsed(activeUnit, "drone_altitude");
+    closeCardModal();
+    drone.airborne = !drone.airborne;
+    if (drone.airborne) {
+      state.hitFx = { row: drone.row, col: drone.col, text: "AIRBORNE!", fxType: "dodge", framesLeft: 44, maxFrames: 44 };
+      pushLog(`${drone.name} took to the skies! (AIRBORNE: SHOT-only · Tile-immune · Full-map Lock Target)`);
+    } else {
+      state.hitFx = { row: drone.row, col: drone.col, text: "HOVER LOW", fxType: "block", framesLeft: 44, maxFrames: 44 };
+      pushLog(`${drone.name} lowered to Hover Low! (Loses AIRBORNE · Can use cover & tile effects · 3px scan radius)`);
+      syncDroneHuntLocks();
+    }
+    refreshReachable();
+    syncUI();
+  }
+
+  function executeDefenseOrBuffAction(activeUnit, card, viaLabel, vanishSuffix) {
+    closeCardModal();
+    if (card.buffKind === "demon_time") {
+      activeUnit.demonTime = true;
+      state.hasBracedThisTurn = true;
+      state.hitFx = { row: activeUnit.row, col: activeUnit.col, text: "DEMON TIME!", fxType: "abyss", framesLeft: 48, maxFrames: 48 };
+      pushLog(`${activeUnit.name} ${viaLabel}activated DEMON TIME${vanishSuffix} — Ultra Instinct DODGE active until start of next turn (Actions locked; download if needed, then End Turn).`);
+      refreshReachable();
+      syncUI();
+      return;
+    }
+    if (card.buffKind === "siege_mode") {
+      activeUnit.siegeState = "setup";
+      state.hitFx = { row: activeUnit.row, col: activeUnit.col, text: "SIEGE SETUP!", fxType: "block", framesLeft: 48, maxFrames: 48 };
+      pushLog(`${activeUnit.name} ${viaLabel}began setting up SIEGE MODE${vanishSuffix} — activates at start of next turn (voluntary movement cancels setup!).`);
+      refreshReachable();
+      syncUI();
+      return;
+    }
+    const buffVal = calcBlockPower(card, activeUnit);
+    setUnitDefenseBuff(activeUnit, buffVal, card.tempBlock ? "temp_block" : "barrier");
+    const effBuff = effectiveDefenseBuff(activeUnit);
+    state.hitFx = {
+      row: activeUnit.row,
+      col: activeUnit.col,
+      text: card.tempBlock ? `TEMP +${effBuff}` : `DEF +${effBuff}`,
+      fxType: "block",
+      framesLeft: 44,
+      maxFrames: 44
+    };
+    const reinfNote = isOnTileType(activeUnit, "metal") ? " (+50 Reinforced!)" : "";
+    const tempNote = card.tempBlock ? " Temp Block (vanishes on move/attack)" : " DEF Buff";
+    pushLog(`${activeUnit.name} ${viaLabel}activated ${card.name} (+${effBuff}${tempNote}${reinfNote}${vanishSuffix}) — Actions locked for this turn (download cards if needed, then End Turn).`);
+    state.hasBracedThisTurn = true;
     refreshReachable();
     syncUI();
   }
@@ -5355,8 +5933,14 @@
       return getDiscardCardGroups(unit, (cid) => !isRetrievalCard(cid)).length > 0;
     }
     if (card.kind === "movement") return getCardinalNeighbors(unit.row, unit.col).length > 0;
-    if (card.kind === "object") return getTileStonePlacementTiles(unit).length > 0;
-    if (card.kind === "defense") return !state.hasAttackedThisTurn;
+    if (card.kind === "object") {
+      if (card.objectKind === "scout_drone") return getScoutDronePlacementTiles(unit).length > 0;
+      return getTileStonePlacementTiles(unit).length > 0;
+    }
+    if (card.kind === "defense") {
+      if (card.buffKind === "siege_mode") return !unit.siegeState;
+      return !state.hasAttackedThisTurn;
+    }
     if (card.kind === "shot") {
       const target = state.units[opponentIdOf(unit.id)];
       return getEnemyAttackInfo(unit, target, card).canHit || getAttackableObjectsForCard(unit, card).length > 0;
@@ -5427,8 +6011,9 @@
     if (asShot) {
       return { canHit: losClear, asShot: true, strike, losBlocked: !losClear, canPullEnemy: false, pullOnly: false };
     }
-    if (!strike.canHit && card.canPull && card.pullRangeHalf > 0) {
-      const pullPath = findLungePath(attacker, target, card.pullRangeHalf);
+    if (!strike.canHit && card.canPull && card.pullRangeHalf > 0 && !isEntityRooted(target)) {
+      const effPullHalf = card.pullRangeHalf + siegeRangeBonusHalf(attacker);
+      const pullPath = findLungePath(attacker, target, effPullHalf);
       if (pullPath) {
         if (!losClear) {
           return { canHit: false, asShot: false, strike, losBlocked: true, canPullEnemy: false, pullOnly: true };
@@ -5437,7 +6022,7 @@
         return { canHit: true, asShot: false, strike, losBlocked: false, canPullEnemy: true, pullOnly: true };
       }
     }
-    const canPullEnemy = Boolean(card.canPull && strike.canHit && strike.isLunge && losClear);
+    const canPullEnemy = Boolean(card.canPull && !isEntityRooted(target) && strike.canHit && strike.isLunge && losClear);
     return { canHit: strike.canHit, asShot: false, strike, losBlocked: false, canPullEnemy, pullOnly: false };
   }
 
@@ -5502,7 +6087,7 @@
       return;
     }
 
-    // Standard Melee / Shot attack against a Tile Stone (deals damage, no reaction!)
+    // Standard Melee / Shot attack against a Tile Stone or enemy Scout Drone!
     const isMeleeOnly = usedCopyKind === "melee_only";
     const isShotOnly = usedCopyKind === "shot_only";
     const strike = (card.kind === "melee" && !isShotOnly)
@@ -5517,6 +6102,84 @@
     }
     const fangsNote = gainedFangsCopy ? ` Gained a ${copyKindLabel(gainedFangsCopy)} copy of ${card.name} in Hand!` : "";
     const dmg = calcCardDamage(card, activeUnit, asShot);
+
+    if (isScoutDroneObject(obj)) {
+      const resolveDroneStrike = () => {
+        const lbl = coordLabel(obj.row, obj.col);
+        // Incoming SHOTs trigger Scout Drone auto-dodge (uses owner's MBL stat; +2 if Low Hovering on Fog Space; HOMING auto-fails dodge!)
+        if (asShot) {
+          const owner = state.units[obj.ownerId];
+          const atkStatVal = effectiveStat(activeUnit, card.statKey);
+          const defStatVal = owner ? effectiveStat(owner, "mbl") : 3;
+          const fogBonus = (!obj.airborne && tileAt(obj.row, obj.col) === "mist") ? 2 : 0;
+          const rangePen = getShotRangePenalty(card, activeUnit, obj, true);
+          const prb = Math.max(-4, Math.min(4, (defStatVal - atkStatVal) + fogBonus + rangePen.defBonus));
+          const rule = PRB_CHART[String(prb)];
+          const isHoming = Boolean(card.homing);
+          let dodged = false;
+          const rollVals = [];
+          if (isHoming) {
+            const rolled = 1 + Math.floor(Math.random() * 8);
+            rollVals.push(rolled);
+            dodged = false;
+          } else {
+            let rerolls = 0;
+            while (true) {
+              const rolled = 1 + Math.floor(Math.random() * 8);
+              rollVals.push(rolled);
+              if (rolled >= rule.safeMin) { dodged = true; break; }
+              if (rule.reroll !== null && rolled === rule.reroll && rerolls < 3) { rerolls++; continue; }
+              dodged = false; break;
+            }
+          }
+          const rollStr = rollVals.join("→");
+          const prbStr = isHoming ? "PRB=???" : formatPrb(prb);
+          if (dodged) {
+            state.hitFx = { row: obj.row, col: obj.col, text: "DRONE DODGED!", fxType: "dodge", framesLeft: 46, maxFrames: 46 };
+            pushLog(`${activeUnit.name} ${via}shot ${card.name} at ${obj.name} (${lbl}) — Drone auto-dodged (${prbStr}, d8: ${rollStr})!${fangsNote}`);
+            refreshReachable();
+            syncUI();
+            return;
+          }
+          pushLog(`${obj.name} auto-dodge failed (${prbStr}, d8: ${rollStr}${isHoming ? " · HOMING!" : ""}).`);
+        }
+
+        obj.hp = Math.max(0, obj.hp - dmg);
+        if (obj.hp <= 0) {
+          clearDroneHuntLock(obj, "drone destroyed");
+          state.objects = state.objects.filter((o) => o.id !== obj.id);
+          state.hitFx = { row: obj.row, col: obj.col, text: "DRONE DOWN!", fxType: "attack", framesLeft: 48, maxFrames: 48 };
+          pushLog(`${activeUnit.name} ${via}destroyed ${obj.name} at ${lbl} with ${card.name} (${dmg} DMG)!${fangsNote}`);
+        } else {
+          state.hitFx = { row: obj.row, col: obj.col, text: `-${dmg} HP`, fxType: "attack", framesLeft: 44, maxFrames: 44 };
+          pushLog(`${activeUnit.name} ${via}hit ${obj.name} at ${lbl} with ${card.name} for ${dmg} DMG (${obj.hp}/${obj.maxHp} HP left).${fangsNote}`);
+        }
+        refreshReachable();
+        syncUI();
+      };
+
+      if (asShot) {
+        const shotColor = card.id === "solar_arrow" ? "#fde047" : card.id === "solar_magnum" ? "#fb923c" : card.id === "vulcan_buster" ? "#c084fc" : card.id === "hawk_tracer" ? "#38bdf8" : card.id === "shadow_star" ? "#f43f5e" : "#67e8f9";
+        fireShotBeam(activeUnit, obj, shotColor);
+        resolveDroneStrike();
+      } else if (strike.canHit && strike.isTeleport) {
+        cancelSiegeModeOnMove(activeUnit, "teleported");
+        activeUnit.row = obj.row;
+        activeUnit.col = obj.col;
+        activeUnit.lastMoveDir = null;
+        syncDroneHuntLocks();
+        resolveDroneStrike();
+      } else if (strike.canHit && strike.isLunge && strike.path) {
+        cancelSiegeModeOnMove(activeUnit, "lunged");
+        animateUnitAlongPath(activeUnit.id, strike.path, 0.22, () => {
+          syncDroneHuntLocks();
+          resolveDroneStrike();
+        });
+      } else {
+        resolveDroneStrike();
+      }
+      return;
+    }
 
     const dealToStone = () => {
       obj.hp = Math.max(0, obj.hp - dmg);
@@ -5538,7 +6201,11 @@
       fireShotBeam(activeUnit, obj, shotColor);
       dealToStone();
     } else if (strike.canHit && strike.isLunge && strike.path) {
-      animateUnitAlongPath(activeUnit.id, strike.path, 0.22, dealToStone);
+      cancelSiegeModeOnMove(activeUnit, "lunged");
+      animateUnitAlongPath(activeUnit.id, strike.path, 0.22, () => {
+        syncDroneHuntLocks();
+        dealToStone();
+      });
     } else {
       dealToStone();
     }
@@ -5623,9 +6290,11 @@
       const fromLabel = coordLabel(activeUnit.row, activeUnit.col);
       const toLabel = coordLabel(targetUnit.row, targetUnit.col);
       const pxDist = formatMp(strike.costHalf);
+      cancelSiegeModeOnMove(activeUnit, "teleported");
       activeUnit.row = targetUnit.row;
       activeUnit.col = targetUnit.col;
       activeUnit.lastMoveDir = null;
+      syncDroneHuntLocks();
       state.hitFx = { row: targetUnit.row, col: targetUnit.col, text: "TELEPORT!", fxType: "abyss", framesLeft: 40, maxFrames: 40 };
       pushLog(`${activeUnit.name} ${via}teleported ${fromLabel} → ${toLabel} (${pxDist}px, 0 MP) with ${card.name}${vanishNote}!${barrierNote}${fangsNote}`);
       state.inspectedTile = { row: targetUnit.row, col: targetUnit.col };
@@ -5652,16 +6321,20 @@
       const fromLabel = coordLabel(activeUnit.row, activeUnit.col);
       const toLabel = coordLabel(targetUnit.row, targetUnit.col);
       const pxDist = formatMp(strike.costHalf);
+      const wasInSiege = activeUnit.siegeState === "active";
+      cancelSiegeModeOnMove(activeUnit, "lunged");
       animateUnitAlongPath(activeUnit.id, strike.path, 0.22, () => {
         pushLog(`${activeUnit.name} ${via}lunged ${fromLabel} → ${toLabel} (${pxDist}px, 0 MP) with ${card.name}${vanishNote}!${barrierNote}${fangsNote}`);
         state.inspectedTile = { row: targetUnit.row, col: targetUnit.col };
-        openReactionPrompt(state.activeSide, targetId, cardId, { isShot: false, isLunge: true, lungedFrom, lungePath });
+        syncDroneHuntLocks();
+        openReactionPrompt(state.activeSide, targetId, cardId, { isShot: false, isLunge: true, lungedFrom, lungePath, fromSiege: wasInSiege });
       });
     } else {
+      const wasInSiege = activeUnit.siegeState === "active";
       if (via || usedCopyKind || gainedFangsCopy || barrierNote) {
         pushLog(`${activeUnit.name} ${via}attacked with ${card.name}${vanishNote}!${barrierNote}${fangsNote}`);
       }
-      openReactionPrompt(state.activeSide, targetId, cardId, { isShot: false });
+      openReactionPrompt(state.activeSide, targetId, cardId, { isShot: false, fromSiege: wasInSiege });
     }
   }
 
@@ -5870,8 +6543,15 @@
       return;
     }
 
+    if (card.kind === "drone_cmd") {
+      if (card.id === "drone_lock") { executeDroneLockCommand(); return; }
+      if (card.id === "drone_reposition") { startDroneRepositionCommand(); return; }
+      if (card.id === "drone_altitude") { executeDroneAltitudeCommand(); return; }
+      return;
+    }
+
     if (card.kind === "defense") {
-      if (state.hasAttackedThisTurn) return;
+      if (card.buffKind === "siege_mode" ? Boolean(activeUnit.siegeState) : state.hasAttackedThisTurn) return;
       if (isGuest()) {
         closeCardModal();
         sendGuestAction("PLAY_COMMAND", { cardId });
@@ -5879,24 +6559,7 @@
       }
       markMatchStarted();
       markCommandUsed(activeUnit, cardId);
-      const buffVal = calcBlockPower(card, activeUnit);
-      setUnitDefenseBuff(activeUnit, buffVal, card.tempBlock ? "temp_block" : "barrier");
-      const effBuff = effectiveDefenseBuff(activeUnit);
-      closeCardModal();
-      state.hitFx = {
-        row: activeUnit.row,
-        col: activeUnit.col,
-        text: card.tempBlock ? `TEMP +${effBuff}` : `DEF +${effBuff}`,
-        fxType: "block",
-        framesLeft: 44,
-        maxFrames: 44
-      };
-      const reinfNote = isOnTileType(activeUnit, "metal") ? " (+50 Reinforced!)" : "";
-      const tempNote = card.tempBlock ? " Temp Block (vanishes on move/attack)" : " DEF Buff";
-      pushLog(`${activeUnit.name} used Command: ${card.name} (+${effBuff}${tempNote}${reinfNote}) — Actions locked for this turn (download cards if needed, then End Turn).`);
-      state.hasBracedThisTurn = true;
-      refreshReachable();
-      syncUI();
+      executeDefenseOrBuffAction(activeUnit, card, "used Command to ", "");
       return;
     }
 
@@ -5962,7 +6625,7 @@
     }
 
     if (card.kind === "defense") {
-      if (state.hasAttackedThisTurn) return;
+      if (card.buffKind === "siege_mode" ? Boolean(activeUnit.siegeState) : state.hasAttackedThisTurn) return;
       if (isGuest()) {
         closeCardModal();
         sendGuestAction("PLAY_HAND", { handIndex });
@@ -5970,30 +6633,17 @@
       }
       markMatchStarted();
       discardFromHand(activeUnit, handIndex);
-      const buffVal = calcBlockPower(card, activeUnit);
-      setUnitDefenseBuff(activeUnit, buffVal, card.tempBlock ? "temp_block" : "barrier");
-      const effBuff = effectiveDefenseBuff(activeUnit);
-      closeCardModal();
-      state.hitFx = {
-        row: activeUnit.row,
-        col: activeUnit.col,
-        text: card.tempBlock ? `TEMP +${effBuff}` : `DEF +${effBuff}`,
-        fxType: "block",
-        framesLeft: 44,
-        maxFrames: 44
-      };
-      const reinfNote = isOnTileType(activeUnit, "metal") ? " (+50 Reinforced!)" : "";
-      const vanNote = copyKind ? `${copyKindLabel(copyKind)} Copy vanished` : "discarded";
-      const tempNote = card.tempBlock ? " Temp Block (vanishes on move/attack)" : " DEF Buff";
-      pushLog(`${activeUnit.name} activated ${card.name} (+${effBuff}${tempNote}${reinfNote}, ${vanNote}) — Actions locked for this turn (download cards if needed, then End Turn).`);
-      state.hasBracedThisTurn = true;
-      refreshReachable();
-      syncUI();
+      const vanNote = copyKind ? ` (${copyKindLabel(copyKind)} Copy vanished)` : "";
+      executeDefenseOrBuffAction(activeUnit, card, "", vanNote);
       return;
     }
 
     if (card.kind === "object") {
-      startTileStonePlacement({ kind: "hand", handIndex });
+      if (card.objectKind === "scout_drone") {
+        startScoutDronePlacement({ kind: "hand", handIndex });
+      } else {
+        startTileStonePlacement({ kind: "hand", handIndex });
+      }
       return;
     }
 
@@ -6084,7 +6734,7 @@
     }
 
     if (card.kind === "defense") {
-      if (state.hasAttackedThisTurn) return;
+      if (card.buffKind === "siege_mode" ? Boolean(activeUnit.siegeState) : state.hasAttackedThisTurn) return;
       if (isGuest()) {
         sendGuestAction("RECALL_PLAY", { source: src, discardIdx });
         closeCardModal();
@@ -6093,34 +6743,21 @@
       markMatchStarted();
       recycleDiscardIndex(activeUnit, discardIdx);
       consumeRetrievalSource(activeUnit, src);
-      const buffVal = calcBlockPower(card, activeUnit);
-      setUnitDefenseBuff(activeUnit, buffVal, card.tempBlock ? "temp_block" : "barrier");
-      const effBuff = effectiveDefenseBuff(activeUnit);
-      closeCardModal();
-      state.hitFx = {
-        row: activeUnit.row,
-        col: activeUnit.col,
-        text: card.tempBlock ? `TEMP +${effBuff}` : `DEF +${effBuff}`,
-        fxType: "block",
-        framesLeft: 44,
-        maxFrames: 44
-      };
-      const reinfNote = isOnTileType(activeUnit, "metal") ? " (+50 Reinforced!)" : "";
-      const tempNote = card.tempBlock ? " Temp Block (vanishes on move/attack)" : " DEF Buff";
       const viaStr = src.mode === "command"
-        ? "Command: Emergency Recall"
+        ? "used Command: Emergency Recall to "
         : src.mode === "quick_draw"
-          ? (src.qdCommandId ? "Command: Quick Draw → Emergency Recall" : "Quick Draw → Emergency Recall")
-          : "Emergency Recall";
-      pushLog(`${activeUnit.name} used ${viaStr} to recall ${card.name} (+${effBuff}${tempNote}${reinfNote}) — Actions locked for this turn (download cards if needed, then End Turn).`);
-      state.hasBracedThisTurn = true;
-      refreshReachable();
-      syncUI();
+          ? (src.qdCommandId ? "used Command: Quick Draw → Emergency Recall to " : "used Quick Draw → Emergency Recall to ")
+          : "used Emergency Recall to ";
+      executeDefenseOrBuffAction(activeUnit, card, viaStr, "");
       return;
     }
 
     if (card.kind === "object") {
-      startTileStonePlacement({ kind: "recall", discardIdx, retrievalSource: src });
+      if (card.objectKind === "scout_drone") {
+        startScoutDronePlacement({ kind: "recall", discardIdx, retrievalSource: src });
+      } else {
+        startTileStonePlacement({ kind: "recall", discardIdx, retrievalSource: src });
+      }
       return;
     }
 
@@ -6184,7 +6821,7 @@
     }
 
     if (card.kind === "defense") {
-      if (state.hasAttackedThisTurn) return;
+      if (card.buffKind === "siege_mode" ? Boolean(activeUnit.siegeState) : state.hasAttackedThisTurn) return;
       if (isGuest()) {
         sendGuestAction("QUICK_DRAW_PLAY", { qdHandIdx, qdCommandId, fromRecall, deckIndex });
         closeCardModal();
@@ -6202,30 +6839,17 @@
         discardFromHand(activeUnit, qdHandIdx);
         discardFromDeck(activeUnit, deckIndex);
       }
-      const buffVal = calcBlockPower(card, activeUnit);
-      setUnitDefenseBuff(activeUnit, buffVal, card.tempBlock ? "temp_block" : "barrier");
-      const effBuff = effectiveDefenseBuff(activeUnit);
-      closeCardModal();
-      state.hitFx = {
-        row: activeUnit.row,
-        col: activeUnit.col,
-        text: card.tempBlock ? `TEMP +${effBuff}` : `DEF +${effBuff}`,
-        fxType: "block",
-        framesLeft: 44,
-        maxFrames: 44
-      };
-      const reinfNote = isOnTileType(activeUnit, "metal") ? " (+50 Reinforced!)" : "";
-      const tempNote = card.tempBlock ? " Temp Block (vanishes on move/attack)" : " DEF Buff";
-      const viaStr = qdCommandId ? "Command: Quick Draw" : fromRecall ? "Emergency Recall → Quick Draw" : "Quick Draw";
-      pushLog(`${activeUnit.name} used ${viaStr} to activate ${card.name} from Deck (+${effBuff}${tempNote}${reinfNote}) — Actions locked for this turn (download cards if needed, then End Turn).`);
-      state.hasBracedThisTurn = true;
-      refreshReachable();
-      syncUI();
+      const viaStr = qdCommandId ? "used Command: Quick Draw to " : fromRecall ? "used Emergency Recall → Quick Draw to " : "used Quick Draw to ";
+      executeDefenseOrBuffAction(activeUnit, card, viaStr, " from Deck");
       return;
     }
 
     if (card.kind === "object") {
-      startTileStonePlacement({ kind: "quick_draw", qdHandIdx, qdCommandId, fromRecall, deckIndex });
+      if (card.objectKind === "scout_drone") {
+        startScoutDronePlacement({ kind: "quick_draw", qdHandIdx, qdCommandId, fromRecall, deckIndex });
+      } else {
+        startTileStonePlacement({ kind: "quick_draw", qdHandIdx, qdCommandId, fromRecall, deckIndex });
+      }
       return;
     }
 
@@ -6321,6 +6945,7 @@
     }
 
     animateUnitAlongPath(activeUnit.id, [{ row: activeUnit.row, col: activeUnit.col }, { row, col }], 0.16, () => {
+      cancelSiegeModeOnMove(activeUnit, "used Quick Step");
       const fogNote = gainedIllusory ? " Fog Space created an Illusory Copy in Hand!" : "";
       const vanNote = usedCopyKind ? `${copyKindLabel(usedCopyKind)} Copy vanished` : "discarded";
       pushLog(
@@ -6336,6 +6961,7 @@
         state.hitFx = { row, col, text: "ILLUSORY!", fxType: "dodge", framesLeft: 42, maxFrames: 42 };
       }
       state.inspectedTile = { row, col };
+      syncDroneHuntLocks();
       refreshReachable();
       syncUI();
     });
@@ -6349,6 +6975,7 @@
       atkCardId,
       isShot: !!opts.isShot,
       isLunge: !!opts.isLunge,
+      fromSiege: !!opts.fromSiege,
       isStoneSlam: !!opts.isStoneSlam,
       slamDmg: Number.isFinite(opts.slamDmg) ? opts.slamDmg : null,
       slamStoneId: opts.slamStoneId || null,
@@ -6527,6 +7154,7 @@
     const atkCard = BATTLE_CARDS[pa.atkCardId];
     const isShot = !!pa.isShot;
     const isLunge = !!pa.isLunge;
+    const fromSiege = !!pa.fromSiege;
     const teleportedFrom = pa.teleportedFrom ? { ...pa.teleportedFrom } : null;
     const savedPa = pa.isStoneSlam ? { ...pa } : null;
     closeReactionOverlay();
@@ -6534,7 +7162,7 @@
       finalizeTileStoneSlam(savedPa, "hit");
       return;
     }
-    applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom });
+    applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom, fromSiege });
   }
 
   function formatIncomingBannerHtml(attacker, defender, atkCard, isShot) {
@@ -6894,7 +7522,10 @@
           cardExtraCls += " card-dodge";
           const fogNote = !calc.prbMode && calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
           const rngNote = !calc.prbMode && calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
-          detailLine = `${prbRuleText(calc.prb, calc)}<br/>MBL · Evade &amp; move 1 cardinal${fogNote}${rngNote}`;
+          const dodgeDesc = defCard.stationaryDodge
+            ? `MBL · Stationary DODGE (grants Demon Time until next turn on success!)`
+            : `MBL · Evade &amp; move 1 cardinal`;
+          detailLine = `${prbRuleText(calc.prb, calc)}<br/>${dodgeDesc}${fogNote}${rngNote}`;
           ctaText = cmdUsed ? cmdCtaUsed : `▶ DODGE (${spendLbl})`;
         } else if (effReactKind === "BLOCK") {
           if (defCard.id === "tile_stone") {
@@ -7152,21 +7783,27 @@
     const skipBtn = document.createElement("button");
     skipBtn.type = "button";
     const effDef = effectiveDefenseBuff(defender);
-    if (effDef > 0 && !atkCard.phasing) {
+    if (defender.demonTime && !isOnTileType(defender, "void")) {
+      const dtCalc = computeReactionPrb(attacker, atkCard, defender, BATTLE_CARDS.demon_time, isShot);
+      skipBtn.className = "take-hit-btn demon-time";
+      skipBtn.textContent = `⚡ DODGE WITH DEMON TIME (${formatPrb(dtCalc.prb, dtCalc)} · Free Ultra Instinct)`;
+      skipBtn.addEventListener("click", () => startReactionClash("demon_time", null, { kind: "demon_time_buff" }));
+    } else if (effDef > 0 && !atkCard.phasing) {
       const remChip = (atkCard.shatterBarrierFullDmg && atkDmg > effDef) ? atkDmg : Math.max(0, atkDmg - effDef);
       skipBtn.className = "take-hit-btn braced";
       skipBtn.textContent = (atkCard.shatterBarrierFullDmg && atkDmg > effDef)
         ? `Take Hit (${atkCard.name} shatters ${effDef} DEF → -${atkDmg} HP!)`
         : remChip > 0
-          ? `Guard with Brace Buff (${effDef} DEF → -${remChip} chip)`
-          : `Guard with Brace Buff (${effDef} DEF → 0 DMG!)`;
+          ? `Guard with Barrier (${effDef} DEF → -${remChip} chip)`
+          : `Guard with Barrier (${effDef} DEF → 0 DMG!)`;
+      skipBtn.addEventListener("click", resolveReactionSkip);
     } else {
       skipBtn.className = "take-hit-btn";
       skipBtn.textContent = (effDef > 0 && atkCard.phasing)
         ? `Take Hit (-${atkDmg} HP, PHASING ignores Barrier!)`
         : `Take Hit (-${atkDmg} HP, No Reaction)`;
+      skipBtn.addEventListener("click", resolveReactionSkip);
     }
-    skipBtn.addEventListener("click", resolveReactionSkip);
     foot.appendChild(skipBtn);
     body.appendChild(foot);
   }
@@ -7311,7 +7948,10 @@
           cardExtraCls = " card-dodge";
           const fogNote = !calc.prbMode && calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
           const rngNote = !calc.prbMode && calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
-          detailLine = `${prbRuleText(calc.prb, calc)}<br/>MBL · Evade &amp; move 1 cardinal${fogNote}${rngNote}`;
+          const dodgeDesc = defCard.stationaryDodge
+            ? `MBL · Stationary DODGE (grants Demon Time until next turn on success!)`
+            : `MBL · Evade &amp; move 1 cardinal`;
+          detailLine = `${prbRuleText(calc.prb, calc)}<br/>${dodgeDesc}${fogNote}${rngNote}`;
           ctaText = "▶ DODGE (QUICK DRAW)";
         } else if (effReactKind === "BLOCK") {
           if (defCard.id === "tile_stone") {
@@ -7539,7 +8179,10 @@
           cardExtraCls = " card-dodge";
           const fogNote = !calc.prbMode && calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
           const rngNote = !calc.prbMode && calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
-          detailLine = `${prbRuleText(calc.prb, calc)}<br/>MBL · Evade &amp; move 1 cardinal${fogNote}${rngNote}`;
+          const dodgeDesc = defCard.stationaryDodge
+            ? `MBL · Stationary DODGE (grants Demon Time until next turn on success!)`
+            : `MBL · Evade &amp; move 1 cardinal`;
+          detailLine = `${prbRuleText(calc.prb, calc)}<br/>${dodgeDesc}${fogNote}${rngNote}`;
           ctaText = "▶ DODGE (RECALL)";
         } else if (effReactKind === "BLOCK") {
           if (defCard.id === "tile_stone") {
@@ -7763,7 +8406,9 @@
     };
 
     // Used reaction card (and sacrificed Quick Draw / Emergency Recall) go to Discard Pile (Commands mark 1/turn & never discard; temp copies vanish!)
-    if (srcKind === "command") {
+    if (srcKind === "demon_time_buff") {
+      pushLog(`${defender.name} triggered Demon Time (Ultra Instinct DODGE)!`);
+    } else if (srcKind === "command") {
       if (keepDeflectCard) {
         pushLog(`${defender.name} used Command: ${defCard.name} to Deflect — not consumed!`);
       } else {
@@ -7899,9 +8544,11 @@
     const toLabel = coordLabel(row, col);
     closeReactionOverlay();
     breakTempBlockIfAny(defender, "dodged with Quick Step");
+    cancelSiegeModeOnMove(defender, "dodged with Quick Step");
     pushLog(`Quick Step (${formatPrb(calc.prb)}, d8: ${rollSummary}) DODGED! ${defender.name} stepped ${fromLabel} → ${toLabel}.`);
     state.hitFx = { row: defender.row, col: defender.col, text: "DODGED!", fxType: "dodge", framesLeft: 44, maxFrames: 44 };
     animateUnitAlongPath(defender.id, [{ row: defender.row, col: defender.col }, { row, col }], 0.16, () => {
+      syncDroneHuntLocks();
       if (savedPa) {
         finalizeTileStoneSlam(savedPa, "dodge");
         return;
@@ -7923,6 +8570,7 @@
     const atkCard = BATTLE_CARDS[pa.atkCardId];
     const isShot = !!pa.isShot;
     const isLunge = !!pa.isLunge;
+    const fromSiege = !!pa.fromSiege;
     const isStoneSlam = !!pa.isStoneSlam;
     const teleportedFrom = pa.teleportedFrom ? { ...pa.teleportedFrom } : null;
     const savedSlamPa = isStoneSlam ? { ...pa } : null;
@@ -7946,7 +8594,7 @@
           const placeLbl = coordLabel(savedPalmBlockPlan.placeRow, savedPalmBlockPlan.placeCol);
           animateObjectAlongPath(stone.id, [{ row: stone.row, col: stone.col }, { row: savedPalmBlockPlan.placeRow, col: savedPalmBlockPlan.placeCol }], 0.2, () => {
             pushLog(`Solar Palm PULL (PRB=???, d8: ${rollSummary}) moved Tile Stone ${oldLbl} → ${placeLbl} — but ${atkCard.name} (PHASING) passed right through it!`);
-            applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom });
+            applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom, fromSiege });
           });
           return;
         }
@@ -7982,7 +8630,7 @@
         }
         pushLog(`${defCard.name} (PRB=???, d8: ${rollSummary}) raised a ${blk} HP ${defCard.tempBlock ? "Temp Block" : "barrier"} — but ${atkCard.name} (PHASING) passed straight through it!`);
       }
-      applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom });
+      applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom, fromSiege });
       return;
     }
 
@@ -8123,8 +8771,19 @@
       return;
     }
     if (succeeded && effReactKind === "DODGE") {
-      pushLog(`Quick Step (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) DODGED!`);
-      state.hitFx = { row: defender.row, col: defender.col, text: "DODGED!", fxType: "dodge", framesLeft: 44, maxFrames: 44 };
+      if (defCard.stationaryDodge) {
+        const justUnlocked = !defender.demonTime;
+        defender.demonTime = true;
+        pushLog(
+          justUnlocked
+            ? `Demon Time (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) DODGED! ${defender.name} unlocked DEMON TIME until start of next turn (stayed at ${coordLabel(defender.row, defender.col)})!`
+            : `Demon Time (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) DODGED! ${defender.name} evaded cleanly in place!`
+        );
+        state.hitFx = { row: defender.row, col: defender.col, text: justUnlocked ? "DEMON TIME!" : "DODGED!", fxType: "abyss", framesLeft: 46, maxFrames: 46 };
+      } else {
+        pushLog(`Quick Step (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) DODGED!`);
+        state.hitFx = { row: defender.row, col: defender.col, text: "DODGED!", fxType: "dodge", framesLeft: 44, maxFrames: 44 };
+      }
       if (savedSlamPa) {
         finalizeTileStoneSlam(savedSlamPa, "dodge", { skipStoneAdvance: true });
         return;
@@ -8159,7 +8818,7 @@
       finalizeTileStoneSlam(savedSlamPa, "hit");
       return;
     }
-    applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom });
+    applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom, fromSiege });
   }
 
   function playSyncedClashAnimation(pa) {
@@ -8311,7 +8970,7 @@
       const atkSourceName = pa.isStoneSlam ? "Pushed Tile Stone" : atkCard.name;
       actEl.innerHTML = "";
 
-      if (succeeded && effReactKind === "DODGE") {
+      if (succeeded && effReactKind === "DODGE" && !defCard.stationaryDodge) {
         const neighbors = getCardinalNeighbors(defender.row, defender.col);
         outEl.className = "clash-outcome success";
         if (neighbors.length > 0) {
@@ -8420,7 +9079,11 @@
         }
       } else if (succeeded && effReactKind === "DODGE") {
         outEl.className = "clash-outcome success";
-        outEl.textContent = `DODGE SUCCESS! ${defender.name} avoids all damage!`;
+        outEl.textContent = defCard.stationaryDodge
+          ? (!defender.demonTime
+              ? `DEMON TIME DODGE SUCCESS! ${defender.name} evades in place & unlocks DEMON TIME until start of next turn!`
+              : `DEMON TIME DODGE SUCCESS! ${defender.name} avoids all damage in place!`)
+          : `DODGE SUCCESS! ${defender.name} avoids all damage!`;
       } else if (!succeeded && effReactKind === "COUNTER" && defCard.counterStyle === "CRUSH") {
         const defDmg = calcCardDamage(defCard, defender, false);
         outEl.className = "clash-outcome failed";
@@ -8551,12 +9214,13 @@
       victim.hunted = true;
       victim.huntedBy = dealer.id;
       victim.huntedAppliedTurn = state.turnNumber;
+      victim.huntedSource = "knife";
       pushLog(`${victim.name} is now HUNTED by ${dealer.name} for 1 turn — all SHOT attacks against them become SMART & HOMING!`);
     }
 
-    // Solar Palm (optional 2px) / Vulcan Sledge (forced 3px or edge) PUSH on hit!
+    // Solar Palm (optional 2px) / Vulcan Sledge (forced 3px or edge; skippable & +2px in Siege Mode!) PUSH on hit!
     if (card.canPush && !(opts && opts.skipPush)) {
-      offerSolarPalmPush(dealer.id, victim.id, card);
+      offerSolarPalmPush(dealer.id, victim.id, card, Boolean(opts && opts.fromSiege));
       return;
     }
 
@@ -8620,10 +9284,14 @@
     state.quickStepRecallInfo = null;
     state.tileStonePlaceActive = false;
     state.tileStonePlaceSrc = null;
+    state.dronePlaceActive = false;
+    state.dronePlaceSrc = null;
+    state.droneRepositionActive = false;
     state.quickDrawHandIndex = null;
     state.quickDrawCommandId = null;
     state.quickDrawFromRecall = null;
     state.palmApproach = null;
+    state.actionConfirm = null;
     state.attackTargetChoice = null;
     state.attackTargetSelect = null;
     state.retrievalSource = null;
@@ -8648,6 +9316,7 @@
     state.quickDrawCommandId = null;
     state.quickDrawFromRecall = null;
     state.palmApproach = null;
+    state.actionConfirm = null;
     state.attackTargetChoice = null;
     state.attackTargetSelect = null;
     state.retrievalSource = null;
@@ -8656,6 +9325,307 @@
     hideModalCardInspect();
     deckOverlayEl.classList.remove("open");
     deckOverlayEl.setAttribute("aria-hidden", "true");
+  }
+
+  function buildActionCardDetails(user, target, card, opts = {}) {
+    const isCmd = Boolean(opts.isCommand);
+    const copyKind = opts.copyKind || null;
+    const canAct = Boolean(opts.canAct);
+    const canQuickStep = getCardinalNeighbors(user.row, user.col).length > 0;
+    const used = isCmd && isCommandUsed(user, card.id);
+    const cdLbl = isCmd ? commandCooldownLabel(user, card.id) : null;
+    const ctaUsed = cdLbl === "USED LAST TURN" ? "Cooldown (Used Last Turn)" : "Used This Turn";
+    const isPractice = !isCmd && copyKind === "practice";
+    const spendWord = isCmd ? "COMMAND" : copyKind ? "VANISHES" : "DISCARDS";
+
+    const cmdPillRow = isCmd
+      ? `<div class="card-tags-row"><span class="card-tag-pill ${used ? "tag-command-used" : "tag-command"}">${used ? cdLbl : "COMMAND"}</span></div>`
+      : (copyKind ? `<div class="card-tags-row">${copyTagPillHtml(copyKind)}</div>` : "");
+    const usedCls = isCmd
+      ? (" card-command" + (used ? " card-command-used" : ""))
+      : (copyKind ? ` card-${copyKind}` : "");
+
+    let displayName = card.name;
+    let cardCls = usedCls;
+    let statLine = "";
+    let statCls = "";
+    let ctaLabel = "";
+    let ctaColor = "";
+    let playable = true;
+    let statusNote = isCmd
+      ? "Permanent Command · Locks next turn on use · Never discarded."
+      : copyKind
+        ? `${copyKindLabel(copyKind)} temporary copy · Vanishes on use.`
+        : "Card in Hand · Sent to Discard Pile after use.";
+
+    if (card.kind === "melee") {
+      const isMeleeOnly = !isCmd && copyKind === "melee_only";
+      const isShotOnly = !isCmd && copyKind === "shot_only";
+      const enemyInfo = getEnemyAttackInfo(user, target, card, copyKind);
+      const objTargets = getAttackableObjectsForCard(user, card, copyKind);
+      const strike = enemyInfo.strike;
+      const asThrow = enemyInfo.asShot;
+      const anyTarget = enemyInfo.canHit || objTargets.length > 0;
+      const dmg = calcCardDamage(card, user, isCmd ? (asThrow && !(!enemyInfo.canHit && objTargets.length > 0 && !objTargets[0].asShot)) : asThrow);
+      const distHalf = calcGridDistHalf(user.row, user.col, target.row, target.col);
+      cardCls = (asThrow ? " card-shot" : "") + usedCls;
+      playable = !used && !isPractice && anyTarget;
+      statCls = asThrow ? "shot" : "";
+      statLine = asThrow
+        ? `${dmg} ${card.statLabel}-based SHOT DMG`
+        : `${dmg} ${card.statLabel}-based DMG`;
+      if (used) {
+        ctaLabel = ctaUsed;
+      } else if (isPractice) {
+        ctaLabel = "Reaction Only (Vanishes on Use)";
+      } else if (!anyTarget) {
+        const effLunge = (card.lungeHalf || 0) + siegeRangeBonusHalf(user);
+        const effPull = (card.pullRangeHalf || 0) + siegeRangeBonusHalf(user);
+        ctaLabel = enemyInfo.losBlocked
+          ? "Blocked by Tile Stone (LOS)"
+          : card.teleportByMp
+            ? `Out of Teleport Range (>${formatMp(user.mpHalf)}px)`
+            : card.pullRangeHalf
+              ? `Out of Pull Range (>${formatMp(effPull)}px)`
+              : `Out of Range (>${formatMp(effLunge)}px)`;
+      } else if (!enemyInfo.canHit && objTargets.length > 0) {
+        ctaLabel = card.id === "solar_palm"
+          ? `▶ PUSH / PULL TILE STONE (${isCmd ? "CMD" : spendWord})`
+          : `▶ TARGET TILE STONE (${isCmd ? "CMD" : spendWord})`;
+      } else if (isShotOnly) {
+        ctaLabel = `▶ THROW SHOT (${formatMp(distHalf)}px · VANISHES)`;
+      } else if (asThrow) {
+        ctaLabel = `▶ THROW SHOT (${spendWord})`;
+      } else if (strike.isTeleport) {
+        ctaLabel = `▶ TELEPORT ${formatMp(strike.costHalf)}px (0 MP${isCmd ? " · CMD" : ""})`;
+      } else if (strike.isPullOnly) {
+        ctaLabel = `▶ PULL / REEL ${formatMp(strike.costHalf)}px (${isCmd ? "CMD" : spendWord})`;
+      } else if (strike.isLunge) {
+        ctaLabel = (card.canPull && enemyInfo.canPullEnemy)
+          ? `▶ LUNGE / PULL ${formatMp(strike.costHalf)}px`
+          : `▶ LUNGE ${formatMp(strike.costHalf)}px (${isCmd ? "COMMAND" : isMeleeOnly ? "VANISHES" : "0 MP"})`;
+      } else {
+        ctaLabel = `▶ ATTACK (${spendWord})`;
+      }
+    } else if (card.kind === "shot") {
+      const enemyInfo = getEnemyAttackInfo(user, target, card, copyKind);
+      const objTargets = getAttackableObjectsForCard(user, card, copyKind);
+      const anyTarget = enemyInfo.canHit || objTargets.length > 0;
+      const dmg = calcCardDamage(card, user, true);
+      const distHalf = calcGridDistHalf(user.row, user.col, target.row, target.col);
+      const rangePen = getShotRangePenalty(card, user, target, true);
+      const penTag = rangePen.defBonus > 0 ? " (-2 PRB)" : "";
+      cardCls = " card-shot" + usedCls;
+      playable = !used && !isPractice && anyTarget;
+      statCls = "shot";
+      statLine = `${dmg} ${card.statLabel}-based DMG`;
+      ctaColor = "#fed7aa";
+      ctaLabel = used
+        ? ctaUsed
+        : isPractice
+          ? "Reaction Only"
+          : !anyTarget
+            ? "Blocked by Tile Stone (LOS)"
+            : (!enemyInfo.canHit && objTargets.length > 0)
+              ? `▶ SHOOT TILE STONE${isCmd ? " (CMD)" : ""}`
+              : `▶ FIRE SHOT (${formatMp(distHalf)}px${penTag}${isCmd ? " · CMD" : ""})`;
+    } else if (card.kind === "object" && card.objectKind === "scout_drone") {
+      const hasDrone = Boolean(getUnitScoutDrone(user.id));
+      const canPlace = !hasDrone && getScoutDronePlacementTiles(user).length > 0;
+      cardCls = " card-object" + usedCls;
+      playable = !used && !isPractice && canPlace;
+      statCls = "object";
+      statLine = "120 HP · LOW HOVER DEPLOY";
+      ctaColor = "#bfdbfe";
+      ctaLabel = used
+        ? ctaUsed
+        : hasDrone
+          ? "Drone Already Active (Max 1)"
+          : canPlace
+            ? `▶ DEPLOY ADJACENT (${spendWord})`
+            : "No Open Adjacent Space";
+    } else if (card.kind === "object") {
+      const canPlace = getTileStonePlacementTiles(user).length > 0;
+      const stoneHp = calcTileStoneHp(user, false);
+      const onMetal = isOnTileType(user, "metal");
+      cardCls = " card-object" + usedCls;
+      playable = !used && !isPractice && canPlace;
+      statCls = "object";
+      statLine = `${stoneHp} STR-based HP${onMetal ? " (+100)" : ""}`;
+      ctaColor = "#cbd5e1";
+      ctaLabel = used
+        ? ctaUsed
+        : canPlace
+          ? `▶ PLACE ADJACENT (${spendWord})`
+          : "No Open Adjacent Space";
+    } else if (card.kind === "movement") {
+      cardCls = " card-dodge" + usedCls;
+      playable = !used && !isPractice && canQuickStep;
+      statCls = "dodge";
+      statLine = "0 MP STEP";
+      ctaColor = "#a5f3fc";
+      ctaLabel = used
+        ? ctaUsed
+        : isPractice
+          ? "Reaction Only"
+          : canQuickStep
+            ? `▶ MOVE FREE (${spendWord})`
+            : "No Open Space";
+    } else if (card.kind === "utility") {
+      const deckAvail = getDeckCardGroups(user, (cid) => cid !== "quick_draw");
+      const totalInDeck = deckAvail.reduce((sum, g) => sum + g.count, 0);
+      cardCls = " card-utility" + usedCls;
+      playable = !used && !isPractice && totalInDeck > 0;
+      statCls = "utility";
+      statLine = "PLAY FROM DECK";
+      ctaColor = "#e9d5ff";
+      ctaLabel = used
+        ? ctaUsed
+        : totalInDeck > 0
+          ? `▶ CHOOSE FROM DECK${isCmd ? " (CMD)" : ""}`
+          : "Deck Empty";
+    } else if (card.id === "card_return") {
+      const eligCount = getEligibleReturnDiscardIndices(user).length;
+      const retAmt = Math.min(2, eligCount);
+      cardCls = " card-retrieval" + usedCls;
+      playable = !used && !isPractice && eligCount > 0;
+      statCls = "retrieval";
+      statLine = "RETURN 2 CARDS";
+      ctaColor = "#99f6e4";
+      ctaLabel = used
+        ? ctaUsed
+        : eligCount > 0
+          ? `▶ PICK ${retAmt} FROM DISCARD${isCmd ? " (CMD)" : ""}`
+          : "No Eligible Discards";
+    } else if (card.id === "emergency_recall") {
+      const discGrps = getDiscardCardGroups(user, (cid) => !isRetrievalCard(cid));
+      const totalElig = discGrps.reduce((sum, g) => sum + g.count, 0);
+      cardCls = " card-retrieval" + usedCls;
+      playable = !used && !isPractice && totalElig > 0;
+      statCls = "retrieval";
+      statLine = "PLAY FROM DISCARD";
+      ctaColor = "#99f6e4";
+      ctaLabel = used
+        ? ctaUsed
+        : totalElig > 0
+          ? `▶ CHOOSE FROM DISCARD${isCmd ? " (CMD)" : ""}`
+          : "No Eligible Discards";
+    } else if (card.kind === "drone_cmd") {
+      const drone = getUnitScoutDrone(user.id);
+      cardCls = " card-utility" + usedCls;
+      if (card.id === "drone_lock") {
+        const inRange = Boolean(drone && isDroneLockTargetInRange(drone, target));
+        const alreadyLocked = Boolean(drone && drone.lockedTargetId === target.id && target.hunted && target.huntedSource === "drone");
+        playable = !used && Boolean(drone) && inRange;
+        displayName = "Lock Target";
+        statCls = "utility";
+        statLine = drone && drone.airborne ? "FULL FIELD (AIRBORNE)" : "3px SCAN (LOW HOVER)";
+        ctaColor = "#bfdbfe";
+        ctaLabel = used
+          ? ctaUsed
+          : !inRange
+            ? "Target > 3px (Take to Skies!)"
+            : alreadyLocked
+              ? "▶ REFRESH HUNT LOCK"
+              : `▶ LOCK ${target.name.toUpperCase()} (HUNT)`;
+      } else if (card.id === "drone_reposition") {
+        const moveOpts = drone ? getScoutDroneRepositionTiles(drone) : [];
+        playable = !used && Boolean(drone) && moveOpts.length > 0;
+        displayName = "Reposition";
+        statCls = "dodge";
+        statLine = "UP TO 2px MOVE";
+        ctaColor = "#a5f3fc";
+        ctaLabel = used ? ctaUsed : moveOpts.length > 0 ? "▶ MOVE DRONE (2px)" : "No Open Space";
+      } else {
+        const isAir = Boolean(drone && drone.airborne);
+        const blockedBelow = isAir && drone && isMassiveAt(drone.row, drone.col, drone.id);
+        playable = !used && Boolean(drone) && !blockedBelow;
+        displayName = isAir ? "Hover Low" : "Take to the Skies";
+        statCls = "object";
+        statLine = isAir ? "DROP TO LOW HOVER" : "ASCEND TO AIRBORNE";
+        ctaColor = "#e2e8f0";
+        ctaLabel = used
+          ? ctaUsed
+          : blockedBelow
+            ? "Blocked by Tile Stone Below!"
+            : isAir
+              ? "▶ LOWER TO LOW HOVER"
+              : "▶ TAKE TO THE SKIES";
+      }
+    } else if (card.buffKind === "demon_time") {
+      playable = !used && !isPractice && !state.hasAttackedThisTurn;
+      cardCls = " card-dodge" + usedCls;
+      statCls = "dodge";
+      statLine = "ULTRA INSTINCT DODGE";
+      ctaColor = playable ? "#f0abfc" : "#94a3b8";
+      ctaLabel = used
+        ? ctaUsed
+        : isPractice
+          ? "Reaction Only"
+          : playable
+            ? `▶ ACTIVATE (${copyKind ? "VANISHES · LOCKS ACTIONS" : "LOCKS ACTIONS"})`
+            : "Locked (Attacked)";
+    } else if (card.buffKind === "siege_mode") {
+      const alreadySiege = Boolean(user.siegeState);
+      playable = !used && !isPractice && !alreadySiege;
+      cardCls = " card-block" + usedCls;
+      statCls = "block";
+      statLine = "25 HP/t · ROOTED · +2px RANGE";
+      ctaColor = playable ? "#d8b4fe" : "#94a3b8";
+      ctaLabel = used
+        ? ctaUsed
+        : alreadySiege
+          ? (user.siegeState === "setup" ? "Setting Up (Next Turn)" : "Siege Mode Active")
+          : `▶ BEGIN SETUP (${spendWord})`;
+    } else {
+      const blk = calcBlockPower(card, user);
+      playable = !used && !isPractice && !state.hasAttackedThisTurn;
+      cardCls = " card-block" + usedCls;
+      statCls = "block";
+      statLine = `+${blk} STR-based DEF${isOnTileType(user, "metal") ? " (+50)" : ""}`;
+      ctaColor = playable ? "#e2e8f0" : "#94a3b8";
+      ctaLabel = used
+        ? ctaUsed
+        : isPractice
+          ? "Reaction Only"
+          : playable
+            ? `▶ BRACE (${isCmd ? "COMMAND · LOCKS ACTIONS" : copyKind ? "VANISHES · LOCKS ACTIONS" : "LOCKS ACTIONS"})`
+            : "Locked (Attacked)";
+    }
+
+    if (!canAct) {
+      playable = false;
+      statusNote = "Opponent's turn — inspecting card details (actions unlock on your turn).";
+    } else if (!playable) {
+      statusNote = ctaLabel;
+    }
+
+    let chipText = "";
+    let chipCls = "";
+    if (isCmd) {
+      chipText = used ? (cdLbl === "USED LAST TURN" ? "CD" : "USED") : "CMD";
+      chipCls = used ? "used" : "cmd";
+    } else if (copyKind) {
+      chipText = copyKind === "shot_only" ? "SHOT" : copyKind === "melee_only" ? "MELEE" : copyKind === "practice" ? "PRAC" : copyKind === "illusory" ? "ILLUS" : "TEST";
+      chipCls = "copy";
+    }
+
+    return {
+      displayName,
+      cardCls,
+      tagsHtml: cardTagsHtml(card, copyKind),
+      badgeHtml: cmdPillRow,
+      statLine,
+      statCls,
+      flavor: card.flavor || "",
+      ctaLabel: canAct ? ctaLabel : "Opponent's Turn (Inspecting)",
+      ctaColor,
+      playable,
+      used,
+      statusNote,
+      chipText,
+      chipCls
+    };
   }
 
   function buildCardInfoParts(cardId, user) {
@@ -8684,11 +9654,23 @@
     } else if (card.id === "emergency_recall") {
       powerText = "PLAY FROM DISCARD";
       powerCls = "retrieval";
+    } else if (card.kind === "object" && card.objectKind === "scout_drone") {
+      powerText = "120 HP · AIRBORNE DRONE (MAX 1)";
+      powerCls = "object";
     } else if (card.kind === "object") {
       const hpVal = calcTileStoneHp(user, false);
       const reinf = isOnTileType(user, "metal") ? " (+100)" : "";
       powerText = `${hpVal} STR-based HP${reinf}`;
       powerCls = "object";
+    } else if (card.buffKind === "demon_time") {
+      powerText = "ULTRA INSTINCT DODGE";
+      powerCls = "dodge";
+    } else if (card.buffKind === "siege_mode") {
+      powerText = "25 HP/t BARRIER · ROOTED · +2px RANGE";
+      powerCls = "block";
+    } else if (card.kind === "drone_cmd") {
+      powerText = "SCOUT DRONE COMMAND";
+      powerCls = "utility";
     } else {
       const preBlk = calcBlockPower(card, user);
       const reinf = isOnTileType(user, "metal") ? " (+50)" : "";
@@ -8997,6 +9979,29 @@
       tc.objTargets.forEach((ot) => {
         const stone = ot.obj;
         const lbl = coordLabel(stone.row, stone.col);
+        if (isScoutDroneObject(stone)) {
+          const dmg = calcCardDamage(card, user, ot.asShot);
+          const dBtn = document.createElement("button");
+          dBtn.type = "button";
+          dBtn.className = "battle-card card-shot";
+          const altPill = stone.airborne
+            ? `<span class="card-tag-pill tag-airborne">AIRBORNE</span>`
+            : `<span class="card-tag-pill tag-drone">LOW HOVER</span>`;
+          dBtn.innerHTML = `
+            <div class="card-tags-row">${altPill}<span class="card-tag-pill tag-detect">DRONE</span></div>
+            <span class="card-name">${stone.name || "Scout Drone"} (${lbl})</span>
+            <span class="card-dmg-stat shot">${stone.hp}/${stone.maxHp} HP · -${dmg} DMG</span>
+            <span class="card-desc">${ot.asShot ? "Auto-dodges incoming SHOTs using owner's MBL!" : "Hovering low — direct MELEE hit (cannot dodge)!"}</span>
+            <span class="card-cta">▶ ${ot.asShot ? "SHOOT" : "STRIKE"} SCOUT DRONE</span>
+          `;
+          dBtn.addEventListener("click", () => {
+            const cur = state.attackTargetChoice;
+            state.attackTargetChoice = null;
+            launchObjectAttackCard(cur.cardId, cur.src, stone.id, "attack");
+          });
+          grid.appendChild(dBtn);
+          return;
+        }
         const intang = isObjectIntangible(stone);
         const mimicName = (TILE_META[stone.mimicTile || "concrete"] && TILE_META[stone.mimicTile || "concrete"].label) || "Concrete Tile";
         const statePill = intang
@@ -9126,179 +10131,158 @@
       return;
     }
 
+    if (state.modalMode === "action_confirm" && state.actionConfirm) {
+      const ac = state.actionConfirm;
+      const target = state.units[opponentIdOf(viewerSide)];
+      const isCmd = ac.kind === "command";
+      const entry = !isCmd ? user.hand[ac.handIdx] : null;
+      const cardId = isCmd ? ac.cardId : (entry !== undefined ? handCardId(entry) : null);
+      const copyKind = !isCmd && entry !== undefined ? handCopyKind(entry) : null;
+      const card = cardId ? BATTLE_CARDS[cardId] : null;
+      if (!card) {
+        state.actionConfirm = null;
+        state.modalMode = "hand";
+        renderCardModal();
+        return;
+      }
+      const det = buildActionCardDetails(user, target, card, { isCommand: isCmd, copyKind, canAct });
+
+      dlBanner.classList.remove("hidden");
+      dlBanner.innerHTML = "";
+      const backTopBtn = document.createElement("button");
+      backTopBtn.type = "button";
+      backTopBtn.className = "qd-back-btn";
+      backTopBtn.textContent = "← Back to Actions";
+      backTopBtn.addEventListener("click", () => {
+        state.actionConfirm = null;
+        state.modalMode = "hand";
+        hideCursorTooltip();
+        renderCardModal();
+      });
+      const bannerNote = document.createElement("span");
+      bannerNote.textContent = isCmd
+        ? `Confirm Command (${getUnitClass(user).name}) · Permanent 1/turn`
+        : `Confirm Action from Hand (${user.hand.length}/${HAND_MAX_SIZE})`;
+      dlBanner.appendChild(backTopBtn);
+      dlBanner.appendChild(bannerNote);
+
+      titleEl.textContent = `Confirm — ${det.displayName}`;
+      subEl.textContent = "Review card details below before activating.";
+      grid.className = "deck-cards action-confirm-view";
+
+      const panel = document.createElement("div");
+      panel.className = "action-confirm-card" + det.cardCls;
+      panel.innerHTML = `
+        ${det.tagsHtml}
+        ${det.badgeHtml}
+        <div class="action-confirm-name">${det.displayName}</div>
+        <div class="action-confirm-stat${det.statCls ? " " + det.statCls : ""}">${det.statLine}</div>
+        <div class="action-confirm-flavor">${det.flavor}</div>
+        <div class="action-confirm-status${det.playable ? "" : " blocked"}">${det.statusNote}</div>
+      `;
+
+      const actionsRow = document.createElement("div");
+      actionsRow.className = "action-confirm-actions";
+
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "qd-back-btn";
+      cancelBtn.textContent = "← Back";
+      cancelBtn.addEventListener("click", () => {
+        state.actionConfirm = null;
+        state.modalMode = "hand";
+        hideCursorTooltip();
+        renderCardModal();
+      });
+
+      const confirmBtn = document.createElement("button");
+      confirmBtn.type = "button";
+      confirmBtn.id = "btn-confirm-action";
+      confirmBtn.className = "action-confirm-use-btn";
+      confirmBtn.disabled = !det.playable;
+      confirmBtn.textContent = det.ctaLabel;
+      if (det.playable && det.ctaColor) confirmBtn.style.color = det.ctaColor;
+      confirmBtn.addEventListener("click", () => {
+        if (!det.playable) return;
+        state.actionConfirm = null;
+        if (isCmd) playCommandCard(cardId);
+        else playHandCard(ac.handIdx);
+      });
+
+      actionsRow.appendChild(cancelBtn);
+      actionsRow.appendChild(confirmBtn);
+      panel.appendChild(actionsRow);
+      grid.appendChild(panel);
+      return;
+    }
+
     if (state.modalMode === "hand") {
       grid.className = "deck-cards actions-divided";
       const target = state.units[opponentIdOf(viewerSide)];
       const inRange = areSharingSpace();
       const lungeCheck = findLungePath(user, target, 4);
-      const canQuickStep = getCardinalNeighbors(user.row, user.col).length > 0;
       const cls = getUnitClass(user);
       const cmdIds = getUnitCommands(user);
       titleEl.textContent = `${user.name} Actions · ${cls.name}`;
       subEl.textContent = !canAct
-        ? "Opponent's turn — inspecting your Commands & Hand (actions unlock on your turn)."
+        ? "Opponent's turn — click any Command or Hand nametag to inspect its details."
         : state.hasAttackedThisTurn
-        ? "Attacked this turn (Brace locked) · Commands are 1/turn (never discarded); Hand cards discard on use."
-        : inRange
-          ? "Melee range! Play a permanent Command (1/turn) or a card from Hand."
-          : lungeCheck
-            ? `Lunge range (${formatMp(lungeCheck.costHalf)}px)! Play a Command or card from Hand.`
-            : "Play permanent Commands (1/turn), Shot / Throwable / Utility cards, or move within 2px for Lunging melee.";
+          ? "Attacked this turn (Brace/Demon Time locked) · Click any nametag to view details & confirm."
+          : inRange
+            ? "Melee range! Click any Command or Hand nametag to view details & confirm."
+            : lungeCheck
+              ? `Lunge range (${formatMp(lungeCheck.costHalf)}px)! Click any nametag to view details & confirm.`
+              : "Click any Command or Hand nametag to view its full details and confirm use.";
 
-      // --- TOP SECTION: Permanent Class Commands (never discarded, 1/turn each) ---
+      // --- TOP SECTION: Permanent Class Commands as compact Deck-style nametags ---
       const cmdGroup = document.createElement("div");
       cmdGroup.className = "actions-group";
       const cmdHead = document.createElement("div");
       cmdHead.className = "actions-group-head commands-head";
-      cmdHead.innerHTML = `<span>Commands · ${cls.name}</span><span class="actions-group-sub">Permanent · Locks next turn on use · Never discarded</span>`;
+      cmdHead.innerHTML = `<span>Commands · ${cls.name}</span><span class="actions-group-sub">Permanent · Locks next turn on use · Click to inspect &amp; confirm</span>`;
       cmdGroup.appendChild(cmdHead);
 
       const cmdGrid = document.createElement("div");
-      cmdGrid.className = "actions-subgrid";
+      cmdGrid.className = "actions-nametag-grid";
       cmdIds.forEach((cardId) => {
         const card = BATTLE_CARDS[cardId];
         if (!card) return;
-        const used = isCommandUsed(user, cardId);
-        const cdLbl = commandCooldownLabel(user, cardId);
-        const ctaUsed = cdLbl === "USED LAST TURN" ? "Cooldown (Used Last Turn)" : "Used This Turn";
+        const det = buildActionCardDetails(user, target, card, { isCommand: true, canAct });
         const btn = document.createElement("button");
         btn.type = "button";
-        const cmdPillRow = `<div class="card-tags-row"><span class="card-tag-pill ${used ? "tag-command-used" : "tag-command"}">${used ? cdLbl : "COMMAND"}</span></div>`;
-        const usedCls = " card-command" + (used ? " card-command-used" : "");
-
-        if (card.kind === "melee") {
-          const enemyInfo = getEnemyAttackInfo(user, target, card, null);
-          const objTargets = getAttackableObjectsForCard(user, card, null);
-          const strike = enemyInfo.strike;
-          const asThrow = enemyInfo.asShot;
-          const anyTarget = enemyInfo.canHit || objTargets.length > 0;
-          const dmg = calcCardDamage(card, user, asThrow && !(!enemyInfo.canHit && objTargets.length > 0 && !objTargets[0].asShot));
-          btn.className = "battle-card" + (asThrow ? " card-shot" : "") + usedCls;
-          btn.disabled = used || !anyTarget;
-          const ctaLabel = used
-            ? ctaUsed
-            : !anyTarget
-              ? (enemyInfo.losBlocked ? "Blocked by Tile Stone (LOS)" : card.teleportByMp ? `Out of Teleport Range (>${formatMp(user.mpHalf)}px)` : card.pullRangeHalf ? `Out of Pull Range (>${formatMp(card.pullRangeHalf)}px)` : `Out of Range (>${formatMp(card.lungeHalf)}px)`)
-              : !enemyInfo.canHit && objTargets.length > 0
-                ? (card.id === "solar_palm" ? "▶ PUSH / PULL TILE STONE (CMD)" : "▶ TARGET TILE STONE (CMD)")
-                : asThrow
-                  ? "▶ THROW SHOT (COMMAND)"
-                  : strike.isTeleport
-                    ? `▶ TELEPORT ${formatMp(strike.costHalf)}px (0 MP · CMD)`
-                    : strike.isPullOnly
-                      ? `▶ PULL / REEL ${formatMp(strike.costHalf)}px (CMD)`
-                      : strike.isLunge
-                        ? (card.canPull && enemyInfo.canPullEnemy ? `▶ LUNGE / PULL ${formatMp(strike.costHalf)}px` : `▶ LUNGE ${formatMp(strike.costHalf)}px (COMMAND)`)
-                        : "▶ ATTACK (COMMAND)";
-          const dmgLine = asThrow
-            ? `${dmg} ${card.statLabel}-based SHOT DMG`
-            : `${dmg} ${card.statLabel}-based DMG`;
-          btn.innerHTML = `
-            ${cardTagsHtml(card)}
-            ${cmdPillRow}
-            <span class="card-name">${card.name}</span>
-            <span class="card-dmg-stat${asThrow ? " shot" : ""}">${dmgLine}</span>
-            <span class="card-flavor">${card.flavor}</span>
-            <span class="card-cta">${ctaLabel}</span>
-          `;
-        } else if (card.kind === "shot") {
-          const enemyInfo = getEnemyAttackInfo(user, target, card, null);
-          const objTargets = getAttackableObjectsForCard(user, card, null);
-          const anyTarget = enemyInfo.canHit || objTargets.length > 0;
-          const dmg = calcCardDamage(card, user, true);
-          const distHalf = calcGridDistHalf(user.row, user.col, target.row, target.col);
-          const rangePen = getShotRangePenalty(card, user, target, true);
-          const penTag = rangePen.defBonus > 0 ? " (-2 PRB)" : "";
-          btn.className = "battle-card card-shot" + usedCls;
-          btn.disabled = used || !anyTarget;
-          btn.innerHTML = `
-            ${cardTagsHtml(card)}
-            ${cmdPillRow}
-            <span class="card-name">${card.name}</span>
-            <span class="card-dmg-stat shot">${dmg} ${card.statLabel}-based DMG</span>
-            <span class="card-flavor">${card.flavor}</span>
-            <span class="card-cta" style="color:#fed7aa">${used ? ctaUsed : !anyTarget ? "Blocked by Tile Stone (LOS)" : (!enemyInfo.canHit && objTargets.length > 0) ? "▶ SHOOT TILE STONE (CMD)" : `▶ FIRE SHOT (${formatMp(distHalf)}px${penTag} · CMD)`}</span>
-          `;
-        } else if (card.kind === "movement") {
-          btn.className = "battle-card card-dodge" + usedCls;
-          btn.disabled = used || !canQuickStep;
-          btn.innerHTML = `
-            ${cardTagsHtml(card)}
-            ${cmdPillRow}
-            <span class="card-name">${card.name}</span>
-            <span class="card-dmg-stat dodge">0 MP STEP</span>
-            <span class="card-flavor">${card.flavor}</span>
-            <span class="card-cta" style="color:#a5f3fc">${used ? ctaUsed : canQuickStep ? "▶ MOVE FREE (COMMAND)" : "No Open Space"}</span>
-          `;
-        } else if (card.kind === "utility") {
-          const deckAvail = getDeckCardGroups(user, (cid) => cid !== "quick_draw");
-          const totalInDeck = deckAvail.reduce((sum, g) => sum + g.count, 0);
-          btn.className = "battle-card card-utility" + usedCls;
-          btn.disabled = used || totalInDeck === 0;
-          btn.innerHTML = `
-            ${cardTagsHtml(card)}
-            ${cmdPillRow}
-            <span class="card-name">${card.name}</span>
-            <span class="card-dmg-stat utility">PLAY FROM DECK</span>
-            <span class="card-flavor">${card.flavor}</span>
-            <span class="card-cta" style="color:#e9d5ff">${used ? ctaUsed : totalInDeck > 0 ? "▶ CHOOSE FROM DECK (CMD)" : "Deck Empty"}</span>
-          `;
-        } else if (card.id === "card_return") {
-          const eligCount = getEligibleReturnDiscardIndices(user).length;
-          const retAmt = Math.min(2, eligCount);
-          btn.className = "battle-card card-retrieval" + usedCls;
-          btn.disabled = used || eligCount === 0;
-          btn.innerHTML = `
-            ${cardTagsHtml(card)}
-            ${cmdPillRow}
-            <span class="card-name">${card.name}</span>
-            <span class="card-dmg-stat retrieval">RETURN 2 CARDS</span>
-            <span class="card-flavor">${card.flavor}</span>
-            <span class="card-cta" style="color:#99f6e4">${used ? ctaUsed : eligCount > 0 ? `▶ PICK ${retAmt} FROM DISCARD (CMD)` : "No Eligible Discards"}</span>
-          `;
-        } else if (card.id === "emergency_recall") {
-          const discGrps = getDiscardCardGroups(user, (cid) => !isRetrievalCard(cid));
-          const totalElig = discGrps.reduce((sum, g) => sum + g.count, 0);
-          btn.className = "battle-card card-retrieval" + usedCls;
-          btn.disabled = used || totalElig === 0;
-          btn.innerHTML = `
-            ${cardTagsHtml(card)}
-            ${cmdPillRow}
-            <span class="card-name">${card.name}</span>
-            <span class="card-dmg-stat retrieval">PLAY FROM DISCARD</span>
-            <span class="card-flavor">${card.flavor}</span>
-            <span class="card-cta" style="color:#99f6e4">${used ? ctaUsed : totalElig > 0 ? "▶ CHOOSE FROM DISCARD (CMD)" : "No Eligible Discards"}</span>
-          `;
-        } else {
-          const blk = calcBlockPower(card, user);
-          const canBrace = !used && !state.hasAttackedThisTurn;
-          btn.className = "battle-card card-block" + usedCls;
-          btn.disabled = !canBrace;
-          btn.innerHTML = `
-            ${cardTagsHtml(card)}
-            ${cmdPillRow}
-            <span class="card-name">${card.name}</span>
-            <span class="card-dmg-stat block">+${blk} STR-based DEF${isOnTileType(user, "metal") ? " (+50)" : ""}</span>
-            <span class="card-flavor">${card.flavor}</span>
-            <span class="card-cta" style="color:${canBrace ? "#e2e8f0" : "#94a3b8"}">${used ? ctaUsed : canBrace ? "▶ BRACE (COMMAND · LOCKS ACTIONS)" : "Locked (Attacked)"}</span>
-          `;
+        const typeCls = getCardDeckListClasses(card);
+        btn.className = "deck-name-item action-tag-item is-command" + typeCls + (det.playable ? "" : " action-unavailable");
+        btn.setAttribute("data-action-kind", "command");
+        btn.setAttribute("data-card-id", cardId);
+        const nameSpan = document.createElement("span");
+        nameSpan.textContent = det.displayName;
+        const rightWrap = document.createElement("span");
+        rightWrap.className = "deck-item-right";
+        if (det.chipText) {
+          const chip = document.createElement("span");
+          chip.className = "action-tag-chip " + det.chipCls;
+          chip.textContent = det.chipText;
+          rightWrap.appendChild(chip);
         }
-
-        if (!canAct) btn.disabled = true;
+        btn.appendChild(nameSpan);
+        btn.appendChild(rightWrap);
         btn.addEventListener("click", () => {
-          if (canAct && !used) playCommandCard(cardId);
+          state.actionConfirm = { kind: "command", cardId };
+          state.modalMode = "action_confirm";
+          hideCursorTooltip();
+          renderCardModal();
         });
         cmdGrid.appendChild(btn);
       });
       cmdGroup.appendChild(cmdGrid);
       grid.appendChild(cmdGroup);
 
-      // --- BOTTOM SECTION: Cards in Hand (count toward X/5 Hand limit) ---
+      // --- BOTTOM SECTION: Cards in Hand as compact Deck-style nametags ---
       const handGroup = document.createElement("div");
       handGroup.className = "actions-group";
       const handHead = document.createElement("div");
       handHead.className = "actions-group-head";
-      handHead.innerHTML = `<span>Cards in Hand (${user.hand.length}/${HAND_MAX_SIZE})</span><span class="actions-group-sub">Commands do not count toward Hand size</span>`;
+      handHead.innerHTML = `<span>Cards in Hand (${user.hand.length}/${HAND_MAX_SIZE})</span><span class="actions-group-sub">Click any card nametag to inspect &amp; confirm</span>`;
       handGroup.appendChild(handHead);
 
       if (user.hand.length === 0) {
@@ -9311,187 +10295,36 @@
       }
 
       const handGrid = document.createElement("div");
-      handGrid.className = "actions-subgrid";
+      handGrid.className = "actions-nametag-grid";
       user.hand.forEach((entry, handIdx) => {
         const cardId = handCardId(entry);
         const copyKind = handCopyKind(entry);
-        const isPractice = copyKind === "practice";
-        const isIllusory = copyKind === "illusory";
-        const copyCls = copyKind ? ` card-${copyKind}` : "";
-        const copyBadgeRow = copyKind ? `<div class="card-tags-row">${copyTagPillHtml(copyKind)}</div>` : "";
-        const spendWord = copyKind ? "VANISHES" : "DISCARDS";
         const card = BATTLE_CARDS[cardId];
+        if (!card) return;
+        const det = buildActionCardDetails(user, target, card, { isCommand: false, copyKind, canAct });
         const btn = document.createElement("button");
         btn.type = "button";
-
-        if (card.kind === "melee") {
-          const isMeleeOnly = copyKind === "melee_only";
-          const isShotOnly = copyKind === "shot_only";
-          const enemyInfo = getEnemyAttackInfo(user, target, card, copyKind);
-          const objTargets = getAttackableObjectsForCard(user, card, copyKind);
-          const strike = enemyInfo.strike;
-          const asThrow = enemyInfo.asShot;
-          const anyTarget = enemyInfo.canHit || objTargets.length > 0;
-          const dmg = calcCardDamage(card, user, asThrow);
-          const distHalf = calcGridDistHalf(user.row, user.col, target.row, target.col);
-          btn.className = "battle-card" + (asThrow ? " card-shot" : "") + copyCls;
-          btn.disabled = isPractice || !anyTarget;
-          const ctaLabel = isPractice
-            ? "Reaction Only (Vanishes on Use)"
-            : !anyTarget
-              ? (enemyInfo.losBlocked ? "Blocked by Tile Stone (LOS)" : card.teleportByMp ? `Out of Teleport Range (>${formatMp(user.mpHalf)}px)` : card.pullRangeHalf ? `Out of Pull Range (>${formatMp(card.pullRangeHalf)}px)` : `Out of Range (>${formatMp(card.lungeHalf)}px)`)
-              : !enemyInfo.canHit && objTargets.length > 0
-                ? (card.id === "solar_palm" ? `▶ PUSH / PULL TILE STONE (${spendWord})` : `▶ TARGET TILE STONE (${spendWord})`)
-                : isShotOnly
-                  ? `▶ THROW SHOT (${formatMp(distHalf)}px · VANISHES)`
-                  : asThrow
-                    ? `▶ THROW SHOT (${spendWord})`
-                    : strike.isTeleport
-                      ? `▶ TELEPORT ${formatMp(strike.costHalf)}px (0 MP)`
-                      : strike.isPullOnly
-                        ? `▶ PULL / REEL ${formatMp(strike.costHalf)}px (${spendWord})`
-                        : strike.isLunge
-                          ? (card.canPull && enemyInfo.canPullEnemy
-                              ? `▶ LUNGE / PULL ${formatMp(strike.costHalf)}px`
-                              : `▶ LUNGE ${formatMp(strike.costHalf)}px (${isMeleeOnly ? "VANISHES" : "0 MP"})`)
-                          : `▶ ATTACK (${spendWord})`;
-          const dmgLine = asThrow
-            ? `${dmg} ${card.statLabel}-based SHOT DMG`
-            : `${dmg} ${card.statLabel}-based DMG`;
-          btn.innerHTML = `
-            ${cardTagsHtml(card, copyKind)}
-            ${copyBadgeRow}
-            <span class="card-name">${card.name}</span>
-            <span class="card-dmg-stat${asThrow ? " shot" : ""}">${dmgLine}</span>
-            <span class="card-flavor">${card.flavor}</span>
-            <span class="card-cta">${ctaLabel}</span>
-          `;
-        } else if (card.kind === "shot") {
-          const enemyInfo = getEnemyAttackInfo(user, target, card, copyKind);
-          const objTargets = getAttackableObjectsForCard(user, card, copyKind);
-          const anyTarget = enemyInfo.canHit || objTargets.length > 0;
-          const dmg = calcCardDamage(card, user, true);
-          const distHalf = calcGridDistHalf(user.row, user.col, target.row, target.col);
-          const rangePen = getShotRangePenalty(card, user, target, true);
-          btn.className = "battle-card card-shot" + copyCls;
-          btn.disabled = isPractice || !anyTarget;
-          const penTag = rangePen.defBonus > 0 ? " (-2 PRB)" : "";
-          btn.innerHTML = `
-            ${cardTagsHtml(card)}
-            ${copyBadgeRow}
-            <span class="card-name">${card.name}</span>
-            <span class="card-dmg-stat shot">${dmg} ${card.statLabel}-based DMG</span>
-            <span class="card-flavor">${card.flavor}</span>
-            <span class="card-cta" style="color:#fed7aa">${isPractice ? "Reaction Only" : !anyTarget ? "Blocked by Tile Stone (LOS)" : (!enemyInfo.canHit && objTargets.length > 0) ? "▶ SHOOT TILE STONE" : `▶ FIRE SHOT (${formatMp(distHalf)}px${penTag})`}</span>
-          `;
-        } else if (card.kind === "object") {
-          const canPlace = getTileStonePlacementTiles(user).length > 0;
-          const stoneHp = calcTileStoneHp(user, false);
-          const onMetal = isOnTileType(user, "metal");
-          btn.className = "battle-card card-object" + copyCls;
-          btn.disabled = isPractice || !canPlace;
-          btn.innerHTML = `
-            ${cardTagsHtml(card)}
-            ${copyBadgeRow}
-            <span class="card-name">${card.name}</span>
-            <span class="card-dmg-stat object">${stoneHp} STR-based HP${onMetal ? " (+100)" : ""}</span>
-            <span class="card-flavor">${card.flavor}</span>
-            <span class="card-cta" style="color:#cbd5e1">${canPlace ? `▶ PLACE ADJACENT (${spendWord})` : "No Open Adjacent Space"}</span>
-          `;
-        } else if (card.kind === "movement") {
-          btn.className = "battle-card card-dodge" + copyCls;
-          btn.disabled = isPractice || !canQuickStep;
-          btn.innerHTML = `
-            ${cardTagsHtml(card)}
-            ${copyBadgeRow}
-            <span class="card-name">${card.name}</span>
-            <span class="card-dmg-stat dodge">0 MP STEP</span>
-            <span class="card-flavor">${card.flavor}</span>
-            <span class="card-cta" style="color:#a5f3fc">${isPractice ? "Reaction Only" : canQuickStep ? `▶ MOVE FREE (${spendWord})` : "No Open Space"}</span>
-          `;
-        } else if (card.kind === "object") {
-          const canPlace = getTileStonePlacementTiles(user).length > 0;
-          const stoneHp = calcTileStoneHp(user, false);
-          btn.className = "battle-card card-object";
-          btn.disabled = !canPlace;
-          btn.innerHTML = `
-            ${cardTagsHtml(card)}
-            <div class="card-tags-row">${countPill}</div>
-            <span class="card-name">${card.name}</span>
-            <span class="card-dmg-stat object">${stoneHp} STR-based HP${isOnTileType(user, "metal") ? " (+100)" : ""}</span>
-            <span class="card-flavor">${card.flavor}</span>
-            <span class="card-cta" style="color:#cbd5e1">${canPlace ? "▶ PLACE ADJACENT (RECALL)" : "No Open Adjacent Space"}</span>
-          `;
-        } else if (card.kind === "utility") {
-          const deckAvail = getDeckCardGroups(user, (cid) => cid !== "quick_draw");
-          const totalInDeck = deckAvail.reduce((sum, g) => sum + g.count, 0);
-          btn.className = "battle-card card-utility" + copyCls;
-          btn.disabled = isPractice || totalInDeck === 0;
-          btn.innerHTML = `
-            ${cardTagsHtml(card)}
-            ${copyBadgeRow}
-            <span class="card-name">${card.name}</span>
-            <span class="card-dmg-stat utility">PLAY FROM DECK</span>
-            <span class="card-flavor">${card.flavor}</span>
-            <span class="card-cta" style="color:#e9d5ff">${totalInDeck > 0 ? "▶ CHOOSE FROM DECK" : "Deck Empty"}</span>
-          `;
-        } else if (card.kind === "object") {
-          const canPlace = getTileStonePlacementTiles(user).length > 0;
-          const stoneHp = calcTileStoneHp(user, false);
-          btn.className = "battle-card card-object";
-          btn.disabled = !canPlace;
-          btn.innerHTML = `
-            ${cardTagsHtml(card)}
-            <div class="card-tags-row">${countPill}</div>
-            <span class="card-name">${card.name}</span>
-            <span class="card-dmg-stat object">${stoneHp} STR-based HP${isOnTileType(user, "metal") ? " (+100)" : ""}</span>
-            <span class="card-flavor">${card.flavor}</span>
-            <span class="card-cta" style="color:#cbd5e1">${canPlace ? "▶ PLACE ADJACENT (QD)" : "No Open Adjacent Space"}</span>
-          `;
-        } else if (card.id === "card_return") {
-          const eligCount = getEligibleReturnDiscardIndices(user).length;
-          const retAmt = Math.min(2, eligCount);
-          btn.className = "battle-card card-retrieval" + copyCls;
-          btn.disabled = isPractice || eligCount === 0;
-          btn.innerHTML = `
-            ${cardTagsHtml(card)}
-            ${copyBadgeRow}
-            <span class="card-name">${card.name}</span>
-            <span class="card-dmg-stat retrieval">RETURN 2 CARDS</span>
-            <span class="card-flavor">${card.flavor}</span>
-            <span class="card-cta" style="color:#99f6e4">${eligCount > 0 ? `▶ PICK ${retAmt} FROM DISCARD` : "No Eligible Discards"}</span>
-          `;
-        } else if (card.id === "emergency_recall") {
-          const discGrps = getDiscardCardGroups(user, (cid) => !isRetrievalCard(cid));
-          const totalElig = discGrps.reduce((sum, g) => sum + g.count, 0);
-          btn.className = "battle-card card-retrieval" + copyCls;
-          btn.disabled = isPractice || totalElig === 0;
-          btn.innerHTML = `
-            ${cardTagsHtml(card)}
-            ${copyBadgeRow}
-            <span class="card-name">${card.name}</span>
-            <span class="card-dmg-stat retrieval">PLAY FROM DISCARD</span>
-            <span class="card-flavor">${card.flavor}</span>
-            <span class="card-cta" style="color:#99f6e4">${totalElig > 0 ? "▶ CHOOSE FROM DISCARD" : "No Eligible Discards"}</span>
-          `;
-        } else {
-          const blk = calcBlockPower(card, user);
-          const canBrace = !isPractice && !state.hasAttackedThisTurn;
-          btn.className = "battle-card card-block" + copyCls;
-          btn.disabled = !canBrace;
-          btn.innerHTML = `
-            ${cardTagsHtml(card)}
-            ${copyBadgeRow}
-            <span class="card-name">${card.name}</span>
-            <span class="card-dmg-stat block">+${blk} STR-based DEF${isOnTileType(user, "metal") ? " (+50)" : ""}</span>
-            <span class="card-flavor">${card.flavor}</span>
-            <span class="card-cta" style="color:${canBrace ? "#e2e8f0" : "#94a3b8"}">${isPractice ? "Reaction Only" : canBrace ? `▶ BRACE (${copyKind ? "VANISHES · LOCKS ACTIONS" : "LOCKS ACTIONS"})` : "Locked (Attacked)"}</span>
-          `;
+        const typeCls = getCardDeckListClasses(card);
+        btn.className = "deck-name-item action-tag-item" + typeCls + (det.playable ? "" : " action-unavailable");
+        btn.setAttribute("data-action-kind", "hand");
+        btn.setAttribute("data-card-id", cardId);
+        const nameSpan = document.createElement("span");
+        nameSpan.textContent = det.displayName;
+        const rightWrap = document.createElement("span");
+        rightWrap.className = "deck-item-right";
+        if (det.chipText) {
+          const chip = document.createElement("span");
+          chip.className = "action-tag-chip " + det.chipCls;
+          chip.textContent = det.chipText;
+          rightWrap.appendChild(chip);
         }
-
-        if (!canAct) btn.disabled = true;
+        btn.appendChild(nameSpan);
+        btn.appendChild(rightWrap);
         btn.addEventListener("click", () => {
-          if (canAct) playHandCard(handIdx);
+          state.actionConfirm = { kind: "hand", handIdx };
+          state.modalMode = "action_confirm";
+          hideCursorTooltip();
+          renderCardModal();
         });
         handGrid.appendChild(btn);
       });
@@ -9679,6 +10512,19 @@
             <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta" style="color:#a5f3fc">${canQuickStep ? "▶ MOVE FREE (RECALL)" : "No Open Space"}</span>
           `;
+        } else if (card.kind === "object" && card.objectKind === "scout_drone") {
+          const hasDrone = Boolean(getUnitScoutDrone(user.id));
+          const canPlace = !hasDrone && getScoutDronePlacementTiles(user).length > 0;
+          btn.className = "battle-card card-object";
+          btn.disabled = !canPlace;
+          btn.innerHTML = `
+            ${cardTagsHtml(card)}
+            <div class="card-tags-row">${countPill}</div>
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg-stat object">120 HP · LOW HOVER DEPLOY</span>
+            <span class="card-flavor">${card.flavor}</span>
+            <span class="card-cta" style="color:#bfdbfe">${hasDrone ? "Drone Already Active (Max 1)" : canPlace ? "▶ DEPLOY ADJACENT (RECALL)" : "No Open Adjacent Space"}</span>
+          `;
         } else if (card.kind === "object") {
           const canPlace = getTileStonePlacementTiles(user).length > 0;
           const stoneHp = calcTileStoneHp(user, false);
@@ -9704,6 +10550,30 @@
             <span class="card-dmg-stat utility">PLAY FROM DECK</span>
             <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta" style="color:#e9d5ff">${totalInDeck > 0 ? "▶ PLAY FROM DECK (RECALL)" : "Deck Empty"}</span>
+          `;
+        } else if (card.buffKind === "demon_time") {
+          const canUse = !state.hasAttackedThisTurn;
+          btn.className = "battle-card card-dodge";
+          btn.disabled = !canUse;
+          btn.innerHTML = `
+            ${cardTagsHtml(card)}
+            <div class="card-tags-row">${countPill}</div>
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg-stat dodge">ULTRA INSTINCT DODGE</span>
+            <span class="card-flavor">${card.flavor}</span>
+            <span class="card-cta" style="color:${canUse ? "#f0abfc" : "#94a3b8"}">${canUse ? "▶ ACTIVATE (RECALL)" : "Locked (Attacked)"}</span>
+          `;
+        } else if (card.buffKind === "siege_mode") {
+          const canUse = !user.siegeState;
+          btn.className = "battle-card card-block";
+          btn.disabled = !canUse;
+          btn.innerHTML = `
+            ${cardTagsHtml(card)}
+            <div class="card-tags-row">${countPill}</div>
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg-stat block">25 HP/t · ROOTED · +2px RANGE</span>
+            <span class="card-flavor">${card.flavor}</span>
+            <span class="card-cta" style="color:${canUse ? "#d8b4fe" : "#94a3b8"}">${canUse ? "▶ BEGIN SETUP (RECALL)" : "Already Active/Setting Up"}</span>
           `;
         } else {
           const blk = calcBlockPower(card, user);
@@ -9830,6 +10700,19 @@
             <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta" style="color:#a5f3fc">${canQuickStep ? "▶ MOVE FREE (QUICK DRAW)" : "No Open Space"}</span>
           `;
+        } else if (card.kind === "object" && card.objectKind === "scout_drone") {
+          const hasDrone = Boolean(getUnitScoutDrone(user.id));
+          const canPlace = !hasDrone && getScoutDronePlacementTiles(user).length > 0;
+          btn.className = "battle-card card-object";
+          btn.disabled = !canPlace;
+          btn.innerHTML = `
+            ${cardTagsHtml(card)}
+            <div class="card-tags-row">${countPill}</div>
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg-stat object">120 HP · LOW HOVER DEPLOY</span>
+            <span class="card-flavor">${card.flavor}</span>
+            <span class="card-cta" style="color:#bfdbfe">${hasDrone ? "Drone Already Active (Max 1)" : canPlace ? "▶ DEPLOY ADJACENT (QD)" : "No Open Adjacent Space"}</span>
+          `;
         } else if (card.kind === "object") {
           const canPlace = getTileStonePlacementTiles(user).length > 0;
           const stoneHp = calcTileStoneHp(user, false);
@@ -9866,6 +10749,30 @@
             <span class="card-dmg-stat retrieval">PLAY FROM DISCARD</span>
             <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta" style="color:#99f6e4">${discElig > 0 ? "▶ PICK FROM DISCARD (QD)" : "No Eligible Discards"}</span>
+          `;
+        } else if (card.buffKind === "demon_time") {
+          const canUse = !state.hasAttackedThisTurn;
+          btn.className = "battle-card card-dodge";
+          btn.disabled = !canUse;
+          btn.innerHTML = `
+            ${cardTagsHtml(card)}
+            <div class="card-tags-row">${countPill}</div>
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg-stat dodge">ULTRA INSTINCT DODGE</span>
+            <span class="card-flavor">${card.flavor}</span>
+            <span class="card-cta" style="color:${canUse ? "#f0abfc" : "#94a3b8"}">${canUse ? "▶ ACTIVATE (QUICK DRAW)" : "Locked (Attacked)"}</span>
+          `;
+        } else if (card.buffKind === "siege_mode") {
+          const canUse = !user.siegeState;
+          btn.className = "battle-card card-block";
+          btn.disabled = !canUse;
+          btn.innerHTML = `
+            ${cardTagsHtml(card)}
+            <div class="card-tags-row">${countPill}</div>
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg-stat block">25 HP/t · ROOTED · +2px RANGE</span>
+            <span class="card-flavor">${card.flavor}</span>
+            <span class="card-cta" style="color:${canUse ? "#d8b4fe" : "#94a3b8"}">${canUse ? "▶ BEGIN SETUP (QUICK DRAW)" : "Already Active/Setting Up"}</span>
           `;
         } else {
           const blk = calcBlockPower(card, user);
@@ -10892,11 +11799,15 @@
     state.quickDrawCommandId = null;
     state.quickDrawFromRecall = null;
     state.palmApproach = null;
+    state.actionConfirm = null;
     state.attackTargetChoice = null;
     state.attackTargetSelect = null;
     state.pushChoice = null;
     state.tileStonePlaceActive = false;
     state.tileStonePlaceSrc = null;
+    state.dronePlaceActive = false;
+    state.dronePlaceSrc = null;
+    state.droneRepositionActive = false;
     state.objects = [];
     state.baseObjects.forEach((bo) => {
       if (!bo || bo.kind !== "tile_stone") return;
@@ -11310,6 +12221,11 @@
     const qsSet = new Set(qsNeighbors.map((n) => tileKey(n.row, n.col)));
     const tsPlaceOpts = state.tileStonePlaceActive ? getTileStonePlacementTiles(state.units[state.activeSide]) : [];
     const tsPlaceSet = new Set(tsPlaceOpts.map((n) => tileKey(n.row, n.col)));
+    const dronePlaceOpts = state.dronePlaceActive ? getScoutDronePlacementTiles(state.units[state.activeSide]) : [];
+    const dronePlaceSet = new Set(dronePlaceOpts.map((n) => tileKey(n.row, n.col)));
+    const activeDrone = state.droneRepositionActive ? getUnitScoutDrone(state.activeSide) : null;
+    const droneRepoOpts = activeDrone ? getScoutDroneRepositionTiles(activeDrone) : [];
+    const droneRepoSet = new Set(droneRepoOpts.map((n) => tileKey(n.row, n.col)));
     const atkTargetTiles = state.attackTargetSelect ? state.attackTargetSelect.tiles : null;
     const palmPickActive = isPalmStoneBoardPickActive();
     const palmCoverPlans = palmPickActive
@@ -11430,6 +12346,10 @@
           const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
           const isMetal = tType === "metal";
           fillPoly3D(hPts, isHov ? "rgba(251, 191, 36, 0.46)" : isMetal ? "rgba(251, 191, 36, 0.28)" : "rgba(203, 213, 225, 0.26)", isHov ? "#fef3c7" : isMetal ? "#fbbf24" : "#e2e8f0", isHov ? 2.2 : 1.6);
+        } else if ((state.dronePlaceActive && dronePlaceSet.has(k)) || (state.droneRepositionActive && droneRepoSet.has(k))) {
+          const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
+          const dPulse = 0.65 + 0.35 * Math.sin(state.tick * 0.22);
+          fillPoly3D(hPts, isHov ? "rgba(56, 189, 248, 0.50)" : `rgba(56, 189, 248, ${(0.24 * dPulse).toFixed(2)})`, isHov ? "#e0f2fe" : "#38bdf8", isHov ? 2.3 : 1.7);
         } else if (palmPickActive && (palmStoneMap.has(k) || palmCoverSet.has(k))) {
           const pPulse = 0.65 + 0.35 * Math.sin(state.tick * 0.24);
           const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
@@ -11466,7 +12386,7 @@
           const mPulse = 0.65 + 0.35 * Math.sin(state.tick * 0.2);
           const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
           fillPoly3D(hPts, isHov ? "rgba(120, 195, 255, 0.42)" : `rgba(110, 175, 255, ${(0.24 * mPulse).toFixed(2)})`, isHov ? "#ffffff" : "#78c8ff", isHov ? 2.2 : 1.7);
-        } else if (!state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pendingAttack && !state.quickStepActive && !state.attackTargetSelect && !state.magnetChoice && !state.pushChoice) {
+        } else if (!state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pendingAttack && !state.quickStepActive && !state.tileStonePlaceActive && !state.dronePlaceActive && !state.droneRepositionActive && !state.attackTargetSelect && !state.magnetChoice && !state.pushChoice) {
           if (state.showReachable && state.reachable.has(k)) {
             fillPoly3D(hPts, isP2 ? "rgba(255, 68, 88, 0.18)" : "rgba(56, 189, 248, 0.18)", isP2 ? "rgba(255, 96, 114, 0.78)" : "rgba(96, 205, 255, 0.78)", 1.3);
           }
@@ -11554,7 +12474,7 @@
       });
     }
 
-    if (!state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pendingAttack && !state.quickStepActive && !state.magnetChoice && !state.pushChoice && !state.attackTargetSelect && previewTile3D) {
+    if (!state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pendingAttack && !state.quickStepActive && !state.tileStonePlaceActive && !state.dronePlaceActive && !state.droneRepositionActive && !state.magnetChoice && !state.pushChoice && !state.attackTargetSelect && previewTile3D) {
       const hKey = tileKey(previewTile3D.row, previewTile3D.col);
       const entry = state.reachable.get(hKey);
       if (entry && entry.path && entry.path.length >= 2) {
@@ -11741,7 +12661,74 @@
       ctx.restore();
     }
 
-    // Build depth-sorted draw queue combining Tile Stones and Cyber-Fighters!
+    function drawScoutDrone3D(obj, wx, wy, zFloor) {
+      const isP2Drone = obj.ownerId === "p2";
+      const isAir = Boolean(obj.airborne);
+      const bob = state.animate ? Math.sin(state.tick * 0.14 + (isP2Drone ? 2.1 : 0)) * (isAir ? 1.8 : 0.9) : 0;
+      const zHover = zFloor + (isAir ? 31.0 : 9.5) + bob;
+      const groundP = proj.project(wx, wy, zFloor + 0.25);
+      const droneP = proj.project(wx, wy, zHover);
+      const pxScale = snapPxScale(droneP.k);
+
+      // Ground shadow showing the exact tile space the Scout Drone is hovering over
+      ctx.save();
+      const shR = (isAir ? 8.5 : 11.5) * groundP.k;
+      const shRy = (isAir ? 3.2 : 4.4) * groundP.k;
+      ctx.fillStyle = isAir ? "rgba(3, 6, 12, 0.44)" : "rgba(3, 6, 12, 0.62)";
+      ctx.beginPath();
+      ctx.ellipse(groundP.x, groundP.y, shR, shRy, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = isP2Drone ? "rgba(244, 63, 94, 0.55)" : "rgba(56, 189, 248, 0.62)";
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      // Vertical altitude tether line from shadow center up to hovering drone when Airborne
+      if (isAir) {
+        ctx.beginPath();
+        ctx.moveTo(groundP.x, groundP.y);
+        ctx.lineTo(droneP.x, droneP.y + 6 * pxScale);
+        ctx.strokeStyle = isP2Drone ? "rgba(244, 63, 94, 0.40)" : "rgba(56, 189, 248, 0.42)";
+        ctx.lineWidth = 1.3;
+        ctx.setLineDash([3, 3]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // Red lock-on targeting laser from drone optic lens to its HUNTED target
+      if (obj.lockedTargetId) {
+        const lockedU = state.units[obj.lockedTargetId];
+        if (lockedU && lockedU.hunted && lockedU.huntedSource === "drone") {
+          const tgtP = proj.project(tileWx(lockedU.col), tileWy(lockedU.row), tileHeight3D(tileAt(lockedU.row, lockedU.col)) + 16);
+          const lPulse = 0.55 + 0.35 * Math.sin(state.tick * 0.25);
+          ctx.beginPath();
+          ctx.moveTo(droneP.x, droneP.y);
+          ctx.lineTo(tgtP.x, tgtP.y);
+          ctx.strokeStyle = `rgba(248, 113, 113, ${lPulse.toFixed(2)})`;
+          ctx.lineWidth = 1.8;
+          ctx.setLineDash([5, 3]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.beginPath();
+          ctx.arc(tgtP.x, tgtP.y, 4.2 * tgtP.k, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(254, 202, 202, ${lPulse.toFixed(2)})`;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+
+      // Pixel-art Scout Drone sprite
+      const sp = isP2Drone ? sprites.droneP2 : sprites.droneP1;
+      const w = snapDev(24 * pxScale), h = snapDev(24 * pxScale);
+      const dx = snapDev(droneP.x - w * 0.5);
+      const dy = snapDev(droneP.y - h * 0.55);
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(sp, dx, dy, w, h);
+      ctx.restore();
+    }
+
+    // Build depth-sorted draw queue combining Tile Stones, Scout Drones, and Cyber-Fighters!
     // In Ortho mode, lock to crisp integer pixel multiples; in 3D Persp mode, scale smoothly with depth (snapped to whole device pixels for w/h/pos so sprites never jitter or drop suddenly across the E1–A5 line).
     const snapPxScale = (rawK) => proj.isPersp
       ? Math.max(0.75, rawK * 0.90)
@@ -11762,6 +12749,9 @@
       }
       const wx = tileWx(colF), wy = tileWy(rowF);
       const baseDepth = proj.isSE ? (wx + wy) : wy;
+      if (isScoutDroneObject(obj)) {
+        return { kind: "drone", obj, wx, wy, zFloor, depth: obj.airborne ? (baseDepth + 14) : (baseDepth + 1.5) };
+      }
       return { kind: "stone", obj, wx, wy, zFloor, depth: isObjectIntangible(obj) ? (baseDepth - 0.5) : baseDepth };
     });
 
@@ -11776,6 +12766,10 @@
         const item = drawList[i];
         if (item.kind === "stone") {
           drawTileStone3D(item.obj, item.wx, item.wy, item.zFloor);
+          continue;
+        }
+        if (item.kind === "drone") {
+          drawScoutDrone3D(item.obj, item.wx, item.wy, item.zFloor);
           continue;
         }
       const ground = proj.project(clashWx, clashWy, zFloor + 0.35);
@@ -11879,6 +12873,10 @@
           drawTileStone3D(ur.obj, ur.wx, ur.wy, ur.zFloor);
           continue;
         }
+        if (ur.kind === "drone") {
+          drawScoutDrone3D(ur.obj, ur.wx, ur.wy, ur.zFloor);
+          continue;
+        }
         const palKey = ur.uid === "p1" ? P1_PAL_KEY : P2_PAL_KEY;
         const ground = proj.project(ur.wx, ur.wy, ur.zFloor + 0.35);
         const pxScale = snapPxScale(ground.k);
@@ -11925,8 +12923,27 @@
         }
         ctx.restore();
 
-        // Brace for Impact shield aura around fighter torso
-        if (state.units[ur.uid].defenseBuff > 0) {
+        // Brace / Siege / Demon Time visual auras around fighter
+        const uObj3D = state.units[ur.uid];
+        if (uObj3D.siegeState === "active" || uObj3D.siegeState === "setup") {
+          const sPulse = 0.65 + 0.3 * Math.sin(state.tick * 0.14);
+          ctx.save();
+          ctx.beginPath(); ctx.ellipse(ground.x, fy + 0.5, 16.5 * pxScale, 6.2 * pxScale, 0, 0, Math.PI * 2);
+          ctx.lineWidth = uObj3D.siegeState === "active" ? 2.4 : 1.5;
+          if (uObj3D.siegeState === "setup") ctx.setLineDash([4, 3]);
+          ctx.strokeStyle = `rgba(192, 132, 252, ${sPulse.toFixed(2)})`;
+          ctx.stroke();
+          ctx.restore();
+        }
+        if (uObj3D.demonTime) {
+          const dPulse = 0.65 + 0.35 * Math.sin(state.tick * 0.24);
+          ctx.save();
+          ctx.beginPath(); ctx.ellipse(ground.x, fy - 19 * pxScale, 15 * pxScale, 21 * pxScale, 0, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(217, 70, 239, ${(0.18 * dPulse).toFixed(2)})`; ctx.fill();
+          ctx.lineWidth = 1.9; ctx.strokeStyle = `rgba(240, 171, 252, ${dPulse.toFixed(2)})`; ctx.stroke();
+          ctx.restore();
+        }
+        if (uObj3D.defenseBuff > 0) {
           const shPulse = 0.65 + 0.3 * Math.sin(state.tick * 0.14);
           ctx.save();
           ctx.beginPath(); ctx.ellipse(ground.x, fy - 19 * pxScale, 13 * pxScale, 19.5 * pxScale, 0, 0, Math.PI * 2);
@@ -12300,6 +13317,23 @@
         ctx.strokeStyle = isHov ? "#fef3c7" : isMetal ? "#fbbf24" : "#cbd5e1";
         ctx.stroke();
       });
+    } else if (state.dronePlaceActive || state.droneRepositionActive) {
+      const au = state.units[state.activeSide];
+      const dOpts = state.dronePlaceActive
+        ? getScoutDronePlacementTiles(au)
+        : (getUnitScoutDrone(au.id) ? getScoutDroneRepositionTiles(getUnitScoutDrone(au.id)) : []);
+      const pulse = 0.65 + 0.35 * Math.sin(state.tick * 0.22);
+      dOpts.forEach((t) => {
+        const cx = ORIGIN_X + t.col * CELL + CELL / 2;
+        const cy = ORIGIN_Y + t.row * CELL + CELL / 2;
+        const isHov = state.hoveredTile && state.hoveredTile.row === t.row && state.hoveredTile.col === t.col;
+        drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.6, OCT_CUT - 0.4);
+        ctx.fillStyle = isHov ? "rgba(56, 189, 248, 0.48)" : `rgba(56, 189, 248, ${(0.22 * pulse).toFixed(2)})`;
+        ctx.fill();
+        ctx.lineWidth = isHov ? 2.6 : 1.9;
+        ctx.strokeStyle = isHov ? "#e0f2fe" : "#38bdf8";
+        ctx.stroke();
+      });
     } else if (isPalmStoneBoardPickActive()) {
       const pa = state.pendingAttack;
       const pick = pa.palmStonePick;
@@ -12468,7 +13502,7 @@
 
     // Hover / pending-move path preview (normal gameplay mode only)
     const previewTile2D = state.touchPendingMove || state.hoveredTile;
-    if (!state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pushChoice && !state.attackTargetSelect && !state.quickStepActive && !state.tileStonePlaceActive && previewTile2D) {
+    if (!state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pushChoice && !state.attackTargetSelect && !state.quickStepActive && !state.tileStonePlaceActive && !state.dronePlaceActive && !state.droneRepositionActive && previewTile2D) {
       const hKey = tileKey(previewTile2D.row, previewTile2D.col);
       const entry = state.reachable.get(hKey);
       const cx = ORIGIN_X + previewTile2D.col * CELL + CELL / 2;
@@ -12622,6 +13656,7 @@
 
     // Draw Battlefield Objects (Tile Stones — 36x36 centered inside 48x48 tile so tile edges stay visible!)
     state.objects.forEach((obj) => {
+      if (isScoutDroneObject(obj)) return;
       let colF = obj.col, rowF = obj.row;
       if (state.objectAnim && state.objectAnim.objId === obj.id) {
         const oa = state.objectAnim;
@@ -12687,6 +13722,69 @@
       const sparkStep = state.animate ? Math.floor(state.tick / 5) : 0;
       drawClashSparks(ctx, seamX, seamY, 1.35, P1_PAL_KEY, P2_PAL_KEY, sparkStep);
     }
+
+    // Draw Scout Drones (hovering over the tile with a ground shadow + tether + lock laser!)
+    state.objects.forEach((obj) => {
+      if (!isScoutDroneObject(obj)) return;
+      let colF = obj.col, rowF = obj.row;
+      if (state.objectAnim && state.objectAnim.objId === obj.id) {
+        const oa = state.objectAnim;
+        const a = oa.path[oa.segIdx], b = oa.path[oa.segIdx + 1], t = oa.progress;
+        const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+        colF = a.col + (b.col - a.col) * ease;
+        rowF = a.row + (b.row - a.row) * ease;
+      }
+      const isP2Drone = obj.ownerId === "p2";
+      const isAir = Boolean(obj.airborne);
+      const cx = ORIGIN_X + colF * CELL + CELL / 2;
+      const cy = ORIGIN_Y + rowF * CELL + CELL / 2;
+      const bob = state.animate ? Math.sin(state.tick * 0.14 + (isP2Drone ? 2.1 : 0)) * (isAir ? 1.6 : 0.8) : 0;
+      const liftY = (isAir ? 13 : 3) + bob;
+      const shY = cy + 9.5;
+      const dY = cy - liftY;
+
+      ctx.save();
+      // Ground shadow showing the exact tile the drone hovers over
+      ctx.fillStyle = isAir ? "rgba(0, 0, 0, 0.42)" : "rgba(0, 0, 0, 0.58)";
+      ctx.beginPath();
+      ctx.ellipse(cx, shY, isAir ? 7.5 : 10.5, isAir ? 2.8 : 3.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = isP2Drone ? "rgba(244, 63, 94, 0.58)" : "rgba(56, 189, 248, 0.62)";
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+
+      if (isAir) {
+        ctx.beginPath();
+        ctx.moveTo(cx, shY);
+        ctx.lineTo(cx, dY + 8);
+        ctx.strokeStyle = isP2Drone ? "rgba(244, 63, 94, 0.42)" : "rgba(56, 189, 248, 0.44)";
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([2.5, 2.5]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      if (obj.lockedTargetId) {
+        const lockedU = state.units[obj.lockedTargetId];
+        if (lockedU && lockedU.hunted && lockedU.huntedSource === "drone") {
+          const lx = ORIGIN_X + lockedU.col * CELL + CELL / 2;
+          const ly = ORIGIN_Y + lockedU.row * CELL + CELL / 2;
+          const lPulse = 0.55 + 0.35 * Math.sin(state.tick * 0.25);
+          ctx.beginPath();
+          ctx.moveTo(cx, dY);
+          ctx.lineTo(lx, ly);
+          ctx.strokeStyle = `rgba(248, 113, 113, ${lPulse.toFixed(2)})`;
+          ctx.lineWidth = 1.8;
+          ctx.setLineDash([4, 3]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+      ctx.restore();
+
+      const sp = isP2Drone ? sprites.droneP2 : sprites.droneP1;
+      ctx.drawImage(sp, Math.round(cx - 12), Math.round(dY - 12), 24, 24);
+    });
 
     // Strike / Counter / Dodge / Block VFX
     if (state.hitFx) {
@@ -13153,7 +14251,8 @@
       const showBackPalmCover = isPalmStoneBoardPickActive();
       const showSkipPush = !showBackPalmCover && Boolean(state.pushChoice && !state.pushChoice.forced && isLocalPlayerSide(state.pushChoice.pusherId));
       const showCancelTarget = !showBackPalmCover && !showSkipPush && Boolean(state.attackTargetSelect);
-      skipPushBtn.classList.toggle("hidden", !(showBackPalmCover || showSkipPush || showCancelTarget));
+      const showCancelDrone = !showBackPalmCover && !showSkipPush && !showCancelTarget && Boolean(state.dronePlaceActive || state.droneRepositionActive);
+      skipPushBtn.classList.toggle("hidden", !(showBackPalmCover || showSkipPush || showCancelTarget || showCancelDrone));
       if (showBackPalmCover) {
         skipPushBtn.textContent = "← Back to Reactions";
       } else if (showSkipPush) {
@@ -13164,6 +14263,8 @@
             : "Skip Push";
       } else if (showCancelTarget) {
         skipPushBtn.textContent = "Cancel Target";
+      } else if (showCancelDrone) {
+        skipPushBtn.textContent = state.dronePlaceActive ? "Cancel Deploy" : "Cancel Move";
       }
     }
 
@@ -13239,6 +14340,10 @@
     } else if (state.tileStonePlaceActive) {
       const onMetalNote = isOnTileType(activeUnit, "metal") ? " (+100 HP Reinforced bonus active!)" : " (Placing on a Reinforced Tile grants +100 HP!)";
       hint.innerHTML = `<strong>Place Tile Stone:</strong> Click any highlighted adjacent space to drop cover${onMetalNote} — or click elsewhere to cancel.`;
+    } else if (state.dronePlaceActive) {
+      hint.innerHTML = `<strong>Deploy Scout Drone (120 HP · Low Hover):</strong> Click any highlighted adjacent space to deploy behind cover — or click elsewhere / <strong>Cancel Deploy</strong>.`;
+    } else if (state.droneRepositionActive) {
+      hint.innerHTML = `<strong>Reposition Scout Drone (up to 2px):</strong> Click any highlighted cyan space to move your Scout Drone — or click elsewhere / <strong>Cancel Move</strong>.`;
     } else if (state.quickStepActive) {
       const qdNote = state.quickStepCommandId ? " (Command)" : state.quickStepRecallInfo ? " via Emergency Recall" : state.quickStepDeckIndex !== null ? " via Quick Draw" : "";
       hint.innerHTML = `<strong>Quick Step${qdNote} (0 MP):</strong> Click a highlighted cyan cardinal space (or click elsewhere to cancel).`;
@@ -13261,9 +14366,11 @@
       hint.innerHTML = `<strong>Void Space!</strong> Only moving &amp; downloading allowed — ending turn here deals <strong>${calcAbyssDamage(activeUnit)} Abyss DMG</strong>!`;
     } else if (canAct && state.hasBracedThisTurn) {
       const curDef = effectiveDefenseBuff(activeUnit);
-      const braceLbl = curDef > 0
-        ? `Braced (+${curDef} DEF${activeUnit.defenseBuffType === "temp_block" ? " · Temp Block" : ""})!`
-        : `Defensive Stance Broken!`;
+      const braceLbl = activeUnit.demonTime
+        ? `Demon Time Active! (Ultra Instinct DODGE)`
+        : curDef > 0
+          ? `Braced (+${curDef} DEF${activeUnit.defenseBuffType === "temp_block" ? " · Temp Block" : ""})!`
+          : `Defensive Stance Broken!`;
       hint.innerHTML = needDL
         ? `<strong>${braceLbl}</strong> Actions locked — open <strong>Deck</strong> to queue downloads, then click <strong>End Turn</strong>.`
         : `<strong>${braceLbl}</strong> Actions locked — queue any downloads in <strong>Deck</strong> or click <strong>End Turn</strong>.`;
@@ -13450,10 +14557,15 @@
     if (effDef > 0) {
       badges.push(entity.defenseBuffType === "temp_block"
         ? `<div class="tt-buff-badge">TEMP BLOCK: +${effDef} DEF (VANISHES ON MOVE/ATK)</div>`
-        : `<div class="tt-buff-badge">BARRIER: +${effDef} DEF</div>`);
+        : entity.defenseBuffType === "siege_barrier"
+          ? `<div class="tt-buff-badge tt-siege">SIEGE BARRIER: +${effDef} DEF (REFRESHES 25/t)</div>`
+          : `<div class="tt-buff-badge">BARRIER: +${effDef} DEF</div>`);
     }
+    if (entity.demonTime) badges.push(`<div class="tt-buff-badge tt-demon">DEMON TIME: FREE ULTRA INSTINCT DODGE</div>`);
+    if (entity.siegeState === "setup") badges.push(`<div class="tt-buff-badge tt-siege">SIEGE MODE (SETUP): ACTIVATES NEXT TURN</div>`);
+    if (entity.siegeState === "active") badges.push(`<div class="tt-buff-badge tt-siege">SIEGE MODE: ROOTED · +2px RANGE · 25 HP/t</div>`);
     if (entity.stunned) badges.push(`<div class="tt-buff-badge tt-stun">STUNNED: NEXT TURN SKIPPED</div>`);
-    if (entity.hunted) badges.push(`<div class="tt-buff-badge tt-hunt">HUNTED: INCOMING SHOTS ARE SMART &amp; HOMING</div>`);
+    if (entity.hunted) badges.push(`<div class="tt-buff-badge tt-hunt">HUNTED${entity.huntedSource === "drone" ? " (DRONE LOCK)" : ""}: INCOMING SHOTS ARE SMART &amp; HOMING</div>`);
     if (entity.mblPenalty > 0) badges.push(`<div class="tt-buff-badge tt-slow">${(entity.mblPenaltySource || "OCEAN").toUpperCase()} SLOW: -1 MBL</div>`);
     if (isOnTileType(entity, "ice")) badges.push(`<div class="tt-buff-badge tt-slow">ICE TILE: SLIDE ON END TURN</div>`);
     if (isOnTileType(entity, "thin_ice")) badges.push(`<div class="tt-buff-badge tt-slow">THIN ICE: SLIDE ON END TURN</div>`);
@@ -13648,7 +14760,7 @@
     const reachEntry = state.reachable.get(k);
     const isMovePreview = Boolean(state.touchPendingMove && state.touchPendingMove.row === row && state.touchPendingMove.col === col && reachEntry);
 
-    const obj = objectAt(row, col);
+    const objsHere = state.objects.filter((o) => o.row === row && o.col === col);
     const charsHere = unitsAt(row, col);
 
     const sections = [];
@@ -13656,7 +14768,35 @@
       sections.push(`<div class="msp-badges msp-reveal"><span class="msp-badge ${crEntry.roundsLeft === 1 ? "danger" : "warn"}">CRUMBLING: Collapses in ${crEntry.roundsLeft} round${crEntry.roundsLeft === 1 ? "" : "s"}</span></div>`);
     }
 
-    if (obj) {
+    objsHere.forEach((obj) => {
+      if (isScoutDroneObject(obj)) {
+        const owner = state.units[obj.ownerId];
+        const ownerMbl = owner ? effectiveStat(owner, "mbl") : 3;
+        const hpPct = Math.max(0, Math.min(100, (obj.hp / Math.max(1, obj.maxHp)) * 100));
+        const dBadges = [];
+        if (obj.airborne) {
+          dBadges.push(`<span class="msp-badge fog">AIRBORNE · SHOT-Only · Ignores Tiles · Shots are SMART</span>`);
+          dBadges.push(`<span class="msp-badge">Full-Field Lock Target · Auto-Dodge MBL ${ownerMbl}</span>`);
+        } else {
+          dBadges.push(`<span class="msp-badge warn">LOW HOVER · Can Take Cover &amp; Tile Effects · Melee Targetable</span>`);
+          dBadges.push(`<span class="msp-badge">3px Scan Radius · Auto-Dodge MBL ${ownerMbl}${tType === "mist" ? " (+2 Fog!)" : ""}</span>`);
+        }
+        if (obj.lockedTargetId && state.units[obj.lockedTargetId] && state.units[obj.lockedTargetId].hunted && state.units[obj.lockedTargetId].huntedSource === "drone") {
+          dBadges.push(`<span class="msp-badge danger">LOCKED ON: ${state.units[obj.lockedTargetId].name} (HUNT)</span>`);
+        }
+        sections.push(`
+          <div class="msp-card ${obj.ownerId || "p1"} msp-reveal">
+            <div class="msp-card-top">
+              <span class="msp-card-name">${obj.name || "Scout Drone"}</span>
+              <span class="msp-card-sub">${obj.airborne ? "AIRBORNE DRONE" : "LOW-HOVER DRONE"}</span>
+            </div>
+            <div class="msp-bar-row"><span>HP</span><strong>${obj.hp} / ${obj.maxHp}</strong></div>
+            <div class="msp-hp-bar"><div class="msp-hp-fill" style="width:${hpPct}%"></div></div>
+            <div class="msp-badges">${dBadges.join("")}</div>
+          </div>
+        `);
+        return;
+      }
       const intang = isObjectIntangible(obj);
       const hpPct = Math.max(0, Math.min(100, (obj.hp / Math.max(1, obj.maxHp)) * 100));
       const mimicLbl = (TILE_META[obj.mimicTile || "concrete"] && TILE_META[obj.mimicTile || "concrete"].label) || "Concrete Tile";
@@ -13677,7 +14817,7 @@
           <div class="msp-badges">${objBadges.join("")}</div>
         </div>
       `);
-    }
+    });
 
     charsHere.forEach((u) => {
       const cls = getUnitClass(u);
@@ -13690,10 +14830,15 @@
       if (effDef > 0) {
         uBadges.push(u.defenseBuffType === "temp_block"
           ? `<span class="msp-badge warn">TEMP BLOCK: +${effDef} DEF (vanishes on move/atk)</span>`
-          : `<span class="msp-badge">BARRIER: +${effDef} DEF</span>`);
+          : u.defenseBuffType === "siege_barrier"
+            ? `<span class="msp-badge heavy">SIEGE BARRIER: +${effDef} DEF (refreshes 25/t)</span>`
+            : `<span class="msp-badge">BARRIER: +${effDef} DEF</span>`);
       }
+      if (u.demonTime) uBadges.push(`<span class="msp-badge danger">DEMON TIME: Free Ultra Instinct DODGE</span>`);
+      if (u.siegeState === "setup") uBadges.push(`<span class="msp-badge heavy">SIEGE MODE (Setup): Activates Next Turn</span>`);
+      if (u.siegeState === "active") uBadges.push(`<span class="msp-badge heavy">SIEGE MODE: ROOTED · +2px Range · 25 HP/t</span>`);
       if (u.stunned) uBadges.push(`<span class="msp-badge danger">STUNNED: Next Turn Skipped</span>`);
-      if (u.hunted) uBadges.push(`<span class="msp-badge danger">HUNTED: Incoming SHOTs are SMART &amp; HOMING</span>`);
+      if (u.hunted) uBadges.push(`<span class="msp-badge danger">HUNTED${u.huntedSource === "drone" ? " (Drone Lock)" : ""}: Incoming SHOTs are SMART &amp; HOMING</span>`);
       if (u.mblPenalty > 0) uBadges.push(`<span class="msp-badge fog">${(u.mblPenaltySource || "OCEAN").toUpperCase()} SLOW: -1 MBL</span>`);
       if (!hideOppClass && isEntityHeavy(u)) uBadges.push(`<span class="msp-badge heavy">HEAVY · Stops Pushed Stones</span>`);
       sections.push(`
@@ -14066,6 +15211,27 @@
       }
       return;
     }
+    if (state.dronePlaceActive) {
+      state.touchPendingMove = null;
+      if (hit) executeScoutDronePlace(hit.row, hit.col);
+      else {
+        state.dronePlaceActive = false;
+        state.dronePlaceSrc = null;
+        refreshReachable();
+        syncUI();
+      }
+      return;
+    }
+    if (state.droneRepositionActive) {
+      state.touchPendingMove = null;
+      if (hit) executeDroneReposition(hit.row, hit.col);
+      else {
+        state.droneRepositionActive = false;
+        refreshReachable();
+        syncUI();
+      }
+      return;
+    }
     if (state.quickStepActive) {
       state.touchPendingMove = null;
       if (hit) executeQuickStepMove(hit.row, hit.col);
@@ -14209,6 +15375,14 @@
   if (btnSkipPushEl) btnSkipPushEl.addEventListener("click", () => {
     if (isPalmStoneBoardPickActive()) { cancelPalmStoneBoardPick(); return; }
     if (state.attackTargetSelect) { cancelAttackTargetSelect(); return; }
+    if (state.dronePlaceActive || state.droneRepositionActive) {
+      state.dronePlaceActive = false;
+      state.dronePlaceSrc = null;
+      state.droneRepositionActive = false;
+      refreshReachable();
+      syncUI();
+      return;
+    }
     skipSolarPalmPush();
   });
 
@@ -14288,8 +15462,10 @@
       else if (displayDrawerEl && displayDrawerEl.classList.contains("open")) setDisplayDrawerOpen(false);
       else if (net.modalOpen) closeMpModal();
       else if (state.statsEditorUnitId) closeStatsModal();
+      else if (state.modalMode === "action_confirm") { state.actionConfirm = null; state.modalMode = "hand"; renderCardModal(); }
       else if (isCardModalOpen()) closeCardModal();
       else if (state.tileStonePlaceActive) { state.tileStonePlaceActive = false; state.tileStonePlaceSrc = null; refreshReachable(); syncUI(); }
+      else if (state.dronePlaceActive || state.droneRepositionActive) { state.dronePlaceActive = false; state.dronePlaceSrc = null; state.droneRepositionActive = false; refreshReachable(); syncUI(); }
       else if (state.objectPusherOpen && state.objectPusherTarget) { state.objectPusherTarget = null; state.objectPusherChoices = null; syncUI(); }
       else if (isAdminBoardMode()) { exitAdminBoardModes(); refreshReachable(); syncUI(); }
     }
@@ -14378,10 +15554,13 @@
       stats: hideClassStats ? { tgh: 3, mbl: 3, tac: 3 } : { ...u.stats },
       defenseBuff: u.defenseBuff,
       defenseBuffType: u.defenseBuffType || null,
+      demonTime: !!u.demonTime,
+      siegeState: u.siegeState || null,
       stunned: !!u.stunned,
       hunted: !!u.hunted,
       huntedBy: u.huntedBy || null,
       huntedAppliedTurn: u.huntedAppliedTurn || 0,
+      huntedSource: u.huntedSource || null,
       mblPenalty: u.mblPenalty,
       mblPenaltySource: u.mblPenaltySource,
       mblSlowPending: u.mblSlowPending,
@@ -14668,8 +15847,11 @@
         const defender = state.units[state.pendingAttack.defenderId];
         const atkCard = BATTLE_CARDS[state.pendingAttack.atkCardId];
         const isShot = !!state.pendingAttack.isShot;
+        const isLunge = !!state.pendingAttack.isLunge;
+        const fromSiege = !!state.pendingAttack.fromSiege;
+        const teleportedFrom = state.pendingAttack.teleportedFrom ? { ...state.pendingAttack.teleportedFrom } : null;
         closeReactionOverlay();
-        applyDamageHit(attacker, defender, atkCard, "attack", isShot);
+        applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom, fromSiege });
       }
       return;
     }
@@ -14735,6 +15917,13 @@
         state.tileStonePlaceActive = true;
         state.tileStonePlaceSrc = p.src || null;
         executeTileStonePlace(p.row, p.col);
+      } else if (action === "PLACE_SCOUT_DRONE") {
+        state.dronePlaceActive = true;
+        state.dronePlaceSrc = p.src || null;
+        executeScoutDronePlace(p.row, p.col);
+      } else if (action === "DRONE_REPOSITION") {
+        state.droneRepositionActive = true;
+        executeDroneReposition(p.row, p.col);
       } else if (action === "CARD_RETURN") {
         state.retrievalSource = p.source || null;
         state.returnSelectedIndices = Array.isArray(p.indices) ? [...p.indices] : [];
