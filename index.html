@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Project Last Hope — 5×5 Battle Prototype</title>
-  <link rel="stylesheet" href="styles.css?v=94" />
+  <link rel="stylesheet" href="styles.css?v=95" />
 </head>
 <body>
   <div class="viewport-wrap">
@@ -116,10 +116,10 @@
           <div class="display-drawer-group">
             <div class="section-label">3D Projection</div>
             <div class="admin-toggle-row" role="group" aria-label="3D projection mode">
-              <button id="btn-proj-persp" class="hud-mini-btn active" type="button" disabled title="3D perspective projection (used in 45° Side / SE Corner)">
+              <button id="btn-proj-persp" class="hud-mini-btn" type="button" disabled title="3D perspective projection (used in 45° Side / SE Corner)">
                 3D Persp
               </button>
-              <button id="btn-proj-ortho" class="hud-mini-btn" type="button" disabled title="Orthographic isometric/oblique projection (used in 45° Side / SE Corner)">
+              <button id="btn-proj-ortho" class="hud-mini-btn active" type="button" disabled title="Orthographic isometric/oblique projection (used in 45° Side / SE Corner)">
                 Ortho
               </button>
             </div>
@@ -150,7 +150,13 @@
             <span class="chat-unread-badge hidden" id="chat-unread-badge">0</span>
           </button>
         </div>
-        <canvas id="battlefield-canvas" width="540" height="540"></canvas>
+        <div class="board-canvas-wrap" id="board-canvas-wrap">
+          <button id="btn-scroll-up" class="board-scroll-btn scroll-up hidden" type="button" aria-label="Scroll battlefield up" title="Scroll up">▲</button>
+          <button id="btn-scroll-down" class="board-scroll-btn scroll-down hidden" type="button" aria-label="Scroll battlefield down" title="Scroll down">▼</button>
+          <button id="btn-scroll-left" class="board-scroll-btn scroll-left hidden" type="button" aria-label="Scroll battlefield left" title="Scroll left">◀</button>
+          <button id="btn-scroll-right" class="board-scroll-btn scroll-right hidden" type="button" aria-label="Scroll battlefield right" title="Scroll right">▶</button>
+          <canvas id="battlefield-canvas" width="540" height="540"></canvas>
+        </div>
         <div class="stage-hint-wrap">
           <p class="stage-hint" id="stage-hint">
             Move into the opponent's space to strike with <strong>Deck</strong> Battle Cards, or press <strong>End Turn</strong>.
@@ -286,6 +292,16 @@
 
         <div class="admin-console-body" id="admin-console-body">
         <div class="admin-tools-wrap" id="admin-tools-wrap">
+        <!-- Battlefield Size Selector (5x5, 7x7, 9x9) -->
+        <section class="hud-section">
+          <div class="section-label">Battlefield Size</div>
+          <div class="size-pill-row" role="group" aria-label="Battlefield size">
+            <button id="btn-size-5" class="size-pill-btn active" type="button" data-size="5">5×5</button>
+            <button id="btn-size-7" class="size-pill-btn" type="button" data-size="7">7×7</button>
+            <button id="btn-size-9" class="size-pill-btn" type="button" data-size="9">9×9</button>
+          </div>
+        </section>
+
         <!-- Map Editor: Tile Painter, Object Placer, Entity Placer & Object Pusher -->
         <section class="hud-section">
           <div class="section-label">Map Editor</div>
@@ -381,6 +397,6 @@
   </div>
 
   <script async src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-  <script src="battlefield.js?v=94"></script>
+  <script src="battlefield.js?v=95"></script>
 </body>
 </html>

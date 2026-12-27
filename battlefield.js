@@ -1,9 +1,11 @@
 (function () {
   "use strict";
 
-  const ROWS = ["A", "B", "C", "D", "E"];
-  const COLS = ["1", "2", "3", "4", "5"];
-  const GRID_SIZE = 5;
+  const ROWS = ["A", "B", "C", "D", "E", "F", "G", "H", "I"];
+  const COLS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
+  const VALID_GRID_SIZES = [5, 7, 9];
+  const VIEW_GRID_SIZE = 5; // Viewport always frames a crisp 5×5 window (no zoom-out on 7×7 / 9×9!)
+  let GRID_SIZE = 5;
 
   // Movement Point math in integer half-points (1.0 MP = 2, 1.5 MP = 3, Max accrued 9 MP = 18)
   const MAX_MP_HALF = 18;
@@ -813,7 +815,7 @@
   }
 
   function getUnitClass(unit) {
-    const cid = (unit && unit.classId && PLAYER_CLASSES[unit.classId]) ? unit.classId : "tester";
+    const cid = (unit && unit.classId && PLAYER_CLASSES[unit.classId]) ? unit.classId : "memory";
     return PLAYER_CLASSES[cid];
   }
 
@@ -879,8 +881,8 @@
     return [...(STARTER_DECKS[deckId] || STARTER_DECKS.standard)];
   }
 
-  function makeEntity(id, name, role, row, col, stats = { tgh: 3, mbl: 3, tac: 3 }, classId = "tester", deckId = null) {
-    const cls = PLAYER_CLASSES[classId] || PLAYER_CLASSES.tester;
+  function makeEntity(id, name, role, row, col, stats = { tgh: 3, mbl: 3, tac: 3 }, classId = "memory", deckId = null) {
+    const cls = PLAYER_CLASSES[classId] || PLAYER_CLASSES.memory;
     const effStats = cls.modifiable ? { ...stats } : { ...cls.stats };
     const maxHp = TGH_MAX_HP[effStats.tgh] || 800;
     const effDeckId = (deckId && STARTER_DECKS[deckId]) ? deckId : getStarterDeckIdForClass(cls.id, id);
@@ -964,13 +966,20 @@
     return entity.mpHalf - before;
   }
 
-  const DEFAULT_GRID = [
-    ["concrete", "concrete", "concrete", "concrete", "concrete"],
-    ["concrete", "concrete", "concrete", "concrete", "concrete"],
-    ["concrete", "concrete", "concrete", "concrete", "concrete"],
-    ["concrete", "concrete", "concrete", "concrete", "concrete"],
-    ["concrete", "concrete", "concrete", "concrete", "concrete"]
-  ];
+  function makeDefaultGrid(size = GRID_SIZE) {
+    return Array.from({ length: size }, () => Array.from({ length: size }, () => "concrete"));
+  }
+
+  function makeDefaultSpawns(size = GRID_SIZE) {
+    return {
+      p1: { row: Math.max(0, Math.floor(size / 2) - 1), col: 0 },
+      p2: { row: Math.min(size - 1, Math.ceil(size / 2)), col: size - 1 }
+    };
+  }
+
+  function storageKeyForSize(size = GRID_SIZE) {
+    return size === 5 ? STORAGE_KEY : `${STORAGE_KEY}_${size}x${size}`;
+  }
 
   // All 20 tiles from the reference sheet (in palette order)
   const TILE_ORDER = [
@@ -1042,26 +1051,26 @@
     half:     "Non-standable spacer showing that moving diagonally across it costs an extra +0.5 MP (+0.5px)."
   };
 
-  function loadPersistedBattlefield() {
+  function loadPersistedBattlefield(size = GRID_SIZE) {
     const fallback = {
-      grid: DEFAULT_GRID.map((r) => [...r]),
-      spawns: { p1: { row: 1, col: 0 }, p2: { row: 3, col: 4 } },
+      grid: makeDefaultGrid(size),
+      spawns: makeDefaultSpawns(size),
       baseObjects: []
     };
     try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
+      const raw = window.localStorage.getItem(storageKeyForSize(size));
       if (!raw) return fallback;
       const parsed = JSON.parse(raw);
-      const validGrid = Array.isArray(parsed.grid) && parsed.grid.length === GRID_SIZE &&
-        parsed.grid.every((row) => Array.isArray(row) && row.length === GRID_SIZE && row.every((k) => Boolean(TILE_META[k]) && k !== "half"));
-      const validSpawn = (s) => s && Number.isInteger(s.row) && Number.isInteger(s.col) && s.row >= 0 && s.row < GRID_SIZE && s.col >= 0 && s.col < GRID_SIZE;
+      const validGrid = Array.isArray(parsed.grid) && parsed.grid.length === size &&
+        parsed.grid.every((row) => Array.isArray(row) && row.length === size && row.every((k) => Boolean(TILE_META[k]) && k !== "half"));
+      const validSpawn = (s) => s && Number.isInteger(s.row) && Number.isInteger(s.col) && s.row >= 0 && s.row < size && s.col >= 0 && s.col < size;
       const grid = validGrid ? parsed.grid.map((r) => [...r]) : fallback.grid;
       const seenObj = new Set();
       const baseObjects = [];
       if (Array.isArray(parsed.baseObjects)) {
         parsed.baseObjects.forEach((o) => {
           if (!o || o.kind !== "tile_stone") return;
-          if (!Number.isInteger(o.row) || !Number.isInteger(o.col) || o.row < 0 || o.row >= GRID_SIZE || o.col < 0 || o.col >= GRID_SIZE) return;
+          if (!Number.isInteger(o.row) || !Number.isInteger(o.col) || o.row < 0 || o.row >= size || o.col < 0 || o.col >= size) return;
           const k = `${o.row},${o.col}`;
           if (seenObj.has(k)) return;
           const rawCell = grid[o.row][o.col];
@@ -1090,7 +1099,7 @@
 
   function savePersistedBattlefield() {
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      window.localStorage.setItem(storageKeyForSize(GRID_SIZE), JSON.stringify({
         grid: state.baseGrid,
         spawns: state.spawns,
         baseObjects: state.baseObjects
@@ -1100,7 +1109,7 @@
     }
   }
 
-  const initialSaved = loadPersistedBattlefield();
+  const initialSaved = loadPersistedBattlefield(GRID_SIZE);
 
   const CELL = 48;
   const HALF_DIAM = 24;
@@ -1120,8 +1129,8 @@
 
   const BOARD_PAD = 24;
   const HALF_OVERHANG = HALF_DIAM / 2;
-  const NATIVE_BOARD_W = GRID_SIZE * CELL + HALF_DIAM;
-  const NATIVE_BOARD_H = GRID_SIZE * CELL + HALF_DIAM;
+  const NATIVE_BOARD_W = VIEW_GRID_SIZE * CELL + HALF_DIAM;
+  const NATIVE_BOARD_H = VIEW_GRID_SIZE * CELL + HALF_DIAM;
   const ORIGIN_X = BOARD_PAD + HALF_OVERHANG;
   const ORIGIN_Y = BOARD_PAD + HALF_OVERHANG;
   const LOGICAL_W = NATIVE_BOARD_W + BOARD_PAD * 2;
@@ -1164,12 +1173,12 @@
       p2: { tgh: 3, mbl: 3, tac: 3 }
     },
     selectedClasses: {
-      p1: "tester",
-      p2: "tester"
+      p1: "memory",
+      p2: "memory"
     },
     selectedDecks: {
-      p1: "tester",
-      p2: "tester"
+      p1: "standard",
+      p2: "standard"
     },
     mpSpentThisTurnHalf: 0,
     quickStepActive: false,
@@ -1193,8 +1202,8 @@
     hasBracedThisTurn: false,   // locks Actions after pre-emptive Brace so player can still queue Downloads before End Turn
     pendingAttack: null,
     units: {
-      p1: makeEntity("p1", "Player 1", "P1", 1, 0, { tgh: 3, mbl: 3, tac: 3 }, "tester", "tester"),
-      p2: makeEntity("p2", "Player 2", "P2", 3, 4, { tgh: 3, mbl: 3, tac: 3 }, "tester", "tester")
+      p1: makeEntity("p1", "Player 1", "P1", initialSaved.spawns.p1.row, initialSaved.spawns.p1.col, { tgh: 3, mbl: 3, tac: 3 }, "memory", "standard"),
+      p2: makeEntity("p2", "Player 2", "P2", initialSaved.spawns.p2.row, initialSaved.spawns.p2.col, { tgh: 3, mbl: 3, tac: 3 }, "memory", "standard")
     },
     hoveredTile: null,
     inspectedTile: { row: 1, col: 0 },
@@ -1210,7 +1219,11 @@
     showReachable: true,
     animate: true,
     viewMode: "2d",   // "2d" | "side" | "se"
-    projMode: "persp", // "persp" | "ortho"
+    projMode: "ortho", // "ortho" | "persp"
+    camRow: 2,        // current smooth camera center row (locked to 2 on 5×5; pans [2..GRID_SIZE-3] on 7×7/9×9)
+    camCol: 2,        // current smooth camera center col
+    camTargetRow: 2,
+    camTargetCol: 2,
     tick: 0,
     log: [],
     timers: [],
@@ -1225,7 +1238,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v94";
+  const BUILD_VERSION = "v95";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
@@ -1248,6 +1261,7 @@
     errorMsg: "",
     matchStarted: false,
     firstTurnSide: "p1",
+    hostSelectedSize: 5,
     modalOpen: false,
     chatOpen: false,
     chatMessages: [],
@@ -3183,9 +3197,9 @@
   }
 
   // Sharpened Armored Perimeter Border Walls (2D frame matching the 24x24 Machined Half-Spaces)
-  function bakeBoardFrame() {
+  function bakeBoardFrame(size = GRID_SIZE) {
     const pad = 2;
-    const inner = GRID_SIZE * CELL + HALF_DIAM;
+    const inner = size * CELL + HALF_DIAM;
     const fw = inner + pad * 2;
     const c = makeCanvas(fw, fw), ctx = c.getContext("2d"), img = ctx.createImageData(fw, fw), d = img.data;
     const cBlack = hexToRgb("#06070a");
@@ -3207,8 +3221,8 @@
           const isN = iy < band, isS = iy > inner - 1 - band;
           const isW = ix < band, isE = ix > inner - 1 - band;
           if (isN || isS || isW || isE) {
-            const hc = Math.max(0, Math.min(GRID_SIZE, Math.round((ix - halfOff) / CELL)));
-            const hr = Math.max(0, Math.min(GRID_SIZE, Math.round((iy - halfOff) / CELL)));
+            const hc = Math.max(0, Math.min(size, Math.round((ix - halfOff) / CELL)));
+            const hr = Math.max(0, Math.min(size, Math.round((iy - halfOff) / CELL)));
             const md = Math.abs(ix - (hc * CELL + halfOff)) + Math.abs(iy - (hr * CELL + halfOff));
             if (md > HALF_DIAM / 2 + 1.0) {
               // Determine distance from outer edge & inner edge of this wall segment
@@ -4043,7 +4057,7 @@
   const ZERO_IDX = { lava: 0, coal: 0, circuit: 0, magnet: 0, ocean: 0, mist: 0, fan: 0, dark: 0, cloud: 0, sand: 0, earth: 0 };
 
   const sprites = {
-    boardFrame: bakeBoardFrame(),
+    boardFrames: { 5: bakeBoardFrame(5) },
     concrete: bakeConcreteTile(),
     tileStone: null,
     cracked: bakeCrackedTile(false),
@@ -4616,6 +4630,9 @@
         beginTurnDownloadBudget(nextUnit);
         if (gained > 0) {
           pushLog(`${nextUnit.name} turn: +${formatMp(gained)} MP (${formatMp(nextUnit.mpHalf)}/9 MP) · DL limit: ${nextUnit.dlBudget}.`);
+        }
+        if (GRID_SIZE > VIEW_GRID_SIZE) {
+          centerCameraOnTile(nextUnit.row, nextUnit.col, false);
         }
         state.busy = false;
         refreshReachable();
@@ -10520,6 +10537,151 @@
     syncUI();
   }
 
+  function getBoardFrameSprite(size = GRID_SIZE) {
+    if (!sprites.boardFrames[size]) {
+      sprites.boardFrames[size] = bakeBoardFrame(size);
+    }
+    return sprites.boardFrames[size];
+  }
+
+  function camMinBound() {
+    return 2;
+  }
+
+  function camMaxBound() {
+    return Math.max(2, GRID_SIZE - 3);
+  }
+
+  function clampCamVal(v) {
+    return Math.max(camMinBound(), Math.min(camMaxBound(), v));
+  }
+
+  function clampCamTarget() {
+    state.camTargetRow = clampCamVal(state.camTargetRow);
+    state.camTargetCol = clampCamVal(state.camTargetCol);
+    state.camRow = clampCamVal(state.camRow);
+    state.camCol = clampCamVal(state.camCol);
+  }
+
+  function centerCameraOnTile(row, col, instant = false) {
+    const tr = clampCamVal(row);
+    const tc = clampCamVal(col);
+    state.camTargetRow = tr;
+    state.camTargetCol = tc;
+    if (instant || GRID_SIZE <= VIEW_GRID_SIZE) {
+      state.camRow = tr;
+      state.camCol = tc;
+    }
+    syncScrollControlsUI();
+  }
+
+  function getScreenDirDelta(dir) {
+    if (state.viewMode === "se") {
+      if (dir === "up") return { dr: -1, dc: -1 };
+      if (dir === "down") return { dr: 1, dc: 1 };
+      if (dir === "left") return { dr: 1, dc: -1 };
+      if (dir === "right") return { dr: -1, dc: 1 };
+      return { dr: 0, dc: 0 };
+    }
+    if (dir === "up") return { dr: -1, dc: 0 };
+    if (dir === "down") return { dr: 1, dc: 0 };
+    if (dir === "left") return { dr: 0, dc: -1 };
+    if (dir === "right") return { dr: 0, dc: 1 };
+    return { dr: 0, dc: 0 };
+  }
+
+  function canPanCameraDir(dir) {
+    if (GRID_SIZE <= VIEW_GRID_SIZE) return false;
+    const { dr, dc } = getScreenDirDelta(dir);
+    const curR = Math.round(state.camTargetRow);
+    const curC = Math.round(state.camTargetCol);
+    const nr = clampCamVal(curR + dr);
+    const nc = clampCamVal(curC + dc);
+    return nr !== curR || nc !== curC;
+  }
+
+  function panCameraByScreenDir(dir) {
+    if (GRID_SIZE <= VIEW_GRID_SIZE) return false;
+    const { dr, dc } = getScreenDirDelta(dir);
+    const curR = Math.round(state.camTargetRow);
+    const curC = Math.round(state.camTargetCol);
+    const nr = clampCamVal(curR + dr);
+    const nc = clampCamVal(curC + dc);
+    if (nr === curR && nc === curC) {
+      syncScrollControlsUI();
+      return false;
+    }
+    state.camTargetRow = nr;
+    state.camTargetCol = nc;
+    syncScrollControlsUI();
+    return true;
+  }
+
+  let lastCamPanMs = 0;
+
+  function stepCameraPan() {
+    clampCamTarget();
+    const now = performance.now();
+    const dt = lastCamPanMs ? Math.min(0.1, Math.max(0.008, (now - lastCamPanMs) / 1000)) : 0.016;
+    lastCamPanMs = now;
+    const dr = state.camTargetRow - state.camRow;
+    const dc = state.camTargetCol - state.camCol;
+    if (!state.animate || (Math.abs(dr) < 0.004 && Math.abs(dc) < 0.004)) {
+      if (state.camRow !== state.camTargetRow || state.camCol !== state.camTargetCol) {
+        state.camRow = state.camTargetRow;
+        state.camCol = state.camTargetCol;
+        return true;
+      }
+      return false;
+    }
+    const alpha = 1 - Math.exp(-16 * dt);
+    state.camRow += dr * alpha;
+    state.camCol += dc * alpha;
+    return true;
+  }
+
+  function syncScrollControlsUI() {
+    const show = GRID_SIZE > VIEW_GRID_SIZE;
+    const dirs = [
+      ["up", "btn-scroll-up"],
+      ["down", "btn-scroll-down"],
+      ["left", "btn-scroll-left"],
+      ["right", "btn-scroll-right"]
+    ];
+    dirs.forEach(([dir, id]) => {
+      const btn = document.getElementById(id);
+      if (!btn) return;
+      btn.classList.toggle("hidden", !show);
+      btn.disabled = !show || !canPanCameraDir(dir);
+    });
+  }
+
+  function setBattlefieldSize(size, opts = {}) {
+    const nextSize = Number(size);
+    if (!VALID_GRID_SIZES.includes(nextSize)) return false;
+    if (!opts.fromOnline && !canUseAdminTools()) return false;
+    net.hostSelectedSize = nextSize;
+    if (nextSize === GRID_SIZE && !opts.force) {
+      syncUI();
+      return true;
+    }
+    GRID_SIZE = nextSize;
+    getBoardFrameSprite(GRID_SIZE);
+    const saved = loadPersistedBattlefield(GRID_SIZE);
+    state.battlefieldName = state.battlefieldName || "The Battlefield";
+    state.baseGrid = saved.grid.map((r) => [...r]);
+    state.baseObjects = Array.isArray(saved.baseObjects) ? saved.baseObjects.map((o) => ({ ...o })) : [];
+    state.spawns = { p1: { ...saved.spawns.p1 }, p2: { ...saved.spawns.p2 } };
+    resetBattlefield();
+    if (!opts.silent) {
+      pushLog(`[Admin] Battlefield resized to ${GRID_SIZE}×${GRID_SIZE} (${ROWS[0]}${COLS[0]}–${ROWS[GRID_SIZE - 1]}${COLS[GRID_SIZE - 1]}).`);
+    }
+    if (isHost() && !opts.fromOnline) {
+      broadcastNetState(true);
+    }
+    return true;
+  }
+
   function resetBattlefield() {
     if (isGuest()) return;
     clearScheduledTimeouts();
@@ -10614,8 +10776,8 @@
     hideMobileSpacePopup(false);
     const p1Name = isOnline() ? net.playerNames.p1 : "Player 1";
     const p2Name = isOnline() ? net.playerNames.p2 : "Player 2";
-    const p1Class = isOnline() ? (net.playerClasses.p1 || "memory") : (state.selectedClasses.p1 || "tester");
-    const p2Class = isOnline() ? (net.playerClasses.p2 || "memory") : (state.selectedClasses.p2 || "tester");
+    const p1Class = isOnline() ? (net.playerClasses.p1 || "memory") : (state.selectedClasses.p1 || "memory");
+    const p2Class = isOnline() ? (net.playerClasses.p2 || "memory") : (state.selectedClasses.p2 || "memory");
     const p1DeckId = getStarterDeckIdForClass(p1Class, "p1");
     const p2DeckId = getStarterDeckIdForClass(p2Class, "p2");
     state.units.p1 = makeEntity("p1", p1Name, "P1", state.spawns.p1.row, state.spawns.p1.col, state.customStats.p1, p1Class, p1DeckId);
@@ -10628,6 +10790,7 @@
     const startGain = earnTurnMp(firstUnit);
     beginTurnDownloadBudget(firstUnit);
     state.inspectedTile = { row: state.spawns[startSide].row, col: state.spawns[startSide].col };
+    centerCameraOnTile(firstUnit.row, firstUnit.col, true);
     state.log = [
       `${state.battlefieldName}: ${p1Name} at ${coordLabel(state.spawns.p1.row, state.spawns.p1.col)}, ${p2Name} at ${coordLabel(state.spawns.p2.row, state.spawns.p2.col)}. ${firstUnit.name} moves first (+${formatMp(startGain)} MP)!`
     ];
@@ -10656,7 +10819,7 @@
   let lastUnitScreen = { p1: null, p2: null };
 
   function resizeBattlefieldCanvas() {
-    const parent = canvas.parentElement;
+    const parent = canvas.closest(".battlefield-area") || canvas.parentElement;
     const rect = parent ? parent.getBoundingClientRect() : { width: 660, height: 600 };
     const mobile = isMobileViewport();
     const effectiveW = mobile ? Math.min(rect.width || window.innerWidth, window.innerWidth - 16) : rect.width;
@@ -10756,7 +10919,7 @@
   function tileWx(c) { return (c - (GRID_SIZE - 1) / 2) * CELL; }
   function tileWy(r) { return (r - (GRID_SIZE - 1) / 2) * CELL; }
 
-  function makeProjector3D(viewMode, projMode, cw, ch) {
+  function makeProjector3D(viewMode, projMode, cw, ch, panWx = 0, panWy = 0) {
     const isSE = viewMode === "se";
     const isPersp = projMode === "persp";
     const camDist = isSE ? 645 : 585;
@@ -10769,8 +10932,10 @@
     const cy = ch * (isSE ? (isPersp ? 0.455 : 0.515) : 0.538);
 
     function project(wx, wy, wz = 0) {
-      const u = isSE ? (wx - wy) * S45 : wx;
-      const v = isSE ? (wx + wy) * S45 : wy;
+      const lx = wx - panWx;
+      const ly = wy - panWy;
+      const u = isSE ? (lx - ly) * S45 : lx;
+      const v = isSE ? (lx + ly) * S45 : ly;
       const zDepth = v * S45 + wz * S45;
       const k = isPersp ? (camDist / Math.max(135, camDist - zDepth)) * scale : scale;
       return { x: cx + u * k, y: cy + (v * S45 - wz * S45) * k, k, v };
@@ -10790,12 +10955,12 @@
         const k = (camDist / Math.max(90, camDist - (t + b))) * scale;
         u = dx / k;
       }
-      const wx = isSE ? (u + v) * S45 : u;
-      const wy = isSE ? (v - u) * S45 : v;
-      return { wx, wy };
+      const lx = isSE ? (u + v) * S45 : u;
+      const ly = isSE ? (v - u) * S45 : v;
+      return { wx: lx + panWx, wy: ly + panWy };
     }
 
-    return { project, unproject, scale, isSE, isPersp };
+    return { project, unproject, scale, isSE, isPersp, panWx, panWy };
   }
 
   function fillPoly3D(pts, fill, stroke, lw = 1) {
@@ -10908,41 +11073,49 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cw, ch);
 
-    const proj = makeProjector3D(state.viewMode, state.projMode, cw, ch);
+    const panWx = (state.camCol - (GRID_SIZE - 1) / 2) * CELL;
+    const panWy = (state.camRow - (GRID_SIZE - 1) / 2) * CELL;
+    const proj = makeProjector3D(state.viewMode, state.projMode, cw, ch, panWx, panWy);
     lastProj3D = proj;
 
     const zBase = 3.0, zHalf = 15.75, zBorder = 15.75;
-    const B = 132;
+    const halfSpan = (GRID_SIZE * CELL) / 2;
+    const B = halfSpan + 12;
+    const wIn = halfSpan + 0.6;
+    const wMid = halfSpan + 5.7;
+    const wOut = halfSpan + 11.1;
+    const rIn = halfSpan + 3.5;
+    const rOut = halfSpan + 8.4;
 
     // Painter-sorted individual Border Wall segments, Half Spaces & Tiles (no solid underside sheet so Void spaces open transparently onto the Matrix backdrop!)
     const items = [];
 
-    // 20 individual sharpened trapezoidal border wall pieces tucked snugly between the outer Half Spaces (48-unit grid)
+    // Individual sharpened trapezoidal border wall pieces tucked snugly between the outer Half Spaces (48-unit grid)
     for (let i = 0; i < GRID_SIZE; i++) {
       const cx = tileWx(i), cy = tileWy(i);
       // North edge piece (between North Half Spaces, flush against row 0)
       items.push({
-        kind: "border", edge: "n", wx: cx, wy: -125.7, depth: (proj.isSE ? (cx - 125.7) : -125.7) - 0.05,
-        verts: [[cx - 22.5, -131.1], [cx + 22.5, -131.1], [cx + 12.3, -120.6], [cx - 12.3, -120.6]],
-        rail:  [[cx - 19.2, -128.4], [cx + 19.2, -128.4], [cx + 14.5, -123.5], [cx - 14.5, -123.5]]
+        kind: "border", edge: "n", wx: cx, wy: -wMid, depth: (proj.isSE ? (cx - wMid) : -wMid) - 0.05,
+        verts: [[cx - 22.5, -wOut], [cx + 22.5, -wOut], [cx + 12.3, -wIn], [cx - 12.3, -wIn]],
+        rail:  [[cx - 19.2, -rOut], [cx + 19.2, -rOut], [cx + 14.5, -rIn], [cx - 14.5, -rIn]]
       });
-      // South edge piece (between South Half Spaces, flush against row 4)
+      // South edge piece (between South Half Spaces, flush against bottom row)
       items.push({
-        kind: "border", edge: "s", wx: cx, wy: 125.7, depth: (proj.isSE ? (cx + 125.7) : 125.7) + 0.05,
-        verts: [[cx - 12.3, 120.6], [cx + 12.3, 120.6], [cx + 22.5, 131.1], [cx - 22.5, 131.1]],
-        rail:  [[cx - 14.5, 123.5], [cx + 14.5, 123.5], [cx + 19.2, 128.4], [cx - 19.2, 128.4]]
+        kind: "border", edge: "s", wx: cx, wy: wMid, depth: (proj.isSE ? (cx + wMid) : wMid) + 0.05,
+        verts: [[cx - 12.3, wIn], [cx + 12.3, wIn], [cx + 22.5, wOut], [cx - 22.5, wOut]],
+        rail:  [[cx - 14.5, rIn], [cx + 14.5, rIn], [cx + 19.2, rOut], [cx - 19.2, rOut]]
       });
       // West edge piece (between West Half Spaces, flush against col 0)
       items.push({
-        kind: "border", edge: "w", wx: -125.7, wy: cy, depth: (proj.isSE ? (-125.7 + cy) : cy) - 0.05,
-        verts: [[-131.1, cy - 22.5], [-120.6, cy - 12.3], [-120.6, cy + 12.3], [-131.1, cy + 22.5]],
-        rail:  [[-128.4, cy - 19.2], [-123.5, cy - 14.5], [-123.5, cy + 14.5], [-128.4, cy + 19.2]]
+        kind: "border", edge: "w", wx: -wMid, wy: cy, depth: (proj.isSE ? (-wMid + cy) : cy) - 0.05,
+        verts: [[-wOut, cy - 22.5], [-wIn, cy - 12.3], [-wIn, cy + 12.3], [-wOut, cy + 22.5]],
+        rail:  [[-rOut, cy - 19.2], [-rIn, cy - 14.5], [-rIn, cy + 14.5], [-rOut, cy + 19.2]]
       });
-      // East edge piece (between East Half Spaces, flush against col 4)
+      // East edge piece (between East Half Spaces, flush against rightmost col)
       items.push({
-        kind: "border", edge: "e", wx: 125.7, wy: cy, depth: (proj.isSE ? (125.7 + cy) : cy) + 0.05,
-        verts: [[120.6, cy - 12.3], [131.1, cy - 22.5], [131.1, cy + 22.5], [120.6, cy + 12.3]],
-        rail:  [[123.5, cy - 14.5], [128.4, cy - 19.2], [128.4, cy + 19.2], [123.5, cy + 14.5]]
+        kind: "border", edge: "e", wx: wMid, wy: cy, depth: (proj.isSE ? (wMid + cy) : cy) + 0.05,
+        verts: [[wIn, cy - 12.3], [wOut, cy - 22.5], [wOut, cy + 22.5], [wIn, cy + 12.3]],
+        rail:  [[rIn, cy - 14.5], [rOut, cy - 19.2], [rOut, cy + 19.2], [rIn, cy + 14.5]]
       });
     }
 
@@ -11572,7 +11745,7 @@
       if (fx.framesLeft <= 0) state.hitFx = null;
     }
 
-    // Coordinate labels along outer 3D edges
+    // Coordinate labels along outer 3D edges (pinned to canvas top/left in Side view when scrolled on larger boards)
     if (state.showCoords) {
       ctx.save();
       ctx.font = "bold 12px ui-monospace, SFMono-Regular, Consolas, monospace";
@@ -11581,16 +11754,24 @@
       ctx.shadowColor = "rgba(0,0,0,0.9)"; ctx.shadowBlur = 4;
       for (let c = 0; c < GRID_SIZE; c++) {
         const p = proj.project(tileWx(c), -B - 19, 15.75);
-        ctx.fillText(COLS[c], p.x, p.y);
+        const ly = (!proj.isSE && GRID_SIZE > VIEW_GRID_SIZE) ? Math.max(14, p.y) : p.y;
+        if (p.x >= 10 && p.x <= cw - 10 && ly >= 8 && ly <= ch - 8) {
+          ctx.fillText(COLS[c], p.x, ly);
+        }
       }
       for (let r = 0; r < GRID_SIZE; r++) {
         const p = proj.project(-B - 20, tileWy(r), 15.75);
-        ctx.fillText(ROWS[r], p.x, p.y);
+        const lx = (!proj.isSE && GRID_SIZE > VIEW_GRID_SIZE) ? Math.max(14, p.x) : p.x;
+        if (lx >= 8 && lx <= cw - 8 && p.y >= 10 && p.y <= ch - 10) {
+          ctx.fillText(ROWS[r], lx, p.y);
+        }
       }
       if (proj.isSE) {
-        const pe5 = proj.project(B + 20, B + 20, zBase);
-        ctx.font = "bold 10px ui-monospace, SFMono-Regular, Consolas, monospace";
-        ctx.fillText("SE (E5)", pe5.x, Math.min(ch - 10, pe5.y + 8));
+        const peLast = proj.project(B + 20, B + 20, zBase);
+        if (peLast.x >= 10 && peLast.x <= cw - 10 && peLast.y >= 10 && peLast.y <= ch + 18) {
+          ctx.font = "bold 10px ui-monospace, SFMono-Regular, Consolas, monospace";
+          ctx.fillText(`SE (${ROWS[GRID_SIZE - 1]}${COLS[GRID_SIZE - 1]})`, peLast.x, Math.min(ch - 10, peLast.y + 8));
+        }
       }
       ctx.restore();
     }
@@ -11660,22 +11841,25 @@
     }
     lastProj3D = null;
     const isP2 = state.activeSide === "p2";
+    const panPxX = (state.camCol - 2) * CELL;
+    const panPxY = (state.camRow - 2) * CELL;
+    const clipX = ORIGIN_X - HALF_OVERHANG - 2;
+    const clipY = ORIGIN_Y - HALF_OVERHANG - 2;
+    const clipW = NATIVE_BOARD_W + 4;
+    const clipH = NATIVE_BOARD_H + 4;
     ctx.save();
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.imageSmoothingEnabled = false;
     ctx.scale(canvasScale, canvasScale);
 
-    if (state.showCoords) {
-      ctx.fillStyle = isP2 ? "#ffa8b2" : "#93e1ff";
-      ctx.font = "bold 13px ui-monospace, SFMono-Regular, Consolas, monospace";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      const lblPos = (BOARD_PAD - 2) / 2;
-      for (let c = 0; c < GRID_SIZE; c++) ctx.fillText(COLS[c], ORIGIN_X + c * CELL + CELL / 2, lblPos);
-      for (let r = 0; r < GRID_SIZE; r++) ctx.fillText(ROWS[r], lblPos, ORIGIN_Y + r * CELL + CELL / 2);
-    }
+    // Clip the 2D battlefield to the crisp 5×5 frame window and pan smoothly across 7×7 / 9×9 boards
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(clipX, clipY, clipW, clipH);
+    ctx.clip();
+    ctx.translate(-panPxX, -panPxY);
 
-    ctx.drawImage(sprites.boardFrame, ORIGIN_X - HALF_OVERHANG - 2, ORIGIN_Y - HALF_OVERHANG - 2);
+    ctx.drawImage(getBoardFrameSprite(GRID_SIZE), ORIGIN_X - HALF_OVERHANG - 2, ORIGIN_Y - HALF_OVERHANG - 2);
 
     // Punch out Void tile octagons and Void half-space diamonds so the live Matrix background shows right through!
     ctx.save();
@@ -12267,6 +12451,25 @@
       if (fx.framesLeft <= 0) state.hitFx = null;
     }
 
+    // End 2D viewport clip + pan transform
+    ctx.restore();
+
+    if (state.showCoords) {
+      ctx.fillStyle = isP2 ? "#ffa8b2" : "#93e1ff";
+      ctx.font = "bold 13px ui-monospace, SFMono-Regular, Consolas, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const lblPos = (BOARD_PAD - 2) / 2;
+      for (let c = 0; c < GRID_SIZE; c++) {
+        const lx = ORIGIN_X + c * CELL + CELL / 2 - panPxX;
+        if (lx >= clipX + 6 && lx <= clipX + clipW - 6) ctx.fillText(COLS[c], lx, lblPos);
+      }
+      for (let r = 0; r < GRID_SIZE; r++) {
+        const ly = ORIGIN_Y + r * CELL + CELL / 2 - panPxY;
+        if (ly >= clipY + 6 && ly <= clipY + clipH - 6) ctx.fillText(ROWS[r], lblPos, ly);
+      }
+    }
+
     ctx.restore();
   }
 
@@ -12276,18 +12479,27 @@
     const sy = clientY - rect.top;
     if (state.viewMode !== "2d" && lastProj3D) {
       const { wx, wy } = lastProj3D.unproject(sx, sy, 15.75);
-      return { bx: wx + (GRID_SIZE * CELL) / 2, by: wy + (GRID_SIZE * CELL) / 2, sx, sy };
+      return { bx: wx + (GRID_SIZE * CELL) / 2, by: wy + (GRID_SIZE * CELL) / 2, sx, sy, inViewport: true };
     }
+    const logX = (sx / rect.width) * LOGICAL_W;
+    const logY = (sy / rect.height) * LOGICAL_H;
+    const clipX = ORIGIN_X - HALF_OVERHANG - 2;
+    const clipY = ORIGIN_Y - HALF_OVERHANG - 2;
+    const inViewport = logX >= clipX && logX <= clipX + NATIVE_BOARD_W + 4 && logY >= clipY && logY <= clipY + NATIVE_BOARD_H + 4;
+    const panPxX = (state.camCol - 2) * CELL;
+    const panPxY = (state.camRow - 2) * CELL;
     return {
-      bx: (sx / rect.width) * LOGICAL_W - ORIGIN_X,
-      by: (sy / rect.height) * LOGICAL_H - ORIGIN_Y,
+      bx: logX - ORIGIN_X + panPxX,
+      by: logY - ORIGIN_Y + panPxY,
       sx,
-      sy
+      sy,
+      inViewport
     };
   }
 
   function hitTestTile(clientX, clientY) {
-    const { bx, by } = canvasToBoardXY(clientX, clientY);
+    const { bx, by, inViewport } = canvasToBoardXY(clientX, clientY);
+    if (!inViewport) return null;
     const col = Math.floor(bx / CELL), row = Math.floor(by / CELL);
     if (row < 0 || row >= GRID_SIZE || col < 0 || col >= GRID_SIZE) return null;
     const lx = bx - col * CELL;
@@ -12543,6 +12755,13 @@
 
     // Sync Admin Console lock state (Host unlocked pre-match, locked after first move; Guest read-only)
     const adminAllowed = canUseAdminTools();
+    VALID_GRID_SIZES.forEach((sz) => {
+      const sBtn = document.getElementById(`btn-size-${sz}`);
+      if (!sBtn) return;
+      sBtn.classList.toggle("active", GRID_SIZE === sz);
+      sBtn.disabled = !adminAllowed;
+    });
+    syncScrollControlsUI();
     if (adminConsoleEl) adminConsoleEl.classList.toggle("tools-locked", !adminAllowed);
     if (adminLockBadgeEl) {
       adminLockBadgeEl.classList.toggle("hidden", adminAllowed);
@@ -12991,12 +13210,16 @@
   function getTileScreenCenter(row, col) {
     const rect = canvas.getBoundingClientRect();
     if (state.viewMode !== "2d") {
-      const proj = lastProj3D || makeProjector3D(state.viewMode, state.projMode, rect.width, rect.height);
+      const panWx = (state.camCol - (GRID_SIZE - 1) / 2) * CELL;
+      const panWy = (state.camRow - (GRID_SIZE - 1) / 2) * CELL;
+      const proj = lastProj3D || makeProjector3D(state.viewMode, state.projMode, rect.width, rect.height, panWx, panWy);
       const p = proj.project(tileWx(col), tileWy(row), tileHeight3D(tileAt(row, col)) + 0.5);
       return { x: rect.left + p.x, y: rect.top + p.y };
     }
-    const cx = ORIGIN_X + col * CELL + CELL / 2;
-    const cy = ORIGIN_Y + row * CELL + CELL / 2;
+    const panPxX = (state.camCol - 2) * CELL;
+    const panPxY = (state.camRow - 2) * CELL;
+    const cx = ORIGIN_X + col * CELL + CELL / 2 - panPxX;
+    const cy = ORIGIN_Y + row * CELL + CELL / 2 - panPxY;
     return {
       x: rect.left + (cx / LOGICAL_W) * rect.width,
       y: rect.top + (cy / LOGICAL_H) * rect.height
@@ -13850,6 +14073,7 @@
     const classesRevealed = areOnlineClassesReady();
     return {
       battlefieldName: state.battlefieldName,
+      gridSize: GRID_SIZE,
       grid: state.grid.map((r) => [...r]),
       baseGrid: state.baseGrid.map((r) => [...r]),
       baseObjects: state.baseObjects.map((o) => ({ ...o })),
@@ -13933,6 +14157,14 @@
     const prevP2 = { row: state.units.p2.row, col: state.units.p2.col };
 
     net.suppressBroadcast = true;
+    const incomingSize = VALID_GRID_SIZES.includes(Number(snap.gridSize))
+      ? Number(snap.gridSize)
+      : (Array.isArray(snap.grid) && VALID_GRID_SIZES.includes(snap.grid.length) ? snap.grid.length : 5);
+    const sizeChanged = incomingSize !== GRID_SIZE;
+    if (sizeChanged) {
+      GRID_SIZE = incomingSize;
+      getBoardFrameSprite(GRID_SIZE);
+    }
     state.battlefieldName = snap.battlefieldName || state.battlefieldName;
     state.grid = snap.grid.map((r) => [...r]);
     state.baseGrid = snap.baseGrid.map((r) => [...r]);
@@ -14053,6 +14285,12 @@
     }
 
     refreshReachable();
+    if (sizeChanged) {
+      const focusUnit = state.units[state.activeSide] || state.units.p2;
+      centerCameraOnTile(focusUnit.row, focusUnit.col, true);
+    } else {
+      clampCamTarget();
+    }
     syncUI();
     net.suppressBroadcast = false;
     // If Host reset/started a Rematch and cleared Guest's class lock, re-prompt Guest to choose a class
@@ -14621,11 +14859,11 @@
     net.classReady = { p1: false, p2: false };
     net.playerClasses = { p1: null, p2: null };
     net.playerNames = { p1: "Player 1", p2: "Player 2" };
-    state.selectedClasses = { p1: "tester", p2: "tester" };
+    state.selectedClasses = { p1: "memory", p2: "memory" };
     state.units.p1.name = "Player 1";
     state.units.p2.name = "Player 2";
-    setUnitClass("p1", "tester", { fromOnline: true, resetHp: true, silent: true });
-    setUnitClass("p2", "tester", { fromOnline: true, resetHp: true, silent: true });
+    setUnitClass("p1", "memory", { fromOnline: true, resetHp: true, silent: true });
+    setUnitClass("p2", "memory", { fromOnline: true, resetHp: true, silent: true });
     net.lastSentSig = "";
     net.guestGlide = { p1: null, p2: null };
     if (chatOverlayEl) { chatOverlayEl.classList.remove("open"); chatOverlayEl.setAttribute("aria-hidden", "true"); }
@@ -14675,8 +14913,12 @@
 
     peer.on("open", () => {
       net.status = "waiting";
-      resetBattlefield();
-      pushLog(`[Online] Hosting Room ${code} as ${net.playerNames.p1}. Share the Room Code or Invite Link with Player 2!`);
+      if (VALID_GRID_SIZES.includes(net.hostSelectedSize) && net.hostSelectedSize !== GRID_SIZE) {
+        setBattlefieldSize(net.hostSelectedSize, { fromOnline: true, silent: true });
+      } else {
+        resetBattlefield();
+      }
+      pushLog(`[Online] Hosting Room ${code} (${GRID_SIZE}×${GRID_SIZE}) as ${net.playerNames.p1}. Share the Room Code or Invite Link with Player 2!`);
       openNameModal("show_mp");
       syncUI();
     });
@@ -14870,6 +15112,28 @@
         <div class="mp-card-title">Host Online Match (Player 1)</div>
         <div class="mp-card-desc">Creates a Room Code &amp; invite link for your friend. You keep Admin Console access and can pass the first turn to P2 until the first move is made.</div>
       `;
+      const sizeLabel = document.createElement("div");
+      sizeLabel.className = "mp-card-desc";
+      sizeLabel.style.marginBottom = "4px";
+      sizeLabel.textContent = "Battlefield Size:";
+      hostCard.appendChild(sizeLabel);
+      const sizeRow = document.createElement("div");
+      sizeRow.className = "mp-row";
+      sizeRow.style.marginBottom = "8px";
+      VALID_GRID_SIZES.forEach((sz) => {
+        const sBtn = document.createElement("button");
+        sBtn.type = "button";
+        sBtn.className = "mp-btn" + (net.hostSelectedSize === sz ? " primary" : "");
+        sBtn.style.flex = "1";
+        sBtn.dataset.mpSize = String(sz);
+        sBtn.textContent = `${sz}×${sz}`;
+        sBtn.addEventListener("click", () => {
+          net.hostSelectedSize = sz;
+          renderMpModal(prefillCode);
+        });
+        sizeRow.appendChild(sBtn);
+      });
+      hostCard.appendChild(sizeRow);
       const hostBtn = document.createElement("button");
       hostBtn.type = "button";
       hostBtn.className = "mp-btn primary";
@@ -14992,6 +15256,27 @@
         row.appendChild(p2Btn);
         turnCard.appendChild(row);
         body.appendChild(turnCard);
+
+        const sizeCard = document.createElement("div");
+        sizeCard.className = "mp-card";
+        sizeCard.innerHTML = `<div class="mp-card-title">Battlefield Size (${GRID_SIZE}×${GRID_SIZE})</div>`;
+        const sRow = document.createElement("div");
+        sRow.className = "mp-row";
+        VALID_GRID_SIZES.forEach((sz) => {
+          const sBtn = document.createElement("button");
+          sBtn.type = "button";
+          sBtn.className = "mp-btn" + (GRID_SIZE === sz ? " primary" : "");
+          sBtn.style.flex = "1";
+          sBtn.dataset.mpLobbySize = String(sz);
+          sBtn.textContent = `${sz}×${sz}`;
+          sBtn.addEventListener("click", () => {
+            setBattlefieldSize(sz);
+            renderMpModal(prefillCode);
+          });
+          sRow.appendChild(sBtn);
+        });
+        sizeCard.appendChild(sRow);
+        body.appendChild(sizeCard);
       }
 
       const nameCard = document.createElement("div");
@@ -15198,6 +15483,7 @@
   function setViewMode(mode) {
     state.viewMode = mode;
     syncCameraButtons();
+    syncScrollControlsUI();
     resizeBattlefieldCanvas();
   }
   function setProjMode(mode) {
@@ -15247,16 +15533,86 @@
   };
   window.addEventListener("scroll", syncMobileInspectLineOnScroll, { passive: true });
   window.addEventListener("resize", syncMobileInspectLineOnScroll);
-  if (typeof ResizeObserver !== "undefined" && canvas.parentElement) {
-    new ResizeObserver(resizeBattlefieldCanvas).observe(canvas.parentElement);
+
+  // Admin Console Battlefield Size buttons (5×5 / 7×7 / 9×9)
+  VALID_GRID_SIZES.forEach((sz) => {
+    const sBtn = document.getElementById(`btn-size-${sz}`);
+    if (sBtn) sBtn.addEventListener("click", () => setBattlefieldSize(sz));
+  });
+
+  // Battlefield Edge Scroll buttons (click + press-and-hold repeat on 7×7 / 9×9 arenas)
+  [
+    ["up", "btn-scroll-up"],
+    ["down", "btn-scroll-down"],
+    ["left", "btn-scroll-left"],
+    ["right", "btn-scroll-right"]
+  ].forEach(([dir, id]) => {
+    const btn = document.getElementById(id);
+    if (!btn) return;
+    let holdTimer = null;
+    let didPointerFire = false;
+    const stopHold = () => {
+      if (holdTimer) { clearInterval(holdTimer); holdTimer = null; }
+    };
+    btn.addEventListener("pointerdown", (e) => {
+      if (btn.disabled) return;
+      e.preventDefault();
+      didPointerFire = true;
+      panCameraByScreenDir(dir);
+      stopHold();
+      holdTimer = setInterval(() => {
+        if (!panCameraByScreenDir(dir)) stopHold();
+      }, 210);
+    });
+    btn.addEventListener("pointerup", stopHold);
+    btn.addEventListener("pointerleave", stopHold);
+    btn.addEventListener("pointercancel", stopHold);
+    btn.addEventListener("click", (e) => {
+      if (didPointerFire) {
+        didPointerFire = false;
+        return;
+      }
+      if (!btn.disabled) panCameraByScreenDir(dir);
+    });
+  });
+
+  // Keyboard arrow keys pan larger battlefields when no input/modal is open
+  window.addEventListener("keydown", (e) => {
+    if (GRID_SIZE <= VIEW_GRID_SIZE) return;
+    const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : "";
+    if (tag === "input" || tag === "textarea" || tag === "select") return;
+    if (state.cardModal || state.pendingAttack || state.statsEditorUnitId || net.modalOpen || net.chatOpen || net.namePromptOpen || net.classPromptOpen) return;
+    const map = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
+    const dir = map[e.key];
+    if (dir) {
+      e.preventDefault();
+      panCameraByScreenDir(dir);
+    }
+  });
+
+  const resizeTarget = canvas.closest(".battlefield-area") || canvas.parentElement;
+  if (typeof ResizeObserver !== "undefined" && resizeTarget) {
+    let roQueued = false;
+    new ResizeObserver(() => {
+      if (roQueued) return;
+      roQueued = true;
+      requestAnimationFrame(() => {
+        roQueued = false;
+        resizeBattlefieldCanvas();
+      });
+    }).observe(resizeTarget);
   }
 
   function loop() {
     state.tick++;
     if ((window.devicePixelRatio || 1) !== lastCanvasDpr) resizeBattlefieldCanvas();
+    const camMoved = stepCameraPan();
     stepPathAnimation();
     renderMatrix(state.animate);
     renderBattlefield();
+    if (camMoved && state.mobileSpacePopup) {
+      renderMobileInspectLine(state.mobileSpacePopup.row, state.mobileSpacePopup.col, false);
+    }
     requestAnimationFrame(loop);
   }
 
