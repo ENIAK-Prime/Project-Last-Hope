@@ -99,7 +99,7 @@
       id: "secure",
       name: "SECURE Deck",
       short: "SECURE",
-      summary: "Trades Solar Fangs & Solar Arrow for Vulcan Sledge (CRUSH) & Vulcan Shell (HEAVY/SMART Mortar + 75 HP Repeatable Shield) to maximize STR output."
+      summary: "Trades Solar Fangs & Solar Arrow for Vulcan Sledge (CRUSH) & Vulcan Shell (HEAVY/SMART Mortar + Half-DMG BLOCK Shot) to maximize STR output."
     },
     detect: {
       id: "detect",
@@ -358,10 +358,8 @@
       heavyShot: true,            // Deflections get -2 PRB and do NOT return damage to the attacker!
       smartShot: true,            // Arcs over cover walls without requiring LOS
       ignoresExistingCover: true, // Hits targets behind existing structures (still blockable by reactionary Tile Stone)
-      fixedBlock: 75,             // Flat 75 HP Temp Block barrier
-      grantBarrierHp: 75,         // Unused barrier carries over as Temp Block until player moves/attacks
-      tempBlock: true,            // Temp Block vanishes on move or attack
-      keepOnBlockReaction: true,  // Repeatable defense: not consumed when used as a BLOCK reaction (only consumed when fired!)
+      halfDamageBlock: true,      // Reduces incoming damage by half (rounded up)
+      blockCopyKind: "shot_only", // Reaction discards & generates temporary Shot-Only copy in hand
       statKey: "tgh",
       statLabel: "STR",
       defStatKey: "tgh",
@@ -369,7 +367,7 @@
       baseDmg: 0,
       perStat: 20,
       minDmg: 30,
-      flavor: "An armored mortar shell that arcs over cover walls and doubles as a repeatable blast shield!"
+      flavor: "An armored mortar shell that arcs over cover walls and doubles as a blast shield!"
     },
     hawk_tracer: {
       id: "hawk_tracer",
@@ -1264,7 +1262,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v96";
+  const BUILD_VERSION = "v97";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
