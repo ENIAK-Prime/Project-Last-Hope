@@ -514,6 +514,38 @@
       perStat: 0,
       minDmg: 50,
       flavor: "An unnerving psychic glare projected from a Ghost Wing's single giant eye."
+    },
+    feral_swipe: {
+      id: "feral_swipe",
+      name: "Feral Swipe",
+      cardClass: "breach",
+      kind: "melee",
+      lungeHalf: 0,
+      teleportRangeHalf: 4,     // Teleports directly to target within 2px (like a shorter-ranged Shadow Scythe)
+      reactionKind: "COUNTER",
+      counterStyle: "RAPID",    // Easily countered by Guard-type melee (+2 PRB)
+      doubleHitChance: 1 / 3,   // 33% chance to strike again for free if it deals damage
+      statKey: "mbl",
+      statLabel: "MBL",
+      baseDmg: 50,
+      perStat: 0,
+      minDmg: 50,
+      flavor: "A ragged, frantic slash from a lurching Lesser Husk."
+    },
+    feral_scream: {
+      id: "feral_scream",
+      name: "Feral Scream",
+      cardClass: "breach",
+      kind: "shot",
+      reactionKind: null,
+      phasing: true,            // Phases through barriers & structures to hit HP directly
+      ignoresExistingCover: true,
+      statKey: "tac",
+      statLabel: "TAC",
+      baseDmg: 25,
+      perStat: 0,
+      minDmg: 25,
+      flavor: "A distorted shriek of phantasmal energy that passes straight through solid defenses."
     }
   };
 
@@ -532,8 +564,31 @@
       stats: { tgh: 3, mbl: 3, tac: 3 },
       description: "A creepy little fluttering fellow about the size of a dog. A shadowy bat-like creature with one giant eye where it's whole face should be. Yeugh!",
       huntingAdvice: "They're pretty simple to take out. Just don't let them swarm you."
+    },
+    lesser_husk: {
+      id: "lesser_husk",
+      name: "Lesser Husk",
+      hp: 120,
+      moveHalf: 3,               // Up to 1.5px per turn
+      beeline: true,             // Beelines directly at the nearest player
+      hazy: true,                // Hidden passive: +1 DODGE vs melee, +2 DODGE vs shot (bypassed by HOMING & counters)
+      hazyMeleeBonus: 1,
+      hazyShotBonus: 2,
+      attackCardId: "feral_swipe",
+      swipeRangeHalf: 4,         // Teleports & swipes within 2px
+      secondaryCardId: "feral_scream",
+      secondaryMinRound: 5,      // After 5 rounds have passed, 33% chance to prefer Feral Scream
+      secondaryChance: 1 / 3,
+      airborne: false,
+      stats: { tgh: 3, mbl: 3, tac: 3 },
+      description: "The digital remnants of a now-defunct human consciousness. A virtual zombie...",
+      huntingAdvice: "Will rarely scream a bullet of phantasmal energy at you, but otherwise prefers to just charge at you. Should be easy enough to dispatch."
     }
   };
+
+  function isPhantasmCatalogId(id) {
+    return Boolean(id && PHANTASM_CATALOG[id]);
+  }
 
   // Exact Probability (PRB) chart for 1d8 defender reaction rolls (-4 to +4)
   const PRB_CHART = {
@@ -1519,7 +1574,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v102";
+  const BUILD_VERSION = "v107";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
@@ -4490,65 +4545,127 @@
     return tileStoneFaceCache[key];
   }
 
-  function bakeScoutDroneSprite(isP2) {
-    const S = 24;
-    const c = makeCanvas(S, S);
-    const ctx = c.getContext("2d");
-    ctx.imageSmoothingEnabled = false;
-    const bodyDark = "#141923";
-    const bodyMid = "#2b3648";
-    const bodyHi = "#53657f";
-    const wingCol = "#1f2937";
-    const rimCol = isP2 ? "#f43f5e" : "#38bdf8";
-    const rimHi = isP2 ? "#fda4af" : "#bae6fd";
-    const lensGlow = isP2 ? "#ff2d55" : "#22d3ee";
+  // Scout Drone: 4-frame 28x28 Option-1 X-Frame Quadcopter viewed from 3/4 above (spinning foreshortened rotors, armored top deck, underslung camera gimbal)
+  function bakeScoutDroneFrames(isP2) {
+    const S = 28;
+    const outCol = hexToRgb("#070a10");
+    const hullDeep = hexToRgb("#1a2230");
+    const hullDark = hexToRgb("#2a3446");
+    const hullMid = hexToRgb("#4b5a72");
+    const hullHi = hexToRgb("#8a9cb5");
+    const hullSpec = hexToRgb("#dce4ef");
+    const lensDark = hexToRgb("#0b111d");
+    const glowDeep = hexToRgb(isP2 ? "#9f1239" : "#0369a1");
+    const glowMid = hexToRgb(isP2 ? "#f43f5e" : "#38bdf8");
+    const glowHi = hexToRgb(isP2 ? "#fda4af" : "#bae6fd");
+    const white = hexToRgb("#ffffff");
 
-    const px = (x, y, w, h, col) => { ctx.fillStyle = col; ctx.fillRect(x, y, w, h); };
-    // Twin side rotor blades (top)
-    px(1, 5, 6, 1, "#94a3b8");
-    px(17, 5, 6, 1, "#94a3b8");
-    px(3, 6, 2, 2, "#475569");
-    px(19, 6, 2, 2, "#475569");
-    // Rotor thruster pods
-    px(2, 8, 4, 5, bodyDark);
-    px(3, 9, 2, 3, wingCol);
-    px(3, 12, 2, 1, rimCol);
-    px(18, 8, 4, 5, bodyDark);
-    px(19, 9, 2, 3, wingCol);
-    px(19, 12, 2, 1, rimCol);
-    // Struts connecting pods to central hull
-    px(6, 9, 2, 3, bodyDark);
-    px(6, 10, 2, 1, bodyHi);
-    px(16, 9, 2, 3, bodyDark);
-    px(16, 10, 2, 1, bodyHi);
-    // Central armored chassis (hex-like stealth hull)
-    px(8, 6, 8, 10, bodyDark);
-    px(7, 7, 10, 8, bodyDark);
-    px(8, 7, 8, 8, bodyMid);
-    px(9, 7, 6, 2, bodyHi);
-    // Team accent trim stripes
-    px(8, 8, 1, 5, rimCol);
-    px(15, 8, 1, 5, rimCol);
-    // Top sensor antenna
-    px(11, 3, 2, 3, bodyDark);
-    px(11, 3, 2, 1, rimHi);
-    // Central optical scanner lens
-    px(10, 9, 4, 4, "#060b14");
-    px(10, 10, 4, 2, lensGlow);
-    px(11, 10, 2, 1, "#ffffff");
-    // Bottom landing / scanner skids
-    px(9, 16, 2, 2, bodyDark);
-    px(13, 16, 2, 2, bodyDark);
-    px(11, 16, 2, 1, rimCol);
-    return c;
+    const blendPx = (d, x, y, col, a = 255) => {
+      x = Math.round(x); y = Math.round(y);
+      if (x < 0 || y < 0 || x >= S || y >= S) return;
+      const i = (y * S + x) * 4;
+      if (a < 255 && d[i + 3] > 0) {
+        const fa = a / 255;
+        d[i]     = Math.round(d[i] * (1 - fa) + col[0] * fa);
+        d[i + 1] = Math.round(d[i + 1] * (1 - fa) + col[1] * fa);
+        d[i + 2] = Math.round(d[i + 2] * (1 - fa) + col[2] * fa);
+        d[i + 3] = Math.min(255, Math.round(d[i + 3] + a * (1 - d[i + 3] / 255)));
+        return;
+      }
+      d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = a;
+    };
+    const drawLine = (d, x0, y0, x1, y1, col, a = 255) => {
+      const steps = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) * 2 + 1;
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        blendPx(d, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, col, a);
+      }
+    };
+    const drawTopRotor = (d, cx, cy, rx, ry, f) => {
+      for (let y = Math.floor(cy - ry - 1); y <= Math.ceil(cy + ry + 1); y++) {
+        for (let x = Math.floor(cx - rx - 1); x <= Math.ceil(cx + rx + 1); x++) {
+          const r = Math.hypot((x - cx) / rx, (y - cy) / ry);
+          if (r <= 1.05 && r >= 0.72) blendPx(d, x, y, hullSpec, 125);
+          else if (r < 0.72) blendPx(d, x, y, glowHi, 65);
+        }
+      }
+      const ang1 = (f / 4) * Math.PI + 0.25;
+      const ang2 = ang1 + Math.PI * 0.5;
+      [ang1, ang2].forEach((a, idx) => {
+        const dx = Math.cos(a) * rx * 0.96;
+        const dy = Math.sin(a) * ry * 0.96;
+        drawLine(d, cx - dx, cy - dy, cx + dx, cy + dy, idx === 0 ? hullSpec : glowHi, 195);
+      });
+      blendPx(d, cx, cy, hullDark, 255);
+      blendPx(d, cx, cy - 0.5, hullSpec, 255);
+    };
+
+    return [0, 1, 2, 3].map((f) => {
+      const c = makeCanvas(S, S);
+      const ctx = c.getContext("2d");
+      const img = ctx.createImageData(S, S);
+      const d = img.data;
+
+      // Rear X-frame arms (higher & slightly tucked for 3D perspective depth)
+      drawLine(d, 11, 12, 6, 8, hullDark); drawLine(d, 11, 13, 6, 9, hullDeep);
+      drawLine(d, 16, 12, 21, 8, hullDark); drawLine(d, 16, 13, 21, 9, hullDeep);
+      // Front X-frame arms (lower & slightly wider closer to camera)
+      drawLine(d, 11, 16, 5, 19, hullMid); drawLine(d, 11, 17, 5, 20, hullDeep);
+      drawLine(d, 16, 16, 22, 19, hullMid); drawLine(d, 16, 17, 22, 20, hullDeep);
+
+      // Central 3D armored hull (bright top deck + shaded lower belly)
+      for (let y = 11; y <= 18; y++) {
+        const hw = (y === 11 || y === 18) ? 3 : 4;
+        for (let x = 14 - hw; x <= 13 + hw; x++) {
+          const col = y <= 12 ? hullSpec : y <= 15 ? hullHi : y === 16 ? hullDark : hullDeep;
+          blendPx(d, x, y, col, 255);
+        }
+      }
+      // Team dorsal stripe & blinking rear beacon
+      for (let x = 11; x <= 16; x++) blendPx(d, x, 13, glowMid, 255);
+      blendPx(d, 13, 12, glowHi, 255); blendPx(d, 14, 12, glowHi, 255);
+      blendPx(d, 13.5, 10, f % 2 ? glowHi : glowDeep, 255);
+
+      // Underslung sniper-optic camera gimbal peeking beneath the front nose
+      for (let y = 18; y <= 21; y++) {
+        for (let x = 12; x <= 15; x++) blendPx(d, x, y, lensDark, 255);
+      }
+      blendPx(d, 13, 19, glowMid, 255);
+      blendPx(d, 14, 19, glowHi, 255);
+      blendPx(d, 13, 20, white, 255);
+
+      // 1px dark outline around solid hull pixels before painting translucent spinning rotors
+      const solid = new Uint8Array(S * S);
+      for (let i = 0; i < S * S; i++) if (d[i * 4 + 3] >= 240) solid[i] = 1;
+      for (let y = 1; y < S - 1; y++) {
+        for (let x = 1; x < S - 1; x++) {
+          const idx = y * S + x;
+          if (solid[idx]) continue;
+          if (solid[idx - 1] || solid[idx + 1] || solid[idx - S] || solid[idx + S]) {
+            blendPx(d, x, y, outCol, 245);
+          }
+        }
+      }
+
+      // 4 spinning foreshortened 3/4 elliptical rotors (rear smaller, front larger)
+      drawTopRotor(d, 6, 8, 4.0, 2.0, f);
+      drawTopRotor(d, 21, 8, 4.0, 2.0, (f + 2) % 4);
+      drawTopRotor(d, 5, 19, 4.5, 2.3, (f + 1) % 4);
+      drawTopRotor(d, 22, 19, 4.5, 2.3, (f + 3) % 4);
+
+      ctx.putImageData(img, 0, 0);
+      return c;
+    });
   }
 
-  // Ghost Wing Phantasm: 4-frame 32x32 Option-2 Wispy Smoke-Wing + stark white giant eye & thin reptilian slit pupil
-  function bakeGhostWingFrames() {
+  // Ghost Wing Phantasm: 6-frame 32x32 rapid erratic bat-flutter
+  // variant: "front" (centered staring eye), "back" (shadowy back view, no eye), "clash" (eye locked left staring intensely at opposing fighter)
+  function bakeGhostWingFrames(variant = "front") {
     const S = 32;
     const core = hexToRgb("#05060a");
     const mid = hexToRgb("#121624");
     const mist = hexToRgb("#29324a");
+    const backRidge = hexToRgb("#1c2235");
     const sock = hexToRgb("#020205");
     const scleraEdge = hexToRgb("#cbd5e1");
     const scleraMid = hexToRgb("#f1f5f9");
@@ -4571,23 +4688,36 @@
       d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = a;
     };
 
-    return [0, 1, 2, 3].map((f) => {
+    // 6-frame rapid, erratic bat wing-beat cycle (Frame 0 = balanced poise for static/swatches)
+    const poses = [
+      { lFlap: -2.4, rFlap: -2.4, lIn:  0.0, rIn:  0.0, bodyY: 16.0, eyeDx:  0.0, eyeDy:  0.0 },
+      { lFlap: -6.4, rFlap: -5.8, lIn:  1.8, rIn:  1.5, bodyY: 17.3, eyeDx: -0.3, eyeDy:  0.3 },
+      { lFlap: -0.2, rFlap:  0.6, lIn: -1.1, rIn: -1.0, bodyY: 15.2, eyeDx:  0.2, eyeDy: -0.2 },
+      { lFlap:  5.4, rFlap:  5.8, lIn:  1.9, rIn:  1.7, bodyY: 14.3, eyeDx:  0.0, eyeDy: -0.4 },
+      { lFlap: -4.6, rFlap:  1.6, lIn:  1.1, rIn:  0.2, bodyY: 16.3, eyeDx: -0.4, eyeDy:  0.1 },
+      { lFlap:  2.0, rFlap: -5.0, lIn:  0.3, rIn:  1.2, bodyY: 15.7, eyeDx:  0.4, eyeDy: -0.1 }
+    ];
+
+    return poses.map((p, f) => {
       const c = makeCanvas(S, S);
       const ctx = c.getContext("2d");
       const img = ctx.createImageData(S, S);
       const d = img.data;
-      const flap = f === 0 ? -3.0 : f === 1 ? -0.4 : f === 2 ? 2.8 : -0.2;
-      const bodyY = 16.0 + (f === 0 ? -1.0 : f === 2 ? 0.9 : 0);
+      const bodyY = p.bodyY;
       const balls = [
-        { x: 15.5, y: bodyY, rx: 5.0, ry: 4.8, w: 1.3 },
-        { x: 14.0, y: bodyY + 5.0 + (f % 2 ? 0.6 : -0.4), rx: 2.0, ry: 2.4, w: 0.52 },
-        { x: 17.4, y: bodyY + 4.8 + (f % 2 ? -0.4 : 0.6), rx: 1.8, ry: 2.2, w: 0.48 },
-        { x: 9.5,  y: bodyY - 0.5 + flap * 0.45, rx: 3.8, ry: 2.8, w: 0.82 },
-        { x: 4.5,  y: bodyY - 1.4 + flap,        rx: 3.4, ry: 1.9, w: 0.68 },
-        { x: 21.5, y: bodyY - 0.5 + flap * 0.45, rx: 3.8, ry: 2.8, w: 0.82 },
-        { x: 26.5, y: bodyY - 1.4 + flap,        rx: 3.4, ry: 1.9, w: 0.68 },
-        { x: 12.6, y: bodyY - 4.2, rx: 1.4, ry: 1.8, w: 0.50 },
-        { x: 18.4, y: bodyY - 4.2, rx: 1.4, ry: 1.8, w: 0.50 }
+        // Central shadowy blob body + wispy bottom tendrils
+        { x: 15.5, y: bodyY, rx: 4.9, ry: 4.7, w: 1.32 },
+        { x: 13.8, y: bodyY + 4.9 + (f % 2 ? 0.7 : -0.4), rx: 1.9, ry: 2.3, w: 0.50 },
+        { x: 17.3, y: bodyY + 4.7 + (f % 2 ? -0.4 : 0.7), rx: 1.8, ry: 2.1, w: 0.46 },
+        // Left bat-smoke wing (inner shoulder + sweeping outer tip)
+        { x: 9.6 + p.lIn * 0.35,  y: bodyY - 0.5 + p.lFlap * 0.48, rx: 3.7, ry: 2.7, w: 0.84 },
+        { x: 4.4 + p.lIn,         y: bodyY - 1.3 + p.lFlap,        rx: 3.4, ry: 1.9, w: 0.72 },
+        // Right bat-smoke wing (inner shoulder + sweeping outer tip)
+        { x: 21.4 - p.rIn * 0.35, y: bodyY - 0.5 + p.rFlap * 0.48, rx: 3.7, ry: 2.7, w: 0.84 },
+        { x: 26.6 - p.rIn,        y: bodyY - 1.3 + p.rFlap,        rx: 3.4, ry: 1.9, w: 0.72 },
+        // Little bat-like shadowy ear tufts
+        { x: 12.5, y: bodyY - 4.3, rx: 1.35, ry: 1.8, w: 0.50 },
+        { x: 18.5, y: bodyY - 4.3, rx: 1.35, ry: 1.8, w: 0.50 }
       ];
       for (let y = 0; y < S; y++) {
         for (let x = 0; x < S; x++) {
@@ -4598,17 +4728,37 @@
             const d2 = dx * dx + dy * dy;
             if (d2 < 3.2) sum += b.w / (d2 + 0.18);
           }
-          const v = sum + (hash2D(x, y, f + 9) - 0.5) * 0.16;
-          if (v >= 1.50) blendPx(d, x, y, v < 1.95 ? mid : core, 255);
+          const v = sum + (hash2D(x, y, f * 7 + 9) - 0.5) * 0.18;
+          if (v >= 1.50) blendPx(d, x, y, v < 1.96 ? mid : core, 255);
           else if (v >= 1.12) blendPx(d, x, y, mist, 130);
         }
       }
-      [[3, bodyY + 4 + (f % 2)], [28, bodyY + 3 + ((f + 1) % 2)], [15, bodyY + 8.5]].forEach(([sx, sy]) => {
-        blendPx(d, sx, sy, mid, 195);
+      // Trailing erratic shadow-smoke motes kicked off by wing beats
+      [
+        [3.2 + p.lIn, bodyY + 2.2 - p.lFlap * 0.35],
+        [27.8 - p.rIn, bodyY + 2.0 - p.rFlap * 0.35],
+        [15.2 + (f % 3 - 1), bodyY + 8.3]
+      ].forEach(([sx, sy]) => {
+        blendPx(d, sx, sy, mid, 190);
       });
 
-      // Giant stark-white eye with thin vertical reptilian slit pupil
-      const ecx = 15.5, ecy = bodyY - 0.1, erx = 4.4, ery = 3.7;
+      if (variant === "back") {
+        // Backward-facing shadowy silhouette: no eye visible, subtle dark smoky back-spine highlight
+        for (let dy = -2; dy <= 2; dy++) {
+          blendPx(d, 15, bodyY + dy, backRidge, 150);
+          blendPx(d, 16, bodyY + dy, mid, 190);
+        }
+        ctx.putImageData(img, 0, 0);
+        return c;
+      }
+
+      // Giant stark-white eye with thin vertical reptilian slit pupil (in "clash", shifted left to stare hard at opposing player!)
+      const isClash = variant === "clash";
+      const ecx = (isClash ? 13.0 : 15.5) + (isClash ? p.eyeDx * 0.4 : p.eyeDx);
+      const ecy = bodyY - 0.1 + (isClash ? p.eyeDy * 0.5 : p.eyeDy);
+      const erx = isClash ? 4.0 : 4.4;
+      const ery = isClash ? 3.9 : 3.7;
+      const slitCx = isClash ? (ecx - 1.15) : ecx;
       for (let y = Math.floor(ecy - ery - 2); y <= Math.ceil(ecy + ery + 2); y++) {
         for (let x = Math.floor(ecx - erx - 2); x <= Math.ceil(ecx + erx + 2); x++) {
           const nx = (x - ecx) / erx, ny = (y - ecy) / ery;
@@ -4616,17 +4766,15 @@
           if (dist > 1.24) continue;
           if (dist > 1.0) { blendPx(d, x, y, sock, 240); continue; }
           let col = dist > 0.85 ? scleraEdge : dist > 0.62 ? scleraMid : scleraHi;
-          // Thin tapered reptilian vertical slit pupil (widest at center, razor-thin at top/bottom)
           const ay = Math.abs(y - ecy);
-          const ax = Math.abs(x - ecx);
-          const slitHalfH = ery * 0.78;
+          const ax = Math.abs(x - slitCx);
+          const slitHalfH = ery * 0.80;
           if (ay <= slitHalfH) {
             const taper = Math.max(0, 1 - (ay / slitHalfH) * (ay / slitHalfH));
             const halfW = 0.35 + 0.55 * taper;
             if (ax <= halfW) col = slitCol;
             else if (ax <= halfW + 0.55 && ay <= slitHalfH * 0.72) col = slitRim;
           }
-          // Crisp tiny upper-left specular glint
           if (Math.hypot(x - (ecx - erx * 0.36), y - (ecy - ery * 0.32)) <= 0.92) col = scleraHi;
           blendPx(d, x, y, col, 255);
         }
@@ -4636,15 +4784,316 @@
     });
   }
 
+  function ghostWingFlightState(obj) {
+    if (!state.animate) return { fIdx: 0, bobZ: 0, swayX: 0, tilt: 0 };
+    const seed = (obj.id && obj.id.charCodeAt(obj.id.length - 1)) || 0;
+    const phase = state.tick + seed * 37;
+    const jitterStep = Math.floor(Math.sin(phase * 0.09) * 1.6);
+    const len = sprites.ghostWingFrames.length;
+    const fIdx = (((Math.floor((phase + jitterStep) / 3)) % len) + len) % len;
+    const bobZ = Math.sin(phase * 0.46) * 2.1 + Math.sin(phase * 0.19 + 1.4) * 2.0 + Math.cos(phase * 0.73) * 0.9;
+    const swayX = Math.sin(phase * 0.21 + 0.5) * 2.4 + Math.cos(phase * 0.59) * 1.1;
+    const tilt = Math.sin(phase * 0.29 + 0.8) * 0.17 + Math.sin(phase * 0.69) * 0.08;
+    return { fIdx, bobZ, swayX, tilt };
+  }
+
+  // Lesser Husk Phantasm: 36x44 Option-2 Crooked Staggerer
+  // variant: "front" (tilted white slit eyes), "back" (facing away, hunched spine, no eyes), "clash" (standing straight with both arms raised above head ready to pounce downward!)
+  function bakeLesserHuskFrames(variant = "front") {
+    const W = 36, H = 44;
+    const core = hexToRgb("#040407");
+    const deep = hexToRgb("#0a0a11");
+    const shad = hexToRgb("#16131d");
+    const backRidge = hexToRgb("#211824");
+    const redOut = hexToRgb("#781422");
+    const redSoft = hexToRgb("#500c16");
+    const redGlint = hexToRgb("#9c1c2e");
+    const eyeW = hexToRgb("#ffffff");
+    const eyeRim = hexToRgb("#d8e2ef");
+
+    const putPx = (d, x, y, col, a = 255) => {
+      x = Math.round(x); y = Math.round(y);
+      if (x < 0 || y < 0 || x >= W || y >= H) return;
+      const i = (y * W + x) * 4;
+      d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = a;
+    };
+    const stampCap = (solid, dm, ax, ay, bx, by, rA, rB) => {
+      const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy || 0.0001;
+      const rMax = Math.max(rA, rB) + 2.5;
+      const minX = Math.max(1, Math.floor(Math.min(ax, bx) - rMax));
+      const maxX = Math.min(W - 2, Math.ceil(Math.max(ax, bx) + rMax));
+      const minY = Math.max(1, Math.floor(Math.min(ay, by) - rMax));
+      const maxY = Math.min(H - 2, Math.ceil(Math.max(ay, by) + rMax));
+      for (let y = minY; y <= maxY; y++) {
+        for (let x = minX; x <= maxX; x++) {
+          const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len2));
+          const cx = ax + dx * t, cy = ay + dy * t;
+          const dist = Math.hypot(x - cx, y - cy) - (rA + (rB - rA) * t);
+          const idx = y * W + x;
+          if (dist < dm[idx]) dm[idx] = dist;
+          if (dist <= 0) solid[idx] = 1;
+        }
+      }
+    };
+    const stampOv = (solid, dm, cx, cy, rx, ry) => {
+      const minX = Math.max(1, Math.floor(cx - rx - 2.5));
+      const maxX = Math.min(W - 2, Math.ceil(cx + rx + 2.5));
+      const minY = Math.max(1, Math.floor(cy - ry - 2.5));
+      const maxY = Math.min(H - 2, Math.ceil(cy + ry + 2.5));
+      for (let y = minY; y <= maxY; y++) {
+        for (let x = minX; x <= maxX; x++) {
+          const dist = (Math.hypot((x - cx) / rx, (y - cy) / ry) - 1) * Math.min(rx, ry);
+          const idx = y * W + x;
+          if (dist < dm[idx]) dm[idx] = dist;
+          if (dist <= 0) solid[idx] = 1;
+        }
+      }
+    };
+
+    const frameCount = variant === "clash" ? 6 : 8;
+    return Array.from({ length: frameCount }, (_, fIdx) => {
+      const c = makeCanvas(W, H);
+      const ctx = c.getContext("2d");
+      const img = ctx.createImageData(W, H);
+      const d = img.data;
+      const solid = new Uint8Array(W * H);
+      const dm = new Float32Array(W * H).fill(99);
+
+      let headX = 14, headY = 12;
+
+      if (variant === "clash") {
+        // CLASH POSE: standing up tall & straight with BOTH arms raised high above its head, poised to pounce downward onto the player!
+        const t = (fIdx / frameCount) * Math.PI * 2;
+        const coil = Math.sin(t) * 0.9;
+        const tremble = Math.sin(t * 2) * 0.45;
+
+        // Firm wide upright stance (planted feet)
+        const footLx = 13.5, footRx = 22.8, footY = 39.4;
+        const kneeLx = 14.4, kneeRx = 21.8, kneeY = 32.8 + coil * 0.3;
+        const hipX = 18.2, hipY = 26.8 + coil * 0.4;
+        const shX = 18.2 + tremble, shY = 16.4 + coil * 0.65;
+
+        // Upright straight legs
+        stampCap(solid, dm, hipX - 2.5, hipY, kneeLx, kneeY, 1.65, 1.48);
+        stampCap(solid, dm, kneeLx, kneeY, footLx, footY, 1.48, 1.42);
+        stampCap(solid, dm, footLx, footY, footLx - 1.8, footY, 1.3, 1.1);
+        stampCap(solid, dm, hipX + 2.5, hipY, kneeRx, kneeY, 1.65, 1.48);
+        stampCap(solid, dm, kneeRx, kneeY, footRx, footY, 1.48, 1.42);
+        stampCap(solid, dm, footRx, footY, footRx - 1.5, footY, 1.3, 1.1);
+
+        // Tall straight upright torso & neck
+        stampCap(solid, dm, hipX, hipY, shX, shY, 2.75, 3.4);
+        headX = shX - 0.6;
+        headY = shY - 4.4 + coil * 0.35;
+        stampCap(solid, dm, shX, shY, headX, headY + 1.8, 2.1, 1.8);
+        stampOv(solid, dm, headX, headY, 3.5, 3.6);
+
+        // BOTH arms raised HIGH above head, crooked forward like it wants to pounce downward!
+        // Front/left arm arcing high overhead & forward toward player
+        const shFx = shX - 2.6, shFy = shY + 0.6;
+        const elbFx = shFx - 3.6, elbFy = shFy - 6.4 - coil * 0.7;
+        const hndFx = elbFx - 3.4, hndFy = elbFy - 2.2 + coil * 0.5;
+        stampCap(solid, dm, shFx, shFy, elbFx, elbFy, 1.38, 1.24);
+        stampCap(solid, dm, elbFx, elbFy, hndFx, hndFy, 1.24, 1.15);
+        // Hooked pouncing claw tips angled down-left
+        stampCap(solid, dm, hndFx, hndFy, hndFx - 1.6, hndFy + 2.0, 1.0, 0.7);
+
+        // Back/right arm raised even higher overhead ready to slam down
+        const shBx = shX + 2.8, shBy = shY + 0.6;
+        const elbBx = shBx + 2.8, elbBy = shBy - 7.4 - coil * 0.8;
+        const hndBx = elbBx - 4.8, hndBy = elbBy - 3.0 + coil * 0.4;
+        stampCap(solid, dm, shBx, shBy, elbBx, elbBy, 1.38, 1.24);
+        stampCap(solid, dm, elbBx, elbBy, hndBx, hndBy, 1.24, 1.15);
+        stampCap(solid, dm, hndBx, hndBy, hndBx - 1.8, hndBy + 1.8, 1.0, 0.7);
+      } else {
+        const t = (fIdx / 8) * Math.PI * 2;
+        const lurch = Math.sin(t) * 1.45 + Math.sin(t * 2 - 0.5) * 0.35;
+        const slump = Math.max(0, Math.sin(t - 0.2)) * 1.35;
+        const sway = Math.sin(t + 1.2) * 0.95;
+
+        // Planted feet (no marching-in-place)
+        const footLx = 14.5, footRx = 21.8, footY = 39.2;
+        const kneeLx = footLx + 0.6 - lurch * 0.25;
+        const kneeRx = footRx - 0.5 - lurch * 0.2;
+        const kneeY = 32.5 + slump * 0.35;
+        const hipX = 18.4 - lurch * 0.4 + sway * 0.35;
+        const hipY = 26.8 + slump * 0.5;
+        const shX = hipX - 1.3 - lurch * 0.9 + sway * 0.65;
+        const shY = 16.0 + slump * 0.95;
+
+        // Connected legs
+        stampCap(solid, dm, hipX - 2.4, hipY, kneeLx, kneeY, 1.65, 1.45);
+        stampCap(solid, dm, kneeLx, kneeY, footLx, footY, 1.45, 1.40);
+        stampCap(solid, dm, footLx, footY, footLx - 1.8, footY, 1.3, 1.1);
+        stampCap(solid, dm, hipX + 2.4, hipY, kneeRx, kneeY, 1.65, 1.45);
+        stampCap(solid, dm, kneeRx, kneeY, footRx, footY, 1.45, 1.40);
+        stampCap(solid, dm, footRx, footY, footRx - 1.6, footY, 1.3, 1.1);
+
+        // Connected crooked hunched spine & torso
+        const midX = (hipX + shX) * 0.5 + 1.8;
+        const midY = (hipY + shY) * 0.5 - 0.5;
+        stampCap(solid, dm, hipX, hipY, midX, midY, 2.6, 3.15);
+        stampCap(solid, dm, midX, midY, shX + 1.2, shY, 3.15, 3.3);
+
+        // Connected neck & hunched head
+        headX = shX - 3.8;
+        headY = shY - 3.0;
+        stampCap(solid, dm, shX, shY + 0.4, headX + 1.0, headY + 1.2, 2.3, 2.0);
+        stampOv(solid, dm, headX, headY, 3.5, 3.6);
+
+        // Connected forward reaching arm + dangling back arm
+        const armSway = Math.sin(t - 0.5) * 1.15;
+        const shFx = shX - 2.0, shFy = shY + 1.2;
+        const elbFx = shFx - 3.5 - lurch * 0.4 + armSway * 0.4;
+        const elbFy = shFy + 4.8 + slump * 0.4;
+        const hndFx = shFx - 6.4 - lurch * 0.55 + armSway;
+        const hndFy = shFy + 9.2 + slump * 0.4;
+        stampCap(solid, dm, shFx, shFy, elbFx, elbFy, 1.35, 1.24);
+        stampCap(solid, dm, elbFx, elbFy, hndFx, hndFy, 1.24, 1.15);
+
+        const shBx = shX + 3.2, shBy = shY + 1.8;
+        const elbBx = shBx + 1.1 + sway * 0.3;
+        const elbBy = shBy + 5.7;
+        const hndBx = shBx - 0.4 - lurch * 0.35 + armSway * 0.6;
+        const hndBy = shBy + 11.4;
+        stampCap(solid, dm, shBx, shBy, elbBx, elbBy, 1.35, 1.24);
+        stampCap(solid, dm, elbBx, elbBy, hndBx, hndBy, 1.24, 1.15);
+      }
+
+      for (let y = 1; y < H - 1; y++) {
+        for (let x = 1; x < W - 1; x++) {
+          const idx = y * W + x;
+          if (!solid[idx]) continue;
+          const dEdge = -dm[idx];
+          putPx(d, x, y, dEdge < 0.75 ? shad : dEdge < 1.8 ? deep : core, 255);
+        }
+      }
+      // Faint dark-red 1px outline with subtle digital shimmer
+      for (let y = 1; y < H - 1; y++) {
+        for (let x = 1; x < W - 1; x++) {
+          const idx = y * W + x;
+          if (solid[idx]) continue;
+          if (!(solid[idx - 1] || solid[idx + 1] || solid[idx - W] || solid[idx + W])) continue;
+          const fl = hash2D(x, y, fIdx + 19);
+          putPx(d, x, y, fl > 0.78 ? redGlint : fl > 0.32 ? redOut : redSoft, 195);
+        }
+      }
+
+      if (variant === "back") {
+        // Backward-facing view: no eyes visible; subtle dark hunched spine ridge along back
+        const rx = Math.round(headX + 5.2);
+        const ry = Math.round(headY + 4.5);
+        for (let s = 0; s < 6; s++) {
+          const sx = rx + Math.round(Math.sin(s * 0.5) * 0.6);
+          const sy = ry + s * 2;
+          if (sy > 1 && sy < H - 1 && solid[sy * W + sx]) {
+            putPx(d, sx, sy, backRidge, 255);
+          }
+        }
+        ctx.putImageData(img, 0, 0);
+        return c;
+      }
+
+      // Two thin stark-white vertical slit eyes (no pupils), with character's left eye (our right) slightly higher for a tilted-head look!
+      const lx = Math.round(headX - (variant === "clash" ? 2.4 : 2.3));
+      const rx = Math.round(headX + (variant === "clash" ? 0.1 : 0.3));
+      const ey = Math.round(headY - 0.1);
+      // Viewer's left eye (slightly lower)
+      putPx(d, lx, ey,     eyeW, 255);
+      putPx(d, lx, ey + 1, eyeW, 255);
+      putPx(d, lx, ey + 2, eyeRim, 220);
+      // Viewer's right eye (character's left eye — 1px higher so head reads tilted!)
+      putPx(d, rx, ey - 1, eyeW, 255);
+      putPx(d, rx, ey,     eyeW, 255);
+      putPx(d, rx, ey + 1, eyeRim, 220);
+
+      ctx.putImageData(img, 0, 0);
+      return c;
+    });
+  }
+
+  // Lesser Husk 2D Grid forward-facing head icon (28x28, faint dark-red rim, tilted thin white slit eyes)
+  function bakeLesserHuskHeadIcon() {
+    const S = 28;
+    const core = hexToRgb("#040407");
+    const deep = hexToRgb("#0a0a11");
+    const shad = hexToRgb("#16131d");
+    const redOut = hexToRgb("#781422");
+    const eyeW = hexToRgb("#ffffff");
+    const eyeRim = hexToRgb("#d8e2ef");
+    const c = makeCanvas(S, S);
+    const ctx = c.getContext("2d");
+    const img = ctx.createImageData(S, S);
+    const d = img.data;
+    const solid = new Uint8Array(S * S);
+    const dm = new Float32Array(S * S).fill(99);
+
+    const stampOv = (cx, cy, rx, ry) => {
+      for (let y = 1; y < S - 1; y++) {
+        for (let x = 1; x < S - 1; x++) {
+          const dist = (Math.hypot((x - cx) / rx, (y - cy) / ry) - 1) * Math.min(rx, ry);
+          const idx = y * S + x;
+          if (dist < dm[idx]) dm[idx] = dist;
+          if (dist <= 0) solid[idx] = 1;
+        }
+      }
+    };
+    const putPx = (x, y, col, a = 255) => {
+      x = Math.round(x); y = Math.round(y);
+      if (x < 0 || y < 0 || x >= S || y >= S) return;
+      const i = (y * S + x) * 4;
+      d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = a;
+    };
+
+    // Slightly tilted hunched head + shoulder hint
+    stampOv(13.5, 13.4, 6.8, 7.6);
+    stampOv(13.5, 21.2, 9.2, 3.6);
+
+    for (let y = 1; y < S - 1; y++) {
+      for (let x = 1; x < S - 1; x++) {
+        const idx = y * S + x;
+        if (!solid[idx]) continue;
+        const dEdge = -dm[idx];
+        putPx(x, y, dEdge < 0.9 ? shad : dEdge < 2.1 ? deep : core, 255);
+      }
+    }
+    for (let y = 1; y < S - 1; y++) {
+      for (let x = 1; x < S - 1; x++) {
+        const idx = y * S + x;
+        if (solid[idx]) continue;
+        if (solid[idx - 1] || solid[idx + 1] || solid[idx - S] || solid[idx + S]) {
+          putPx(x, y, redOut, 200);
+        }
+      }
+    }
+    // Thin white slit eyes (no pupils) — character's left eye (our right) slightly higher!
+    putPx(10, 13, eyeW, 255);
+    putPx(10, 14, eyeW, 255);
+    putPx(10, 15, eyeRim, 220);
+
+    putPx(16, 11, eyeW, 255);
+    putPx(16, 12, eyeW, 255);
+    putPx(16, 13, eyeRim, 220);
+
+    ctx.putImageData(img, 0, 0);
+    return c;
+  }
+
   const ZERO_IDX = { lava: 0, coal: 0, circuit: 0, magnet: 0, ocean: 0, mist: 0, fan: 0, dark: 0, cloud: 0, sand: 0, earth: 0 };
 
   const sprites = {
     boardFrames: { 5: bakeBoardFrame(5) },
     concrete: bakeConcreteTile(),
     tileStone: null,
-    droneP1: bakeScoutDroneSprite(false),
-    droneP2: bakeScoutDroneSprite(true),
-    ghostWingFrames: bakeGhostWingFrames(),
+    droneP1Frames: bakeScoutDroneFrames(false),
+    droneP2Frames: bakeScoutDroneFrames(true),
+    ghostWingFrames: bakeGhostWingFrames("front"),
+    ghostWingBackFrames: bakeGhostWingFrames("back"),
+    ghostWingClashFrames: bakeGhostWingFrames("clash"),
+    lesserHuskFrames: bakeLesserHuskFrames("front"),
+    lesserHuskBackFrames: bakeLesserHuskFrames("back"),
+    lesserHuskClashFrames: bakeLesserHuskFrames("clash"),
+    lesserHuskHead: bakeLesserHuskHeadIcon(),
     cracked: bakeCrackedTile(false),
     crackedCrumbling: bakeCrackedTile(true),
     voidTile: bakeVoidTile(),
@@ -5363,6 +5812,35 @@
     return best;
   }
 
+  function pickLesserHuskMove(ph) {
+    const p1 = state.units.p1;
+    const spec = PHANTASM_CATALOG[ph.phantasmType] || PHANTASM_CATALOG.lesser_husk;
+    const others = getLivingPhantasms().filter((o) => o.id !== ph.id);
+    const cands = getPhantasmMoveCandidates(ph, spec.moveHalf || 3);
+    // If already on Player 1's space, stay put and swipe!
+    if (ph.row === p1.row && ph.col === p1.col) return cands[0];
+
+    let best = cands[0];
+    let bestScore = -Infinity;
+    cands.forEach((c) => {
+      const distHalf = calcGridDistHalf(c.row, c.col, p1.row, p1.col);
+      const euclid = Math.hypot(c.row - p1.row, c.col - p1.col);
+      // Strong beeline toward the nearest player
+      let score = 100 - distHalf * 18 - euclid * 4;
+      if (others.some((o) => o.row === c.row && o.col === c.col)) score -= 28;
+      const t = tileAt(c.row, c.col);
+      if (t === "void") score -= 80;
+      else if (t === "lava") score -= 42;
+      else if (t === "ocean" || t === "ice") score -= 6;
+      score += (Math.random() - 0.5) * 0.4;
+      if (score > bestScore) {
+        bestScore = score;
+        best = c;
+      }
+    });
+    return best;
+  }
+
   function runPhantasmTurn() {
     if (!isPveMode() || state.winnerId) return;
     state.busy = true;
@@ -5420,12 +5898,77 @@
       scheduleTimeout(stepNextPhantasmAI, 80);
       return;
     }
+    if (ph.stunned) {
+      ph.stunned = false;
+      pushLog(`${ph.name} (${coordLabel(ph.row, ph.col)}) is STUNNED and skips its turn!`);
+      scheduleTimeout(stepNextPhantasmAI, 260);
+      return;
+    }
     actSinglePhantasm(ph);
   }
 
   function actSinglePhantasm(ph) {
     const p1 = state.units.p1;
     const spec = PHANTASM_CATALOG[ph.phantasmType] || PHANTASM_CATALOG.ghost_wing;
+
+    // Lesser Husk AI: beeline up to 1.5px -> after 5 rounds, 33% chance to prefer Feral Scream (25 DMG PHASING SHOT); otherwise Feral Swipe (50 DMG RAPID MELEE, teleports within 2px, 33% free follow-up on hit!)
+    if (ph.phantasmType === "lesser_husk") {
+      const tryHuskAttack = () => {
+        if (state.winnerId || !objectById(ph.id) || ph.hp <= 0) {
+          scheduleTimeout(stepNextPhantasmAI, 120);
+          return;
+        }
+        const distHalf = calcGridDistHalf(ph.row, ph.col, p1.row, p1.col);
+        const minRound = spec.secondaryMinRound || 5;
+        const screamChance = spec.secondaryChance || (1 / 3);
+        if (state.roundCount >= minRound && Math.random() < screamChance) {
+          const screamId = spec.secondaryCardId || "feral_scream";
+          const screamCard = BATTLE_CARDS[screamId];
+          state.busy = false;
+          state.pveAiPaused = true;
+          fireShotBeam(ph, p1, "#ef4444");
+          pushLog(`${ph.name} (${coordLabel(ph.row, ph.col)}) shrieked ${screamCard.name} (PHASING SHOT, ${formatMp(distHalf)}px) at ${p1.name}!`);
+          openReactionPrompt(ph.id, "p1", screamId, { isShot: true });
+          return;
+        }
+        if (distHalf <= (spec.swipeRangeHalf || 4)) {
+          const swipeId = spec.attackCardId || "feral_swipe";
+          const swipeCard = BATTLE_CARDS[swipeId];
+          const fromLbl = coordLabel(ph.row, ph.col);
+          const toLbl = coordLabel(p1.row, p1.col);
+          const teleportedFrom = distHalf > 0 ? { row: ph.row, col: ph.col } : null;
+          if (teleportedFrom) {
+            ph.row = p1.row;
+            ph.col = p1.col;
+            syncDroneHuntLocks();
+            pushLog(`${ph.name} warped through shadow ${fromLbl} → ${toLbl} and unleashed ${swipeCard.name} (RAPID MELEE) at ${p1.name}!`);
+          } else {
+            pushLog(`${ph.name} (${toLbl}) unleashed ${swipeCard.name} (RAPID MELEE) at ${p1.name}!`);
+          }
+          state.busy = false;
+          state.pveAiPaused = true;
+          openReactionPrompt(ph.id, "p1", swipeId, { isShot: false, isTeleport: !!teleportedFrom, teleportedFrom });
+          return;
+        }
+        scheduleTimeout(stepNextPhantasmAI, 240);
+      };
+
+      const move = pickLesserHuskMove(ph);
+      if (move && (move.row !== ph.row || move.col !== ph.col)) {
+        const fromLbl = coordLabel(ph.row, ph.col);
+        const toLbl = coordLabel(move.row, move.col);
+        animateObjectAlongPath(ph.id, move.path, 0.14, () => {
+          triggerCrumbleAt(move.row, move.col);
+          syncDroneHuntLocks();
+          pushLog(`${ph.name} lurched ${fromLbl} → ${toLbl}.`);
+          state.busy = true;
+          scheduleTimeout(tryHuskAttack, 240);
+        });
+      } else {
+        scheduleTimeout(tryHuskAttack, 200);
+      }
+      return;
+    }
 
     const tryAttack = () => {
       if (state.winnerId || !objectById(ph.id) || ph.hp <= 0) {
@@ -5574,7 +6117,7 @@
       }
       if (state.spawnEditUnitId === "p2") state.spawnEditUnitId = "ghost_wing";
     } else {
-      if (state.spawnEditUnitId === "ghost_wing") state.spawnEditUnitId = "p2";
+      if (isPhantasmCatalogId(state.spawnEditUnitId)) state.spawnEditUnitId = "p2";
     }
     resetBattlefield();
     if (state.gameMode === "pve") {
@@ -6653,6 +7196,38 @@
 
       const finishPhantasmHit = () => {
         const lbl = coordLabel(obj.row, obj.col);
+        const phSpec = PHANTASM_CATALOG[obj.phantasmType] || PHANTASM_CATALOG.ghost_wing;
+        // Lesser Husk's hidden HAZY passive: +1 DODGE vs melee, +2 DODGE vs shot (bypassed by HOMING & counters!)
+        const isHomingAttack = Boolean(card.homing || (asShot && obj.hunted));
+        if (phSpec.hazy && !isHomingAttack) {
+          const atkStatVal = effectiveStat(activeUnit, card.statKey);
+          const defStatVal = effectiveStat(obj, "mbl");
+          const hazyBonus = asShot ? (phSpec.hazyShotBonus || 2) : (phSpec.hazyMeleeBonus || 1);
+          const fogBonus = (!obj.airborne && tileAt(obj.row, obj.col) === "mist") ? 2 : 0;
+          const rangePen = asShot ? getShotRangePenalty(card, activeUnit, obj, true) : { defBonus: 0 };
+          const prb = Math.max(-4, Math.min(4, (defStatVal - atkStatVal) + hazyBonus + fogBonus + rangePen.defBonus));
+          const rule = PRB_CHART[String(prb)];
+          let dodged = false;
+          const rollVals = [];
+          let rerolls = 0;
+          while (true) {
+            const rolled = 1 + Math.floor(Math.random() * 8);
+            rollVals.push(rolled);
+            if (rolled >= rule.safeMin) { dodged = true; break; }
+            if (rule.reroll !== null && rolled === rule.reroll && rerolls < 3) { rerolls++; continue; }
+            dodged = false; break;
+          }
+          const rollStr = rollVals.join("→");
+          if (dodged) {
+            state.hitFx = { row: obj.row, col: obj.col, text: "HAZY MISS!", fxType: "dodge", framesLeft: 46, maxFrames: 46 };
+            pushLog(`${activeUnit.name} ${via}attacked ${obj.name} (${lbl}) with ${card.name} — slipped through a HAZY dodge (${formatPrb(prb)}, d8: ${rollStr})!${barrierNote}${fangsNote}`);
+            refreshReachable();
+            syncUI();
+            return;
+          }
+          pushLog(`${obj.name}'s hazy blur failed to evade (${formatPrb(prb)}, d8: ${rollStr}).`);
+        }
+
         obj.hp = Math.max(0, obj.hp - dmg);
         if (obj.hp <= 0) {
           state.objects = state.objects.filter((o) => o.id !== obj.id);
@@ -9817,6 +10392,12 @@
         syncUI();
         return;
       }
+      // Feral Swipe 33% free follow-up strike if the attack dealt damage!
+      if (atkCard && atkCard.doubleHitChance && Math.random() < atkCard.doubleHitChance) {
+        pushLog(`⚡ Rapid follow-up! ${attacker.name} lunged in for a free second ${atkCard.name}!`);
+        applyDamageHit(attacker, defender, atkCard, "attack", false, { isFollowUp: true, skipPush: true });
+        return;
+      }
     } else {
       pushLog(`${defender.name} negated all damage from ${atkCard.name}!`);
     }
@@ -9905,6 +10486,15 @@
       refreshReachable();
       syncUI();
       return;
+    }
+
+    // Feral Swipe 33% free follow-up hit if the first strike dealt damage!
+    if (card.doubleHitChance && fxType === "attack" && !(opts && opts.isFollowUp) && finalDmg > 0 && victim.hp > 0) {
+      if (Math.random() < card.doubleHitChance) {
+        pushLog(`⚡ Rapid follow-up! ${dealer.name} lashed out with a free second ${card.name}!`);
+        applyDamageHit(dealer, victim, card, "attack", false, { isFollowUp: true, skipPush: true });
+        return;
+      }
     }
 
     // Hawk Knife HUNT debuff: hitting the target marks them HUNTED for 1 turn (all SHOTs vs them become SMART & HOMING!)
@@ -12330,16 +12920,16 @@
       return;
     }
     const uid = state.spawnEditUnitId;
-    if (uid === "ghost_wing" && isPveMode()) {
+    if (isPhantasmCatalogId(uid) && isPveMode()) {
       const existing = state.objects.find((o) => isPhantasmObject(o) && o.row === hit.row && o.col === hit.col);
       if (existing) {
         state.objects = state.objects.filter((o) => o.id !== existing.id);
         state.basePhantasms = (state.basePhantasms || []).filter((p) => !(p.row === hit.row && p.col === hit.col));
         pushLog(`[Admin] Removed ${existing.name} from ${coordLabel(hit.row, hit.col)}.`);
       } else {
-        const ph = makePhantasmObj("ghost_wing", hit.row, hit.col);
+        const ph = makePhantasmObj(uid, hit.row, hit.col);
         state.objects.push(ph);
-        state.basePhantasms = [...(state.basePhantasms || []), { typeId: "ghost_wing", row: hit.row, col: hit.col }];
+        state.basePhantasms = [...(state.basePhantasms || []), { typeId: uid, row: hit.row, col: hit.col }];
         pushLog(`[Admin] Placed ${ph.name} at ${coordLabel(hit.row, hit.col)}.`);
       }
       state.inspectedTile = { row: hit.row, col: hit.col };
@@ -13431,39 +14021,48 @@
     function drawScoutDrone3D(obj, wx, wy, zFloor) {
       const isP2Drone = obj.ownerId === "p2";
       const isAir = Boolean(obj.airborne);
-      const bob = state.animate ? Math.sin(state.tick * 0.14 + (isP2Drone ? 2.1 : 0)) * (isAir ? 1.8 : 0.9) : 0;
-      const zHover = zFloor + (isAir ? 31.0 : 9.5) + bob;
+      const bob = state.animate ? Math.sin(state.tick * 0.14 + (isP2Drone ? 2.1 : 0)) * (isAir ? 2.0 : 0.9) : 0;
+      // Airborne flies high (> 2 Tile Stones tall: 78 vs cubeH=34) so it clearly towers above ground units & head-height Ghost Wings
+      const zHover = zFloor + (isAir ? 78.0 : 9.5) + bob;
       const groundP = proj.project(wx, wy, zFloor + 0.25);
       const droneP = proj.project(wx, wy, zHover);
       const pxScale = snapPxScale(droneP.k);
+      const ownerLineCol = isP2Drone ? "rgba(251, 113, 133, 0.85)" : "rgba(56, 189, 248, 0.85)";
+      const ownerDotCol = isP2Drone ? "#fda4af" : "#7dd3fc";
 
       // Ground shadow showing the exact tile space the Scout Drone is hovering over
       ctx.save();
-      const shR = (isAir ? 8.5 : 11.5) * groundP.k;
-      const shRy = (isAir ? 3.2 : 4.4) * groundP.k;
-      ctx.fillStyle = isAir ? "rgba(3, 6, 12, 0.44)" : "rgba(3, 6, 12, 0.62)";
+      const shR = (isAir ? 8.2 : 11.5) * groundP.k;
+      const shRy = (isAir ? 3.0 : 4.4) * groundP.k;
+      ctx.fillStyle = isAir ? "rgba(3, 6, 12, 0.42)" : "rgba(3, 6, 12, 0.62)";
       ctx.beginPath();
       ctx.ellipse(groundP.x, groundP.y, shR, shRy, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = isP2Drone ? "rgba(244, 63, 94, 0.55)" : "rgba(56, 189, 248, 0.62)";
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = isP2Drone ? "rgba(251, 113, 133, 0.72)" : "rgba(56, 189, 248, 0.75)";
+      ctx.lineWidth = 1.3;
       ctx.stroke();
 
-      // Vertical altitude tether line from shadow center up to hovering drone when Airborne
+      // Thin dotted altitude tether line in owner's color pointing straight from the high-flying drone to its tile
       if (isAir) {
         ctx.beginPath();
-        ctx.moveTo(groundP.x, groundP.y);
-        ctx.lineTo(droneP.x, droneP.y + 6 * pxScale);
-        ctx.strokeStyle = isP2Drone ? "rgba(244, 63, 94, 0.40)" : "rgba(56, 189, 248, 0.42)";
-        ctx.lineWidth = 1.3;
-        ctx.setLineDash([3, 3]);
+        ctx.moveTo(droneP.x, droneP.y + 7 * pxScale);
+        ctx.lineTo(groundP.x, groundP.y);
+        ctx.strokeStyle = ownerLineCol;
+        ctx.lineWidth = 1.5;
+        ctx.lineCap = "round";
+        ctx.setLineDash([2, 4]);
         ctx.stroke();
         ctx.setLineDash([]);
+        // Crisp center pip on the ground tile so there is zero ambiguity which tile it hovers over
+        ctx.beginPath();
+        ctx.arc(groundP.x, groundP.y, 2.2 * groundP.k, 0, Math.PI * 2);
+        ctx.fillStyle = ownerDotCol;
+        ctx.fill();
       }
 
       // Red lock-on targeting laser from drone optic lens to its HUNTED target
       if (obj.lockedTargetId) {
-        const lockedU = state.units[obj.lockedTargetId];
+        const lockedU = getCombatUnitById(obj.lockedTargetId);
         if (lockedU && lockedU.hunted && lockedU.huntedSource === "drone") {
           const tgtP = proj.project(tileWx(lockedU.col), tileWy(lockedU.row), tileHeight3D(tileAt(lockedU.row, lockedU.col)) + 16);
           const lPulse = 0.55 + 0.35 * Math.sin(state.tick * 0.25);
@@ -13484,9 +14083,11 @@
       }
       ctx.restore();
 
-      // Pixel-art Scout Drone sprite
-      const sp = isP2Drone ? sprites.droneP2 : sprites.droneP1;
-      const w = snapDev(24 * pxScale), h = snapDev(24 * pxScale);
+      // Pixel-art Scout Drone sprite (Option-1 X-Frame Quadcopter, 4-frame spinning rotors)
+      const dFrames = isP2Drone ? sprites.droneP2Frames : sprites.droneP1Frames;
+      const dIdx = state.animate ? Math.floor(state.tick / (isAir ? 4 : 6)) % dFrames.length : 0;
+      const sp = dFrames[dIdx];
+      const w = snapDev(28 * pxScale), h = snapDev(28 * pxScale);
       const dx = snapDev(droneP.x - w * 0.5);
       const dy = snapDev(droneP.y - h * 0.55);
       ctx.save();
@@ -13496,37 +14097,179 @@
     }
 
     function drawPhantasm3D(obj, wx, wy, zFloor) {
-      const seed = (obj.id && obj.id.charCodeAt(obj.id.length - 1)) || 0;
-      const fIdx = state.animate ? Math.floor((state.tick + seed * 7) / 11) % sprites.ghostWingFrames.length : 0;
-      const bob = state.animate ? Math.sin(state.tick * 0.14 + seed) * 1.1 : 0;
-      const groundP = proj.project(wx, wy, zFloor + 0.25);
-      const hoverP = proj.project(wx, wy, zFloor + 11.5 + bob);
-      const pxScale = snapPxScale(hoverP.k);
+      const p1P = proj.project(tileWx(state.units.p1.col), tileWy(state.units.p1.row), zFloor + 0.35);
 
-      // Ground contact shadow beneath the low-hovering Ghost Wing
+      if (obj.phantasmType === "lesser_husk") {
+        const seed = (obj.id && obj.id.charCodeAt(obj.id.length - 1)) || 0;
+        const phase = state.tick + seed * 29;
+        // Half-speed slow, unsteady zombie lurch & wobble
+        const fIdx = state.animate ? Math.floor(phase / 18) % sprites.lesserHuskFrames.length : 0;
+        const tilt = state.animate ? Math.sin(phase * 0.042) * 0.042 + Math.cos(phase * 0.084) * 0.018 : 0;
+        const groundP = proj.project(wx, wy, zFloor + 0.35);
+        const pxScale = snapPxScale(groundP.k);
+        const fy = snapDev(groundP.y + 1.2 * pxScale);
+
+        // Face toward Player 1 (use backward-facing sprite when Player 1 is behind/up on screen!)
+        const sdx = p1P.x - groundP.x;
+        const sdy = p1P.y - groundP.y;
+        const useBack = sdy < -4;
+        const flipX = sdx > 4;
+
+        ctx.save();
+        ctx.fillStyle = "rgba(4, 4, 8, 0.60)";
+        ctx.beginPath();
+        ctx.ellipse(groundP.x, fy, 11.2 * pxScale, 3.6 * pxScale, 0, 0, Math.PI * 2);
+        ctx.fill();
+        if (obj.hunted) {
+          const hPulse = 0.6 + 0.35 * Math.sin(state.tick * 0.22);
+          ctx.strokeStyle = `rgba(248, 113, 113, ${hPulse.toFixed(2)})`;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.ellipse(groundP.x, fy, 14.0 * pxScale, 4.8 * pxScale, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        const sp = useBack ? sprites.lesserHuskBackFrames[fIdx] : sprites.lesserHuskFrames[fIdx];
+        const w = snapDev(36 * pxScale), h = snapDev(44 * pxScale);
+        ctx.save();
+        ctx.imageSmoothingEnabled = false;
+        ctx.translate(snapDev(groundP.x), fy);
+        if (flipX) ctx.scale(-1, 1);
+        if (tilt) ctx.rotate(tilt);
+        ctx.drawImage(sp, -w * 0.5, -h * 0.89, w, h);
+        ctx.restore();
+        return;
+      }
+
+      const fl = ghostWingFlightState(obj);
+      const groundP = proj.project(wx + fl.swayX * 0.35, wy, zFloor + 0.25);
+      // Head-height low hover (~30 world z puts its eye level with a standing Cyber-Fighter's helmet)
+      const hoverP = proj.project(wx + fl.swayX * 0.75, wy, zFloor + 30.0 + fl.bobZ);
+      const pxScale = snapPxScale(hoverP.k);
+      const shScale = Math.max(0.76, Math.min(1.16, 1 - fl.bobZ * 0.025));
+      const useBack = (p1P.y - groundP.y) < -4;
+
+      // Ground contact shadow beneath the hovering Ghost Wing
       ctx.save();
-      ctx.fillStyle = "rgba(3, 5, 10, 0.56)";
+      ctx.fillStyle = "rgba(3, 5, 10, 0.46)";
       ctx.beginPath();
-      ctx.ellipse(groundP.x, groundP.y, 10.5 * groundP.k, 3.8 * groundP.k, 0, 0, Math.PI * 2);
+      ctx.ellipse(groundP.x, groundP.y, 8.8 * shScale * groundP.k, 3.1 * shScale * groundP.k, 0, 0, Math.PI * 2);
       ctx.fill();
       if (obj.hunted) {
         const hPulse = 0.6 + 0.35 * Math.sin(state.tick * 0.22);
         ctx.strokeStyle = `rgba(248, 113, 113, ${hPulse.toFixed(2)})`;
         ctx.lineWidth = 1.6;
         ctx.beginPath();
-        ctx.ellipse(groundP.x, groundP.y, 13.0 * groundP.k, 4.8 * groundP.k, 0, 0, Math.PI * 2);
+        ctx.ellipse(groundP.x, groundP.y, 12.2 * groundP.k, 4.4 * groundP.k, 0, 0, Math.PI * 2);
         ctx.stroke();
       }
       ctx.restore();
 
-      const sp = sprites.ghostWingFrames[fIdx];
+      const sp = useBack ? sprites.ghostWingBackFrames[fl.fIdx] : sprites.ghostWingFrames[fl.fIdx];
       const w = snapDev(30 * pxScale), h = snapDev(30 * pxScale);
-      const dx = snapDev(hoverP.x - w * 0.5);
-      const dy = snapDev(hoverP.y - h * 0.56);
+      const cx = snapDev(hoverP.x);
+      const cy = snapDev(hoverP.y - 1.5 * pxScale);
       ctx.save();
       ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(sp, dx, dy, w, h);
+      ctx.translate(cx, cy);
+      if (fl.tilt) ctx.rotate(fl.tilt);
+      ctx.drawImage(sp, -w * 0.5, -h * 0.5, w, h);
       ctx.restore();
+    }
+
+    // Shared-space PvE Clash pose: Player 1 (clash.r on left) vs Phantasm clash sprite (on right, keeping to its side!)
+    function drawPveClash3D(clashPhs, clashWx, clashWy, zFloor) {
+      const ground = proj.project(clashWx, clashWy, zFloor + 0.35);
+      const pxScale = snapPxScale(ground.k);
+      const w = snapDev(CHAR_W * pxScale), h = snapDev(CHAR_H * pxScale);
+      const cx = snapDev(ground.x);
+      const fy = snapDev(ground.y + 1.5 * pxScale);
+
+      // Shared ground contact shadow + Player 1 blue aura & active ring
+      ctx.save();
+      ctx.fillStyle = "rgba(3, 6, 12, 0.60)";
+      ctx.beginPath();
+      ctx.ellipse(cx, fy + 0.9 * pxScale, 21.0 * pxScale, 5.2 * pxScale, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const g1 = ctx.createRadialGradient(cx - 10 * pxScale, fy, 1, cx - 10 * pxScale, fy, 14 * pxScale);
+      g1.addColorStop(0, CHAR_PALETTES[P1_PAL_KEY].glowCss); g1.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = g1;
+      ctx.beginPath(); ctx.ellipse(cx - 10 * pxScale, fy, 14 * pxScale, 5.4 * pxScale, 0, 0, Math.PI * 2); ctx.fill();
+
+      if (!state.winnerId && state.activeSide === "p1") {
+        const pulse = 0.55 + 0.35 * Math.sin(state.tick * 0.12);
+        ctx.beginPath(); ctx.ellipse(cx - 10.5 * pxScale, fy + 0.5, 11.5 * pxScale, 4.4 * pxScale, 0, 0, Math.PI * 2);
+        ctx.lineWidth = 1.9;
+        ctx.strokeStyle = `rgba(56, 189, 248, ${pulse})`;
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      const p1Obj = state.units.p1;
+      if (p1Obj.defenseBuff > 0) {
+        const shPulse = 0.65 + 0.3 * Math.sin(state.tick * 0.14);
+        ctx.save();
+        ctx.beginPath(); ctx.ellipse(cx - 10.5 * pxScale, fy - 19 * pxScale, 12 * pxScale, 19 * pxScale, 0, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(148, 163, 184, ${(0.22 * shPulse).toFixed(2)})`; ctx.fill();
+        ctx.lineWidth = 1.8; ctx.strokeStyle = `rgba(226, 232, 240, ${shPulse.toFixed(2)})`; ctx.stroke();
+        ctx.restore();
+      }
+
+      // Player 1 on left in right-facing Clash stance
+      const drawY = snapDev(fy - 39.0 * pxScale);
+      const p1X = snapDev(cx - 33.0 * pxScale);
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(sprites.fighters.p1.clash.r, p1X, drawY, w, h);
+      ctx.restore();
+      lastUnitScreen.p1 = { x: cx - 11 * pxScale, y: fy - 19 * pxScale, r: 13.5 * pxScale };
+
+      // Draw each clashing Phantasm on the right side in its dedicated Clash pose
+      clashPhs.forEach((ph, idx) => {
+        const extraOff = idx * 6 * pxScale;
+        if (ph.hunted) {
+          const hPulse = 0.6 + 0.35 * Math.sin(state.tick * 0.22);
+          ctx.save();
+          ctx.strokeStyle = `rgba(248, 113, 113, ${hPulse.toFixed(2)})`;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.ellipse(cx + 12 * pxScale + extraOff, fy + 0.5, 11.5 * pxScale, 4.2 * pxScale, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        if (ph.phantasmType === "lesser_husk") {
+          // Lesser Husk Clash: standing tall & straight with both arms raised above head poised to pounce downward!
+          const seed = (ph.id && ph.id.charCodeAt(ph.id.length - 1)) || 0;
+          const phase = state.tick + seed * 19;
+          const fIdx = state.animate ? Math.floor(phase / 12) % sprites.lesserHuskClashFrames.length : 0;
+          const sp = sprites.lesserHuskClashFrames[fIdx];
+          const hw = snapDev(36 * pxScale), hh = snapDev(44 * pxScale);
+          const hx = snapDev(cx + 11.5 * pxScale + extraOff);
+          ctx.save();
+          ctx.imageSmoothingEnabled = false;
+          ctx.translate(hx, fy);
+          ctx.drawImage(sp, -hw * 0.5, -hh * 0.89, hw, hh);
+          ctx.restore();
+        } else {
+          // Ghost Wing Clash: tilted diagonally on its right side, giant eye staring straight at Player 1!
+          const fl = ghostWingFlightState(ph);
+          const hoverP = proj.project(clashWx, clashWy, zFloor + 29.0 + fl.bobZ * 0.65);
+          const gwScale = snapPxScale(hoverP.k);
+          const gw = snapDev(30 * gwScale), gh = snapDev(30 * gwScale);
+          const gx = snapDev(cx + 13.5 * pxScale + extraOff);
+          const gy = snapDev(hoverP.y - 1.5 * gwScale);
+          const diagTilt = -0.36 + (state.animate ? fl.tilt * 0.35 : 0);
+          ctx.save();
+          ctx.imageSmoothingEnabled = false;
+          ctx.translate(gx, gy);
+          ctx.rotate(diagTilt);
+          ctx.drawImage(sprites.ghostWingClashFrames[fl.fIdx], -gw * 0.5, -gh * 0.5, gw, gh);
+          ctx.restore();
+        }
+      });
     }
 
     // Build depth-sorted draw queue combining Tile Stones, Scout Drones, and Cyber-Fighters!
@@ -13536,9 +14279,19 @@
       : Math.max(1, Math.round(rawK * 0.90 * dpr)) / dpr;
     const snapDev = (v) => Math.round(v * dpr) / dpr;
     const shared = areSharingSpace() && !state.activePathAnim;
+    const pveClashPhantasms = (isPveMode() && !state.activePathAnim)
+      ? getLivingPhantasms().filter((ph) =>
+          ph.row === state.units.p1.row &&
+          ph.col === state.units.p1.col &&
+          !(state.objectAnim && state.objectAnim.objId === ph.id)
+        )
+      : [];
+    const pveClashIds = new Set(pveClashPhantasms.map((p) => p.id));
     lastUnitScreen = { p1: null, p2: null };
 
-    const stoneDrawItems = state.objects.map((obj) => {
+    const stoneDrawItems = state.objects
+      .filter((obj) => !pveClashIds.has(obj.id))
+      .map((obj) => {
       let colF = obj.col, rowF = obj.row, zFloor = tileHeight3D(tileAt(obj.row, obj.col));
       if (state.objectAnim && state.objectAnim.objId === obj.id) {
         const oa = state.objectAnim;
@@ -13551,7 +14304,7 @@
       const wx = tileWx(colF), wy = tileWy(rowF);
       const baseDepth = proj.isSE ? (wx + wy) : wy;
       if (isScoutDroneObject(obj)) {
-        return { kind: "drone", obj, wx, wy, zFloor, depth: obj.airborne ? (baseDepth + 14) : (baseDepth + 1.5) };
+        return { kind: "drone", obj, wx, wy, zFloor, depth: obj.airborne ? (baseDepth + 44) : (baseDepth + 1.5) };
       }
       if (isPhantasmObject(obj)) {
         return { kind: "phantasm", obj, wx, wy, zFloor, depth: baseDepth + 0.6 };
@@ -13645,6 +14398,29 @@
 
       lastUnitScreen.p1 = { x: cx - 11 * pxScale, y: fy - 19 * pxScale, r: 13.5 * pxScale };
       lastUnitScreen.p2 = { x: cx + 11 * pxScale, y: fy - 19 * pxScale, r: 13.5 * pxScale };
+      }
+    } else if (pveClashPhantasms.length > 0) {
+      const u = state.units.p1;
+      const zFloor = tileHeight3D(tileAt(u.row, u.col));
+      const clashWx = tileWx(u.col), clashWy = tileWy(u.row);
+      const clashDepth = proj.isSE ? (clashWx + clashWy) : clashWy;
+      const drawList = [...stoneDrawItems, { kind: "pve_clash", depth: clashDepth }].sort((a, b) => a.depth - b.depth);
+
+      for (let i = 0; i < drawList.length; i++) {
+        const item = drawList[i];
+        if (item.kind === "stone") {
+          drawTileStone3D(item.obj, item.wx, item.wy, item.zFloor);
+          continue;
+        }
+        if (item.kind === "drone") {
+          drawScoutDrone3D(item.obj, item.wx, item.wy, item.zFloor);
+          continue;
+        }
+        if (item.kind === "phantasm") {
+          drawPhantasm3D(item.obj, item.wx, item.wy, item.zFloor);
+          continue;
+        }
+        drawPveClash3D(pveClashPhantasms, clashWx, clashWy, zFloor);
       }
     } else {
       const activeUids3D = isPveMode() ? ["p1"] : ["p1", "p2"];
@@ -14541,7 +15317,7 @@
       drawClashSparks(ctx, seamX, seamY, 1.35, P1_PAL_KEY, P2_PAL_KEY, sparkStep);
     }
 
-    // Draw PvE Phantasms (low-hovering shadowy creatures with ground contact shadow)
+    // Draw PvE Phantasms on 2D Grid: crisp forward-facing head icons (still Ghost Wing sprite; Lesser Husk forward head icon)
     state.objects.forEach((obj) => {
       if (!isPhantasmObject(obj)) return;
       let colF = obj.col, rowF = obj.row;
@@ -14552,25 +15328,26 @@
         colF = a.col + (b.col - a.col) * ease;
         rowF = a.row + (b.row - a.row) * ease;
       }
-      const seed = (obj.id && obj.id.charCodeAt(obj.id.length - 1)) || 0;
-      const fIdx = state.animate ? Math.floor((state.tick + seed * 7) / 11) % sprites.ghostWingFrames.length : 0;
-      const cx = ORIGIN_X + colF * CELL + CELL / 2;
+      const sharesWithP1 = isPveMode() && state.units.p1.row === obj.row && state.units.p1.col === obj.col && !(state.objectAnim && state.objectAnim.objId === obj.id);
+      const cx = ORIGIN_X + colF * CELL + CELL / 2 + (sharesWithP1 ? 8 : 0);
       const cy = ORIGIN_Y + rowF * CELL + CELL / 2;
-      const bob = state.animate ? Math.sin(state.tick * 0.14 + seed) * 1.1 : 0;
-      ctx.save();
-      ctx.fillStyle = "rgba(0, 0, 0, 0.52)";
-      ctx.beginPath();
-      ctx.ellipse(cx, cy + 10, 9.5, 3.2, 0, 0, Math.PI * 2);
-      ctx.fill();
       if (obj.hunted) {
+        ctx.save();
         ctx.strokeStyle = "rgba(248, 113, 113, 0.85)";
-        ctx.lineWidth = 1.4;
+        ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.ellipse(cx, cy + 10, 12.5, 4.4, 0, 0, Math.PI * 2);
+        ctx.arc(cx, cy, 16, 0, Math.PI * 2);
         ctx.stroke();
+        ctx.restore();
+      }
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      if (obj.phantasmType === "lesser_husk") {
+        ctx.drawImage(sprites.lesserHuskHead, Math.round(cx - 15), Math.round(cy - 15), 30, 30);
+      } else {
+        ctx.drawImage(sprites.ghostWingFrames[0], Math.round(cx - 16), Math.round(cy - 16), 32, 32);
       }
       ctx.restore();
-      ctx.drawImage(sprites.ghostWingFrames[fIdx], Math.round(cx - 16), Math.round(cy - 18 - bob), 32, 32);
     });
 
     // Draw Scout Drones (hovering over the tile with a ground shadow + tether + lock laser!)
@@ -14588,9 +15365,10 @@
       const isAir = Boolean(obj.airborne);
       const cx = ORIGIN_X + colF * CELL + CELL / 2;
       const cy = ORIGIN_Y + rowF * CELL + CELL / 2;
-      const bob = state.animate ? Math.sin(state.tick * 0.14 + (isP2Drone ? 2.1 : 0)) * (isAir ? 1.6 : 0.8) : 0;
-      const liftY = (isAir ? 13 : 3) + bob;
-      const shY = cy + 9.5;
+      // On 2D grid: animated spinning rotors + hover bob when Airborne (flying); crisp still image when Low Hovering!
+      const bob = (isAir && state.animate) ? Math.sin(state.tick * 0.14 + (isP2Drone ? 2.1 : 0)) * 1.8 : 0;
+      const liftY = isAir ? (12 + bob) : 1;
+      const shY = cy + 10;
       const dY = cy - liftY;
 
       ctx.save();
@@ -14605,17 +15383,22 @@
 
       if (isAir) {
         ctx.beginPath();
-        ctx.moveTo(cx, shY);
-        ctx.lineTo(cx, dY + 8);
-        ctx.strokeStyle = isP2Drone ? "rgba(244, 63, 94, 0.42)" : "rgba(56, 189, 248, 0.44)";
-        ctx.lineWidth = 1.2;
-        ctx.setLineDash([2.5, 2.5]);
+        ctx.moveTo(cx, dY + 8);
+        ctx.lineTo(cx, shY);
+        ctx.strokeStyle = isP2Drone ? "rgba(251, 113, 133, 0.82)" : "rgba(56, 189, 248, 0.82)";
+        ctx.lineWidth = 1.4;
+        ctx.lineCap = "round";
+        ctx.setLineDash([1.8, 3.2]);
         ctx.stroke();
         ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.arc(cx, shY, 1.8, 0, Math.PI * 2);
+        ctx.fillStyle = isP2Drone ? "#fda4af" : "#7dd3fc";
+        ctx.fill();
       }
 
       if (obj.lockedTargetId) {
-        const lockedU = state.units[obj.lockedTargetId];
+        const lockedU = getCombatUnitById(obj.lockedTargetId);
         if (lockedU && lockedU.hunted && lockedU.huntedSource === "drone") {
           const lx = ORIGIN_X + lockedU.col * CELL + CELL / 2;
           const ly = ORIGIN_Y + lockedU.row * CELL + CELL / 2;
@@ -14632,8 +15415,10 @@
       }
       ctx.restore();
 
-      const sp = isP2Drone ? sprites.droneP2 : sprites.droneP1;
-      ctx.drawImage(sp, Math.round(cx - 12), Math.round(dY - 12), 24, 24);
+      const dFrames = isP2Drone ? sprites.droneP2Frames : sprites.droneP1Frames;
+      const dIdx = (isAir && state.animate) ? Math.floor(state.tick / 4) % dFrames.length : 0;
+      const sp = dFrames[dIdx];
+      ctx.drawImage(sp, Math.round(cx - 14), Math.round(dY - 14), 28, 28);
     });
 
     // Strike / Counter / Dodge / Block VFX
@@ -14896,26 +15681,28 @@
     if (epSelect) {
       const opt1 = epSelect.querySelector('option[value="p1"]');
       const opt2 = epSelect.querySelector('option[value="p2"]');
-      const optGw = epSelect.querySelector('option[value="ghost_wing"]');
       if (opt1) opt1.textContent = `${state.units.p1.name} (P1)`;
       if (opt2) {
         opt2.textContent = `${state.units.p2.name} (P2)`;
         opt2.hidden = isPveMode();
         opt2.disabled = isPveMode();
       }
-      if (optGw) {
-        optGw.hidden = !isPveMode();
-        optGw.disabled = !isPveMode();
-      }
+      Object.keys(PHANTASM_CATALOG).forEach((pid) => {
+        const optP = epSelect.querySelector(`option[value="${pid}"]`);
+        if (optP) {
+          optP.hidden = !isPveMode();
+          optP.disabled = !isPveMode();
+        }
+      });
       if (isPveMode() && state.spawnEditUnitId === "p2") state.spawnEditUnitId = "ghost_wing";
-      if (!isPveMode() && state.spawnEditUnitId === "ghost_wing") state.spawnEditUnitId = "p2";
+      if (!isPveMode() && isPhantasmCatalogId(state.spawnEditUnitId)) state.spawnEditUnitId = "p2";
       epSelect.value = state.spawnEditUnitId || "p1";
     }
     if (spPrompt) {
       if (spActive && state.spawnEditUnitId) {
         spPrompt.classList.remove("hidden");
-        spPrompt.textContent = state.spawnEditUnitId === "ghost_wing"
-          ? "Placing Ghost Wing (Phantasm) — click open spaces to add, or click an existing Ghost Wing to remove."
+        spPrompt.textContent = isPhantasmCatalogId(state.spawnEditUnitId)
+          ? `Placing ${PHANTASM_CATALOG[state.spawnEditUnitId].name} (Phantasm) — click open spaces to add, or click an existing Phantasm to remove.`
           : `Placing ${state.units[state.spawnEditUnitId].name} — click spaces to move & set spawn.`;
       } else {
         spPrompt.classList.add("hidden");
@@ -15164,8 +15951,8 @@
         hint.innerHTML = `<strong>Object Pusher:</strong> Click any <strong>Tile Stone</strong> or <strong>Player</strong> on the board to push/pull with unlimited range (0 DMG, spawn unchanged).`;
       }
     } else if (state.spawnEditMode === "select_tile" && state.spawnEditUnitId) {
-      hint.innerHTML = state.spawnEditUnitId === "ghost_wing"
-        ? `<strong>Entity Placer:</strong> Click open spaces to add a <strong>Ghost Wing</strong>, or click an existing Ghost Wing to remove it.`
+      hint.innerHTML = isPhantasmCatalogId(state.spawnEditUnitId)
+        ? `<strong>Entity Placer:</strong> Click open spaces to add a <strong>${PHANTASM_CATALOG[state.spawnEditUnitId].name}</strong>, or click an existing Phantasm to remove it.`
         : `<strong>Entity Placer:</strong> Click spaces to place/move <strong>${state.units[state.spawnEditUnitId].name}</strong> (updates spawn). Switch entity or toggle OFF when done.`;
     } else if (state.objectPlacerOpen) {
       const objLbl = (ADMIN_OBJECTS.find((o) => o.id === state.objectBrush) || ADMIN_OBJECTS[0]).label;
@@ -15723,8 +16510,9 @@
           dBadges.push(`<span class="msp-badge warn">LOW HOVER · Can Take Cover &amp; Tile Effects · Melee Targetable</span>`);
           dBadges.push(`<span class="msp-badge">3px Scan Radius · Auto-Dodge MBL ${ownerMbl}${tType === "mist" ? " (+2 Fog!)" : ""}</span>`);
         }
-        if (obj.lockedTargetId && state.units[obj.lockedTargetId] && state.units[obj.lockedTargetId].hunted && state.units[obj.lockedTargetId].huntedSource === "drone") {
-          dBadges.push(`<span class="msp-badge danger">LOCKED ON: ${state.units[obj.lockedTargetId].name} (HUNT)</span>`);
+        const lockedEntity = obj.lockedTargetId ? getCombatUnitById(obj.lockedTargetId) : null;
+        if (lockedEntity && lockedEntity.hunted && lockedEntity.huntedSource === "drone") {
+          dBadges.push(`<span class="msp-badge danger">LOCKED ON: ${lockedEntity.name} (HUNT)</span>`);
         }
         sections.push(`
           <div class="msp-card ${obj.ownerId || "p1"} msp-reveal">
@@ -16341,7 +17129,7 @@
   if (entityPlacerSelectEl) {
     entityPlacerSelectEl.addEventListener("change", () => {
       const val = entityPlacerSelectEl.value;
-      if (val === "p1" || val === "p2" || (val === "ghost_wing" && isPveMode())) {
+      if (val === "p1" || val === "p2" || (isPhantasmCatalogId(val) && isPveMode())) {
         state.spawnEditUnitId = val;
         syncUI();
       }
