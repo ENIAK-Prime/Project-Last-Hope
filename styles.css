@@ -4772,8 +4772,94 @@ body {
 }
 
 @media (max-width: 900px) {
-  .net-restart-btn {
+  .net-restart-btn,
+  .net-pve-btn {
     min-height: 30px;
     padding: 4px 8px;
   }
+}
+
+/* ============================================================================
+   PvE Mode (Phantasms) Toggle & Phantasm Readout Styling (v102)
+   ============================================================================ */
+.net-pve-btn {
+  appearance: none;
+  padding: 3px 8px;
+  border-radius: 5px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  white-space: nowrap;
+  background: rgba(139, 92, 246, 0.14);
+  color: #ddd6fe;
+  border: 1px solid rgba(167, 139, 250, 0.48);
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.net-pve-btn.hidden {
+  display: none;
+}
+
+.net-pve-btn:hover {
+  background: rgba(139, 92, 246, 0.28);
+  border-color: #c4b5fd;
+}
+
+.net-pve-btn.active {
+  background: rgba(124, 58, 237, 0.42);
+  border-color: #c4b5fd;
+  color: #ffffff;
+  box-shadow: 0 0 10px rgba(139, 92, 246, 0.42);
+}
+
+.net-pill.pve {
+  background: rgba(124, 58, 237, 0.34);
+  color: #e9d5ff;
+  border: 1px solid rgba(196, 181, 253, 0.62);
+}
+
+.msp-card.phantasm {
+  border-color: rgba(192, 132, 252, 0.46);
+  background: linear-gradient(155deg, rgba(16, 12, 26, 0.94), rgba(8, 7, 14, 0.96));
+}
+
+.msp-card.phantasm .msp-card-name {
+  color: #f3e8ff;
+}
+
+.msp-card.phantasm .msp-card-sub {
+  color: #c084fc;
+}
+
+.msp-card.phantasm .msp-hp-fill {
+  background: linear-gradient(90deg, #9333ea, #f43f5e);
+}
+
+.msp-phantasm-lore {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(168, 85, 247, 0.22);
+}
+
+.msp-phantasm-desc {
+  font-size: 0.72rem;
+  line-height: 1.42;
+  color: #e2e8f0;
+  font-style: italic;
+}
+
+.msp-phantasm-advice {
+  font-size: 0.71rem;
+  line-height: 1.4;
+  color: #fde68a;
+}
+
+.card-tag-pill.tag-phantasm {
+  background: rgba(124, 58, 237, 0.28);
+  color: #e9d5ff;
+  border-color: rgba(192, 132, 252, 0.68);
 }

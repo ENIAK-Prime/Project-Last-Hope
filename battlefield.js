@@ -501,6 +501,37 @@
       isDroneCommand: true,
       reactionKind: null,
       flavor: "Toggle your Scout Drone between AIRBORNE (SHOT-only, tile-immune, full-map lock) and LOW HOVER (cover & tile effects, 3px lock)."
+    },
+    evil_glare: {
+      id: "evil_glare",
+      name: "Evil Glare",
+      cardClass: "detect",
+      kind: "shot",
+      reactionKind: null,
+      statKey: "tac",
+      statLabel: "TAC",
+      baseDmg: 50,
+      perStat: 0,
+      minDmg: 50,
+      flavor: "An unnerving psychic glare projected from a Ghost Wing's single giant eye."
+    }
+  };
+
+  // PvE Phantasm Enemy Catalog (flat Rank-3 stats by default; details remain hidden from player!)
+  const PHANTASM_CATALOG = {
+    ghost_wing: {
+      id: "ghost_wing",
+      name: "Ghost Wing",
+      hp: 120,
+      moveHalf: 3,               // Up to 1.5px per turn (1 cardinal or 1 diagonal)
+      prefMinHalf: 6,            // Preferred mid-range: 3.0px
+      prefMaxHalf: 8,            // Preferred mid-range: 4.0px
+      offRangeAttackChance: 0.25,// ~25% chance to fire before reaching 3-4px
+      attackCardId: "evil_glare",
+      airborne: false,           // Low-hovering (not a flier; melee & tile effects apply)
+      stats: { tgh: 3, mbl: 3, tac: 3 },
+      description: "A creepy little fluttering fellow about the size of a dog. A shadowy bat-like creature with one giant eye where it's whole face should be. Yeugh!",
+      huntingAdvice: "They're pretty simple to take out. Just don't let them swarm you."
     }
   };
 
@@ -643,7 +674,7 @@
 
   function clearDroneHuntLock(drone, reason = "") {
     if (!drone || !drone.lockedTargetId) return;
-    const tgt = state.units[drone.lockedTargetId];
+    const tgt = getCombatUnitById(drone.lockedTargetId);
     drone.lockedTargetId = null;
     if (tgt && tgt.hunted && tgt.huntedSource === "drone" && tgt.huntedBy === drone.ownerId) {
       tgt.hunted = false;
@@ -664,7 +695,7 @@
     if (!state || !Array.isArray(state.objects)) return;
     state.objects.forEach((o) => {
       if (o.kind !== "scout_drone" || !o.lockedTargetId) return;
-      const tgt = state.units[o.lockedTargetId];
+      const tgt = getCombatUnitById(o.lockedTargetId);
       if (!tgt || tgt.hp <= 0) {
         clearDroneHuntLock(o, "");
         return;
@@ -743,10 +774,10 @@
       if (reactMode === "palm_block") return Boolean(d && getSolarPalmBlockPlans(pa, d).length > 0);
       if (reactMode === "counter") {
         if (!pa.isShot) return true;
-        return canCloseCounterShot(state.units[pa.attackerId]);
+        return canCloseCounterShot(getCombatUnitById(pa.attackerId));
       }
       // General check (e.g., Quick Draw / Recall eligibility): usable if Counter (or Stop Stone) or Pull Cover is available!
-      const canCounter = !pa.isShot || canCloseCounterShot(state.units[pa.attackerId]);
+      const canCounter = !pa.isShot || canCloseCounterShot(getCombatUnitById(pa.attackerId));
       return canCounter || Boolean(d && getSolarPalmBlockPlans(pa, d).length > 0);
     }
     const effKind = getEffectiveReactionKind(defCard, pa, copyKind, reactMode);
@@ -760,7 +791,7 @@
       if (!pa.isShot) return true;
       // Against SHOT attacks: requires DEFLECT tag, OR attacker within close counter range (0px normally, 2px in Siege Mode!)
       if (defCard.deflect) return true;
-      return canCloseCounterShot(state.units[pa.attackerId]);
+      return canCloseCounterShot(getCombatUnitById(pa.attackerId));
     }
     return false;
   }
@@ -1440,7 +1471,11 @@
     dronePlaceActive: false,
     dronePlaceSrc: null,       // { kind: "hand"|"quick_draw"|"recall", ... }
     droneRepositionActive: false,
-    objects: [],               // Battlefield objects (Tile Stones & Scout Drones)
+    gameMode: "pvp",           // "pvp" | "pve" (PvE against AI Phantasms)
+    basePhantasms: [],         // saved Phantasm spawn blueprints for PvE Reset Battlefield
+    pveAiQueue: null,          // pending Phantasm object IDs acting during Phantasm Turn
+    pveAiPaused: false,        // paused while Player 1 resolves a Reaction to a Phantasm attack
+    objects: [],               // Battlefield objects (Tile Stones, Scout Drones & Phantasms)
     objectAnim: null,          // { objId, path, segIdx, progress, speed, onDone }
     objSeq: 0,
     shotBeam: null,            // { _id, fromRow, fromCol, toRow, toCol, color, framesLeft, maxFrames }
@@ -1484,7 +1519,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v101";
+  const BUILD_VERSION = "v102";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
@@ -1555,9 +1590,77 @@
     const r = state.grid && state.grid[row];
     return (r && r[col]) ? r[col] : "concrete";
   };
+  const isPveMode = () => !isOnline() && state.gameMode === "pve";
+  const isPhantasmObject = (obj) => Boolean(obj && obj.kind === "phantasm");
+  const getLivingPhantasms = () => state.objects.filter((o) => isPhantasmObject(o) && o.hp > 0);
+  const getCombatUnitById = (id) => (id && state.units[id]) || objectById(id) || null;
   const opponentIdOf = (id) => (id === "p1" ? "p2" : "p1");
   const areSharingSpace = () =>
-    state.units.p1.row === state.units.p2.row && state.units.p1.col === state.units.p2.col;
+    !isPveMode() && state.units.p1.row === state.units.p2.row && state.units.p1.col === state.units.p2.col;
+
+  function makeDefaultPhantasms(size = GRID_SIZE) {
+    if (size === 9) {
+      return [
+        { typeId: "ghost_wing", row: 1, col: 8 },
+        { typeId: "ghost_wing", row: 3, col: 8 },
+        { typeId: "ghost_wing", row: 5, col: 8 },
+        { typeId: "ghost_wing", row: 7, col: 7 }
+      ];
+    }
+    if (size === 7) {
+      return [
+        { typeId: "ghost_wing", row: 1, col: 6 },
+        { typeId: "ghost_wing", row: 3, col: 6 },
+        { typeId: "ghost_wing", row: 5, col: 5 }
+      ];
+    }
+    return [
+      { typeId: "ghost_wing", row: 1, col: 4 },
+      { typeId: "ghost_wing", row: 4, col: 3 }
+    ];
+  }
+
+  function makePhantasmObj(typeId, row, col) {
+    const spec = PHANTASM_CATALOG[typeId] || PHANTASM_CATALOG.ghost_wing;
+    return {
+      id: `obj_${++state.objSeq}`,
+      kind: "phantasm",
+      phantasmType: spec.id,
+      name: spec.name,
+      ownerId: "p2",
+      row,
+      col,
+      hp: spec.hp,
+      maxHp: spec.hp,
+      massive: false,
+      airborne: !!spec.airborne,
+      stats: { ...spec.stats },
+      defenseBuff: 0,
+      defenseBuffType: null,
+      mblPenalty: 0,
+      mblPenaltySource: null,
+      stunned: false,
+      hunted: false,
+      huntedBy: null,
+      huntedAppliedTurn: 0,
+      huntedSource: null
+    };
+  }
+
+  function checkPveVictory() {
+    if (!isPveMode() || state.winnerId) return false;
+    if (getLivingPhantasms().length === 0) {
+      state.winnerId = "p1";
+      state.pveAiQueue = null;
+      state.pveAiPaused = false;
+      state.busy = false;
+      pushLog(`${state.units.p1.name} defeated all Phantasms and wins the battle!`);
+      refreshReachable();
+      syncUI();
+      return true;
+    }
+    return false;
+  }
   const isAdminBoardMode = () => state.mapEditorOpen || state.objectPlacerOpen || state.spawnEditMode !== null || state.objectPusherOpen;
 
   // ---------------------------------------------------------------------------
@@ -1583,6 +1686,7 @@
   const classOverlayEl = document.getElementById("class-overlay");
   const restartOverlayEl = document.getElementById("restart-overlay");
   const btnRestartMatchEl = document.getElementById("btn-restart-match");
+  const btnPveModeEl = document.getElementById("btn-pve-mode");
   const btnChatEl = document.getElementById("btn-chat");
   const chatUnreadBadgeEl = document.getElementById("chat-unread-badge");
   const victoryOverlayEl = document.getElementById("victory-overlay");
@@ -1705,7 +1809,7 @@
   function unitsAt(row, col) {
     const list = [];
     if (state.units.p1.row === row && state.units.p1.col === col) list.push(state.units.p1);
-    if (state.units.p2.row === row && state.units.p2.col === col) list.push(state.units.p2);
+    if (!isPveMode() && state.units.p2.row === row && state.units.p2.col === col) list.push(state.units.p2);
     return list;
   }
 
@@ -1810,7 +1914,7 @@
   // Tile Stone BLOCK Reaction eligibility & auto-placement solver (against SHOTS & non-adjacent LUNGES)
   function getTileStoneReactionPlan(pa, defender) {
     if (!pa || !defender) return { usable: false, reason: "The enemy is too close!" };
-    const attacker = state.units[pa.attackerId];
+    const attacker = getCombatUnitById(pa.attackerId);
     if (!attacker) return { usable: false, reason: "The enemy is too close!" };
     const isOpenForStone = (r, c) =>
       r >= 0 && r < GRID_SIZE && c >= 0 && c < GRID_SIZE &&
@@ -1891,7 +1995,7 @@
   // into a solid open intercept space between defender and attacker (works against SHOTs & 2px LUNGES).
   function getSolarPalmBlockPlans(pa, defender) {
     if (!pa || !defender || !state.objects.length) return [];
-    const attacker = state.units[pa.attackerId];
+    const attacker = getCombatUnitById(pa.attackerId);
     if (!attacker) return [];
     const isSolidOpen = (r, c, movingStoneId) =>
       r >= 0 && r < GRID_SIZE && c >= 0 && c < GRID_SIZE &&
@@ -2254,19 +2358,33 @@
     return { canHit: false, isLunge: false, isTeleport: false, costHalf: Infinity, path: null };
   }
 
-  // Melee / Palm reach to a Tile Stone or Low-Hovering Scout Drone (adjacent, or same-space if INTANGIBLE/drone; or lunge <= effLungeHalf)
+  // Melee / Palm reach to a Tile Stone, Low-Hovering Scout Drone, or Phantasm
   function getMeleeStrikeInfoForObject(attacker, obj, card) {
     const isDrone = isScoutDroneObject(obj);
-    if (isDrone && obj.airborne) {
+    const isPhantasm = isPhantasmObject(obj);
+    if ((isDrone || isPhantasm) && obj.airborne) {
       return { canHit: false, isLunge: false, isTeleport: false, costHalf: Infinity, path: null };
     }
-    if (isDrone && card.teleportAnywhere) {
+    if ((isDrone || isPhantasm) && card.teleportAnywhere) {
       const distHalf = calcGridDistHalf(attacker.row, attacker.col, obj.row, obj.col);
       return { canHit: true, isLunge: false, isTeleport: distHalf > 0, costHalf: distHalf, path: null, standRow: obj.row, standCol: obj.col };
     }
-    const intangible = isObjectIntangible(obj) || isDrone;
+    const intangible = isObjectIntangible(obj) || isDrone || isPhantasm;
     const dr = Math.abs(attacker.row - obj.row);
     const dc = Math.abs(attacker.col - obj.col);
+    if (isPhantasm) {
+      if (dr === 0 && dc === 0) {
+        return { canHit: true, isLunge: false, isTeleport: false, costHalf: 0, path: null, standRow: obj.row, standCol: obj.col };
+      }
+      if (card.lungeHalf > 0) {
+        const effLungeHalf = card.lungeHalf + siegeRangeBonusHalf(attacker);
+        const lunge = findLungePath(attacker, obj, effLungeHalf);
+        if (lunge) {
+          return { canHit: true, isLunge: true, isTeleport: false, costHalf: lunge.costHalf, path: lunge.path, standRow: obj.row, standCol: obj.col };
+        }
+      }
+      return { canHit: false, isLunge: false, isTeleport: false, costHalf: Infinity, path: null };
+    }
     if ((intangible && dr === 0 && dc === 0) || Math.max(dr, dc) === 1) {
       return { canHit: true, isLunge: false, costHalf: 0, path: null, standRow: attacker.row, standCol: attacker.col };
     }
@@ -2289,13 +2407,19 @@
     return { canHit: false, isLunge: false, costHalf: Infinity, path: null };
   }
 
-  // Solar Palm PULL (Reel) eligibility on a Tile Stone (within 2px normally, 4px in Siege Mode; clear LOS)
+  // Solar Palm PULL (Reel) eligibility on a Tile Stone or Phantasm (within 2px normally, 4px in Siege Mode; clear LOS)
   function getPalmPullInfoForObject(user, obj) {
-    if (!isStructureObject(obj)) return null;
+    const isPhantasm = isPhantasmObject(obj);
+    if (!isStructureObject(obj) && !isPhantasm) return null;
     const maxPullHalf = 4 + siegeRangeBonusHalf(user);
     const distHalf = calcGridDistHalf(user.row, user.col, obj.row, obj.col);
     if (distHalf === 0 || distHalf > maxPullHalf) return null;
     if (!hasLineOfSight(user.row, user.col, obj.row, obj.col, obj.id)) return null;
+    if (isPhantasm) {
+      const pullPath = findLungePath(user, obj, maxPullHalf);
+      if (!pullPath) return null;
+      return { distHalf, landRow: user.row, landCol: user.col, path: [...pullPath.path].reverse() };
+    }
     if (Math.max(Math.abs(user.row - obj.row), Math.abs(user.col - obj.col)) <= 1) {
       const userTile = tileAt(user.row, user.col);
       if (userTile !== "mist" && userTile !== "cloud") return null;
@@ -2309,13 +2433,29 @@
     return { distHalf, landRow: landR, landCol: landC, dr: -stepR, dc: -stepC };
   }
 
-  // Enumerate all Tile Stone & enemy Scout Drone targets valid for a given attack card from `user`
+  // Enumerate all Tile Stone, enemy Scout Drone, & Phantasm targets valid for a given attack card from `user`
   function getAttackableObjectsForCard(user, card, copyKind = null) {
     if (!state.objects.length || !card) return [];
     const isMeleeOnly = copyKind === "melee_only";
     const isShotOnly = copyKind === "shot_only";
     const out = [];
     state.objects.forEach((obj) => {
+      if (isPhantasmObject(obj)) {
+        if (obj.hp <= 0) return;
+        const shotBypassCover = Boolean(obj.airborne || card.smartShot || card.ignoresExistingCover || card.phasing || obj.hunted);
+        const losOk = shotBypassCover || hasLineOfSight(user.row, user.col, obj.row, obj.col, obj.id);
+        if (card.kind === "shot" || isShotOnly) {
+          if (losOk) out.push({ obj, asShot: true, strike: null, pullInfo: null, intangible: false, isPhantasm: true });
+        } else if (card.kind === "melee") {
+          const strike = obj.airborne ? { canHit: false, isLunge: false, costHalf: Infinity, path: null } : getMeleeStrikeInfoForObject(user, obj, card);
+          const pullInfo = (!obj.airborne && card.canPull && !strike.canHit) ? getPalmPullInfoForObject(user, obj) : null;
+          const asThrow = !isMeleeOnly && !strike.canHit && !pullInfo && Boolean(card.throwable) && losOk;
+          if (strike.canHit || pullInfo || asThrow) {
+            out.push({ obj, asShot: asThrow, strike, pullInfo, intangible: false, isPhantasm: true });
+          }
+        }
+        return;
+      }
       if (isScoutDroneObject(obj)) {
         // Only enemy Scout Drones can be attacked!
         if (obj.ownerId === user.id) return;
@@ -4403,6 +4543,99 @@
     return c;
   }
 
+  // Ghost Wing Phantasm: 4-frame 32x32 Option-2 Wispy Smoke-Wing + stark white giant eye & thin reptilian slit pupil
+  function bakeGhostWingFrames() {
+    const S = 32;
+    const core = hexToRgb("#05060a");
+    const mid = hexToRgb("#121624");
+    const mist = hexToRgb("#29324a");
+    const sock = hexToRgb("#020205");
+    const scleraEdge = hexToRgb("#cbd5e1");
+    const scleraMid = hexToRgb("#f1f5f9");
+    const scleraHi = hexToRgb("#ffffff");
+    const slitCol = hexToRgb("#040407");
+    const slitRim = hexToRgb("#475569");
+
+    const blendPx = (d, x, y, col, a = 255) => {
+      x = Math.round(x); y = Math.round(y);
+      if (x < 0 || y < 0 || x >= S || y >= S) return;
+      const i = (y * S + x) * 4;
+      if (a < 255 && d[i + 3] > 0) {
+        const fa = a / 255;
+        d[i]     = Math.round(d[i] * (1 - fa) + col[0] * fa);
+        d[i + 1] = Math.round(d[i + 1] * (1 - fa) + col[1] * fa);
+        d[i + 2] = Math.round(d[i + 2] * (1 - fa) + col[2] * fa);
+        d[i + 3] = Math.min(255, Math.round(d[i + 3] + a * (1 - d[i + 3] / 255)));
+        return;
+      }
+      d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = a;
+    };
+
+    return [0, 1, 2, 3].map((f) => {
+      const c = makeCanvas(S, S);
+      const ctx = c.getContext("2d");
+      const img = ctx.createImageData(S, S);
+      const d = img.data;
+      const flap = f === 0 ? -3.0 : f === 1 ? -0.4 : f === 2 ? 2.8 : -0.2;
+      const bodyY = 16.0 + (f === 0 ? -1.0 : f === 2 ? 0.9 : 0);
+      const balls = [
+        { x: 15.5, y: bodyY, rx: 5.0, ry: 4.8, w: 1.3 },
+        { x: 14.0, y: bodyY + 5.0 + (f % 2 ? 0.6 : -0.4), rx: 2.0, ry: 2.4, w: 0.52 },
+        { x: 17.4, y: bodyY + 4.8 + (f % 2 ? -0.4 : 0.6), rx: 1.8, ry: 2.2, w: 0.48 },
+        { x: 9.5,  y: bodyY - 0.5 + flap * 0.45, rx: 3.8, ry: 2.8, w: 0.82 },
+        { x: 4.5,  y: bodyY - 1.4 + flap,        rx: 3.4, ry: 1.9, w: 0.68 },
+        { x: 21.5, y: bodyY - 0.5 + flap * 0.45, rx: 3.8, ry: 2.8, w: 0.82 },
+        { x: 26.5, y: bodyY - 1.4 + flap,        rx: 3.4, ry: 1.9, w: 0.68 },
+        { x: 12.6, y: bodyY - 4.2, rx: 1.4, ry: 1.8, w: 0.50 },
+        { x: 18.4, y: bodyY - 4.2, rx: 1.4, ry: 1.8, w: 0.50 }
+      ];
+      for (let y = 0; y < S; y++) {
+        for (let x = 0; x < S; x++) {
+          let sum = 0;
+          for (let i = 0; i < balls.length; i++) {
+            const b = balls[i];
+            const dx = (x - b.x) / b.rx, dy = (y - b.y) / b.ry;
+            const d2 = dx * dx + dy * dy;
+            if (d2 < 3.2) sum += b.w / (d2 + 0.18);
+          }
+          const v = sum + (hash2D(x, y, f + 9) - 0.5) * 0.16;
+          if (v >= 1.50) blendPx(d, x, y, v < 1.95 ? mid : core, 255);
+          else if (v >= 1.12) blendPx(d, x, y, mist, 130);
+        }
+      }
+      [[3, bodyY + 4 + (f % 2)], [28, bodyY + 3 + ((f + 1) % 2)], [15, bodyY + 8.5]].forEach(([sx, sy]) => {
+        blendPx(d, sx, sy, mid, 195);
+      });
+
+      // Giant stark-white eye with thin vertical reptilian slit pupil
+      const ecx = 15.5, ecy = bodyY - 0.1, erx = 4.4, ery = 3.7;
+      for (let y = Math.floor(ecy - ery - 2); y <= Math.ceil(ecy + ery + 2); y++) {
+        for (let x = Math.floor(ecx - erx - 2); x <= Math.ceil(ecx + erx + 2); x++) {
+          const nx = (x - ecx) / erx, ny = (y - ecy) / ery;
+          const dist = Math.hypot(nx, ny);
+          if (dist > 1.24) continue;
+          if (dist > 1.0) { blendPx(d, x, y, sock, 240); continue; }
+          let col = dist > 0.85 ? scleraEdge : dist > 0.62 ? scleraMid : scleraHi;
+          // Thin tapered reptilian vertical slit pupil (widest at center, razor-thin at top/bottom)
+          const ay = Math.abs(y - ecy);
+          const ax = Math.abs(x - ecx);
+          const slitHalfH = ery * 0.78;
+          if (ay <= slitHalfH) {
+            const taper = Math.max(0, 1 - (ay / slitHalfH) * (ay / slitHalfH));
+            const halfW = 0.35 + 0.55 * taper;
+            if (ax <= halfW) col = slitCol;
+            else if (ax <= halfW + 0.55 && ay <= slitHalfH * 0.72) col = slitRim;
+          }
+          // Crisp tiny upper-left specular glint
+          if (Math.hypot(x - (ecx - erx * 0.36), y - (ecy - ery * 0.32)) <= 0.92) col = scleraHi;
+          blendPx(d, x, y, col, 255);
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+      return c;
+    });
+  }
+
   const ZERO_IDX = { lava: 0, coal: 0, circuit: 0, magnet: 0, ocean: 0, mist: 0, fan: 0, dark: 0, cloud: 0, sand: 0, earth: 0 };
 
   const sprites = {
@@ -4411,6 +4644,7 @@
     tileStone: null,
     droneP1: bakeScoutDroneSprite(false),
     droneP2: bakeScoutDroneSprite(true),
+    ghostWingFrames: bakeGhostWingFrames(),
     cracked: bakeCrackedTile(false),
     crackedCrumbling: bakeCrackedTile(true),
     voidTile: bakeVoidTile(),
@@ -4914,14 +5148,27 @@
           };
           pushLog(`${endingUnit.name} ended turn on a Void Space — took ${abyssDmg} Abyss DMG! (${endingUnit.hp}/${endingUnit.maxHp} HP)`);
           if (endingUnit.hp <= 0) {
-            const victorId = opponentIdOf(endingId);
+            const victorId = isPveMode() ? "phantasms" : opponentIdOf(endingId);
             state.winnerId = victorId;
-            pushLog(`${state.units[victorId].name} wins the battle!`);
+            pushLog(victorId === "phantasms" ? "Phantasms win the battle!" : `${state.units[victorId].name} wins the battle!`);
             state.busy = false;
             refreshReachable();
             syncUI();
             return;
           }
+        }
+
+        // PvE Mode: after Player 1 ends turn, hand off to the AI Phantasm Pack!
+        if (isPveMode() && endingId === "p1") {
+          if (checkPveVictory()) return;
+          state.turnNumber++;
+          state.activeSide = "p2";
+          state.hasAttackedThisTurn = false;
+          state.hasBracedThisTurn = false;
+          state.mpSpentThisTurnHalf = 0;
+          pruneExpiredCommands(state.units.p1);
+          runPhantasmTurn();
+          return;
         }
 
         let nextId = opponentIdOf(endingId);
@@ -5054,6 +5301,288 @@
         syncUI();
       });
     });
+  }
+
+  // ---------------------------------------------------------------------------
+  // PvE Phantasm AI Turn Engine (Ghost Wing & future Phantasms)
+  // ---------------------------------------------------------------------------
+  function getPhantasmMoveCandidates(ph, maxMoveHalf) {
+    const out = [{ row: ph.row, col: ph.col, costHalf: 0, path: [{ row: ph.row, col: ph.col }] }];
+    for (let i = 0; i < DIRS.length; i++) {
+      const [dr, dc, cost] = DIRS[i];
+      if (cost > maxMoveHalf) continue;
+      const nr = ph.row + dr, nc = ph.col + dc;
+      if (nr < 0 || nr >= GRID_SIZE || nc < 0 || nc >= GRID_SIZE) continue;
+      if (isMassiveAt(nr, nc, ph.id)) continue;
+      out.push({ row: nr, col: nc, costHalf: cost, path: [{ row: ph.row, col: ph.col }, { row: nr, col: nc }] });
+    }
+    return out;
+  }
+
+  function pickGhostWingMove(ph) {
+    const p1 = state.units.p1;
+    const spec = PHANTASM_CATALOG[ph.phantasmType] || PHANTASM_CATALOG.ghost_wing;
+    const others = getLivingPhantasms().filter((o) => o.id !== ph.id);
+    const cands = getPhantasmMoveCandidates(ph, spec.moveHalf || 3);
+    let best = cands[0];
+    let bestScore = -Infinity;
+
+    cands.forEach((c) => {
+      const distHalf = calcGridDistHalf(c.row, c.col, p1.row, p1.col);
+      let score = 0;
+      if (distHalf >= spec.prefMinHalf && distHalf <= spec.prefMaxHalf) {
+        score += 42;
+      } else {
+        const delta = distHalf < spec.prefMinHalf ? (spec.prefMinHalf - distHalf) : (distHalf - spec.prefMaxHalf);
+        score += Math.max(-20, 30 - delta * 8);
+      }
+      if (hasLineOfSight(c.row, c.col, p1.row, p1.col, ph.id)) score += 16;
+      if (c.row === p1.row && c.col === p1.col) score -= 50;
+      if (others.some((o) => o.row === c.row && o.col === c.col)) score -= 45;
+      if (others.length > 0 && (c.row !== p1.row || c.col !== p1.col)) {
+        const ang = Math.atan2(c.row - p1.row, c.col - p1.col);
+        let minAngDiff = Math.PI;
+        others.forEach((o) => {
+          const oAng = Math.atan2(o.row - p1.row, o.col - p1.col);
+          let diff = Math.abs(ang - oAng);
+          if (diff > Math.PI) diff = 2 * Math.PI - diff;
+          if (diff < minAngDiff) minAngDiff = diff;
+        });
+        score += (minAngDiff / Math.PI) * 26;
+      }
+      const t = tileAt(c.row, c.col);
+      if (t === "void") score -= 65;
+      else if (t === "lava") score -= 45;
+      else if (t === "ocean" || t === "ice") score -= 8;
+      score += (Math.random() - 0.5) * 1.5;
+      if (score > bestScore) {
+        bestScore = score;
+        best = c;
+      }
+    });
+    return best;
+  }
+
+  function runPhantasmTurn() {
+    if (!isPveMode() || state.winnerId) return;
+    state.busy = true;
+    state.reachable = new Map();
+
+    const aliveStart = getLivingPhantasms();
+    aliveStart.forEach((ph) => {
+      if (!ph.airborne && tileAt(ph.row, ph.col) === "lava") {
+        ph.hp = Math.max(0, ph.hp - LAVA_DMG);
+        if (ph.hp <= 0) {
+          state.objects = state.objects.filter((o) => o.id !== ph.id);
+          pushLog(`${ph.name} hovered over Lava and burned away!`);
+        } else {
+          pushLog(`${ph.name} hovered over Lava — took ${LAVA_DMG} burn DMG (${ph.hp}/${ph.maxHp} HP).`);
+        }
+      }
+    });
+    if (checkPveVictory()) return;
+
+    const queue = getLivingPhantasms().map((p) => p.id);
+    state.pveAiQueue = queue;
+    state.pveAiPaused = false;
+    pushLog(`--- Phantasm Turn (${queue.length} active) ---`);
+    syncUI();
+    scheduleTimeout(stepNextPhantasmAI, 340);
+  }
+
+  function resumePveAiQueueIfPending() {
+    if (!isPveMode() || state.winnerId) return false;
+    if (!state.pveAiPaused) return false;
+    if (state.pendingAttack || state.pushChoice || state.magnetChoice || state.busy) return false;
+    state.pveAiPaused = false;
+    if (checkPveVictory()) return true;
+    state.busy = true;
+    syncUI();
+    scheduleTimeout(stepNextPhantasmAI, 360);
+    return true;
+  }
+
+  function stepNextPhantasmAI() {
+    if (!isPveMode() || state.winnerId) {
+      state.pveAiQueue = null;
+      state.pveAiPaused = false;
+      state.busy = false;
+      syncUI();
+      return;
+    }
+    if (!Array.isArray(state.pveAiQueue) || state.pveAiQueue.length === 0) {
+      finishPhantasmTurn();
+      return;
+    }
+    const nextPhId = state.pveAiQueue.shift();
+    const ph = objectById(nextPhId);
+    if (!ph || !isPhantasmObject(ph) || ph.hp <= 0) {
+      scheduleTimeout(stepNextPhantasmAI, 80);
+      return;
+    }
+    actSinglePhantasm(ph);
+  }
+
+  function actSinglePhantasm(ph) {
+    const p1 = state.units.p1;
+    const spec = PHANTASM_CATALOG[ph.phantasmType] || PHANTASM_CATALOG.ghost_wing;
+
+    const tryAttack = () => {
+      if (state.winnerId || !objectById(ph.id) || ph.hp <= 0) {
+        scheduleTimeout(stepNextPhantasmAI, 120);
+        return;
+      }
+      const distHalf = calcGridDistHalf(ph.row, ph.col, p1.row, p1.col);
+      const inPrefRange = distHalf >= spec.prefMinHalf && distHalf <= spec.prefMaxHalf;
+      const losOk = hasLineOfSight(ph.row, ph.col, p1.row, p1.col, ph.id);
+      const wantsAttack = losOk && (inPrefRange || Math.random() < (spec.offRangeAttackChance || 0.25));
+      if (wantsAttack) {
+        const atkCardId = spec.attackCardId || "evil_glare";
+        const atkCard = BATTLE_CARDS[atkCardId];
+        state.busy = false;
+        state.pveAiPaused = true;
+        fireShotBeam(ph, p1, "#f43f5e");
+        pushLog(`${ph.name} (${coordLabel(ph.row, ph.col)}) unleashed ${atkCard.name} (SHOT, ${formatMp(distHalf)}px) at ${p1.name}!`);
+        openReactionPrompt(ph.id, "p1", atkCardId, { isShot: true });
+        return;
+      }
+      scheduleTimeout(stepNextPhantasmAI, 240);
+    };
+
+    const move = pickGhostWingMove(ph);
+    if (move && (move.row !== ph.row || move.col !== ph.col)) {
+      const fromLbl = coordLabel(ph.row, ph.col);
+      const toLbl = coordLabel(move.row, move.col);
+      animateObjectAlongPath(ph.id, move.path, 0.16, () => {
+        triggerCrumbleAt(move.row, move.col);
+        syncDroneHuntLocks();
+        pushLog(`${ph.name} fluttered ${fromLbl} → ${toLbl}.`);
+        state.busy = true;
+        scheduleTimeout(tryAttack, 240);
+      });
+    } else {
+      scheduleTimeout(tryAttack, 200);
+    }
+  }
+
+  function finishPhantasmTurn() {
+    state.pveAiQueue = null;
+    state.pveAiPaused = false;
+    getLivingPhantasms().forEach((ph) => {
+      if (!ph.airborne && tileAt(ph.row, ph.col) === "void") {
+        ph.hp = Math.max(0, ph.hp - 180);
+        if (ph.hp <= 0) {
+          state.objects = state.objects.filter((o) => o.id !== ph.id);
+          pushLog(`${ph.name} fell into a Void Space and vanished!`);
+        }
+      }
+    });
+    if (checkPveVictory()) return;
+
+    state.roundCount++;
+    state.turnNumber++;
+    pushLog(`--- Round ${state.roundCount} completed ---`);
+    tickCrumbleTimers();
+
+    state.activeSide = "p1";
+    state.hasAttackedThisTurn = false;
+    state.hasBracedThisTurn = false;
+    state.mpSpentThisTurnHalf = 0;
+    pruneExpiredCommands(state.units.p1);
+    const nextUnit = state.units.p1;
+
+    if (nextUnit.demonTime) {
+      nextUnit.demonTime = false;
+      pushLog(`Demon Time wore off on ${nextUnit.name}.`);
+    }
+    if (nextUnit.siegeState === "setup") {
+      nextUnit.siegeState = "active";
+      const onReinf = isOnTileType(nextUnit, "metal");
+      const initBarrier = onReinf ? 75 : 25;
+      if (initBarrier > effectiveDefenseBuff(nextUnit)) {
+        setUnitDefenseBuff(nextUnit, initBarrier, "siege_barrier");
+      }
+      state.hitFx = { row: nextUnit.row, col: nextUnit.col, text: "SIEGE MODE!", fxType: "block", framesLeft: 46, maxFrames: 46 };
+      pushLog(`${nextUnit.name}'s SIEGE MODE activated! (+${initBarrier} HP Barrier${onReinf ? " · +50 Reinforced!" : ""} · ROOTED · +2px non-SHOT range!)`);
+    } else if (nextUnit.siegeState === "active") {
+      if (effectiveDefenseBuff(nextUnit) < 25) {
+        setUnitDefenseBuff(nextUnit, 25, "siege_barrier");
+        pushLog(`${nextUnit.name}'s Siege Mode refreshed its 25 HP Barrier!`);
+      }
+    }
+    const nextDrone = getUnitScoutDrone("p1");
+    if (nextDrone && !nextDrone.airborne && tileAt(nextDrone.row, nextDrone.col) === "lava") {
+      nextDrone.hp = Math.max(0, nextDrone.hp - LAVA_DMG);
+      if (nextDrone.hp <= 0) {
+        clearDroneHuntLock(nextDrone, "drone burned by Lava");
+        state.objects = state.objects.filter((o) => o.id !== nextDrone.id);
+        pushLog(`${nextDrone.name} hovered low over Lava and was destroyed!`);
+      } else {
+        pushLog(`${nextDrone.name} hovered low over Lava — took ${LAVA_DMG} burn DMG (${nextDrone.hp}/${nextDrone.maxHp} HP)!`);
+      }
+    }
+    syncDroneHuntLocks();
+    const standingCold = isOnTileType(nextUnit, "ocean") || isOnTileType(nextUnit, "ice");
+    if (nextUnit.mblSlowPending || standingCold) {
+      const src = nextUnit.mblSlowSource || (isOnTileType(nextUnit, "ice") ? "Ice" : "Ocean");
+      nextUnit.mblSlowPending = false;
+      nextUnit.mblSlowSource = null;
+      if (nextUnit.stats.mbl > 1) {
+        nextUnit.mblPenalty = 1;
+        nextUnit.mblPenaltySource = src;
+        pushLog(`${nextUnit.name} is slowed by ${src} (-1 MBL this turn: effective MBL ${effectiveStat(nextUnit, "mbl")})!`);
+      }
+    }
+    triggerCrumbleAt(nextUnit.row, nextUnit.col);
+    if (isOnTileType(nextUnit, "lava")) {
+      if (applyLavaDamage(nextUnit, "started turn on")) {
+        state.busy = false;
+        refreshReachable();
+        syncUI();
+        return;
+      }
+    }
+    if (nextUnit.downloading.length > 0) {
+      const arrivedNames = [];
+      const testDeck = isTestDeckUnit(nextUnit);
+      while (nextUnit.downloading.length > 0 && nextUnit.hand.length < HAND_MAX_SIZE) {
+        const dlCardId = nextUnit.downloading.shift();
+        nextUnit.hand.push(testDeck ? { id: dlCardId, copyKind: "test" } : dlCardId);
+        arrivedNames.push(BATTLE_CARDS[dlCardId].name);
+      }
+      if (arrivedNames.length > 0) {
+        pushLog(`${nextUnit.name} downloaded ${arrivedNames.join(" & ")} into Hand (${nextUnit.hand.length}/${HAND_MAX_SIZE})!`);
+      }
+    }
+    const gained = earnTurnMp(nextUnit);
+    beginTurnDownloadBudget(nextUnit);
+    pushLog(`${nextUnit.name} turn: +${formatMp(gained)} MP (${formatMp(nextUnit.mpHalf)}/9 MP) · DL limit: ${nextUnit.dlBudget}.`);
+    if (GRID_SIZE > VIEW_GRID_SIZE) {
+      centerCameraOnTile(nextUnit.row, nextUnit.col, false);
+    }
+    state.busy = false;
+    refreshReachable();
+    syncUI();
+  }
+
+  function togglePveMode() {
+    if (isOnline()) return;
+    state.gameMode = state.gameMode === "pve" ? "pvp" : "pve";
+    if (state.gameMode === "pve") {
+      if (!Array.isArray(state.basePhantasms) || state.basePhantasms.length === 0) {
+        state.basePhantasms = makeDefaultPhantasms(GRID_SIZE);
+      }
+      if (state.spawnEditUnitId === "p2") state.spawnEditUnitId = "ghost_wing";
+    } else {
+      if (state.spawnEditUnitId === "ghost_wing") state.spawnEditUnitId = "p2";
+    }
+    resetBattlefield();
+    if (state.gameMode === "pve") {
+      pushLog(`[PvE Mode] Battle against Phantasms started! Click any Ghost Wing to inspect it.`);
+    } else {
+      pushLog(`[Local Mode] Switched back to Local PvP.`);
+    }
+    syncUI();
   }
 
   function toggleStageDownload(deckIndex, removeOnly = false) {
@@ -5253,7 +5782,7 @@
 
   function offerSolarPalmPush(pusherId, targetId, card = null, fromSiege = false) {
     const pusher = state.units[pusherId];
-    const targetUnit = state.units[targetId];
+    const targetUnit = getCombatUnitById(targetId);
     if (!targetUnit || targetUnit.hp <= 0) return;
     if (isEntityRooted(targetUnit)) {
       pushLog(`${targetUnit.name} is ROOTED (Siege Mode) — immune to ${card ? card.name : "Solar Palm"} PUSH!`);
@@ -5510,10 +6039,13 @@
         const crushDmg = noDamage ? 0 : Math.min(stone.hp, palmDmg);
         const sourceLabel = `pushed Tile Stone (${crushDmg} DMG)`;
         if (impact.obj) {
+          const hitIsPhantasm = isPhantasmObject(impact.obj);
+          const objLbl = hitIsPhantasm ? impact.obj.name : "Tile Stone";
           if (!noDamage) impact.obj.hp = Math.max(0, impact.obj.hp - crushDmg);
           if (!noDamage && impact.obj.hp <= 0) {
             state.objects = state.objects.filter((o) => o.id !== impact.obj.id);
-            pushLog(`Tile Stone at ${coordLabel(impact.row, impact.col)} took ${crushDmg} collision DMG and SHATTERED!`);
+            pushLog(`${objLbl} at ${coordLabel(impact.row, impact.col)} took ${crushDmg} collision DMG and was ${hitIsPhantasm ? "DEFEATED" : "SHATTERED"}!`);
+            if (hitIsPhantasm && checkPveVictory()) return;
           } else if (impact.displaceTo) {
             const dispTile = tileAt(impact.displaceTo.row, impact.displaceTo.col);
             const oldLbl = coordLabel(impact.obj.row, impact.obj.col);
@@ -5625,10 +6157,22 @@
       resolveTileStoneSlide(pusher, stone, row, col, "pushed", { followIntoTile: pc.followIntoTile || null });
       return;
     }
-    const target = state.units[pc.targetId];
+    const target = getCombatUnitById(pc.targetId);
+    if (!target) { refreshReachable(); syncUI(); return; }
     const fromLabel = coordLabel(target.row, target.col);
     const toLabel = coordLabel(row, col);
     const pushCardName = pc.cardName || "Solar Palm";
+    if (isPhantasmObject(target)) {
+      animateObjectAlongPath(target.id, [{ row: target.row, col: target.col }, { row, col }], 0.18, () => {
+        state.hitFx = { row, col, text: "PUSHED!", fxType: "dodge", framesLeft: 42, maxFrames: 42 };
+        pushLog(`${pusher.name} shoved ${target.name} ${fromLabel} → ${toLabel} with ${pushCardName} PUSH!`);
+        state.inspectedTile = { row, col };
+        syncDroneHuntLocks();
+        refreshReachable();
+        syncUI();
+      });
+      return;
+    }
     animateUnitAlongPath(target.id, [{ row: target.row, col: target.col }, { row, col }], 0.18, () => {
       state.hitFx = { row, col, text: "PUSHED!", fxType: "dodge", framesLeft: 42, maxFrames: 42 };
       pushLog(`${pusher.name} shoved ${target.name} ${fromLabel} → ${toLabel} with ${pushCardName} PUSH!`);
@@ -5646,7 +6190,7 @@
       return;
     }
     const pusher = state.units[pc.pusherId];
-    const targetName = pc.pushKind === "tile_stone" ? "the Tile Stone" : state.units[pc.targetId].name;
+    const targetName = pc.pushKind === "tile_stone" ? "the Tile Stone" : ((getCombatUnitById(pc.targetId) && getCombatUnitById(pc.targetId).name) || "the target");
     state.pushChoice = null;
     state.touchPendingMove = null;
     if (pc.pushKind === "teleport_return") {
@@ -5723,9 +6267,23 @@
     const activeUnit = state.units[state.activeSide];
     const drone = getUnitScoutDrone(activeUnit.id);
     if (!drone || isCommandUsed(activeUnit, "drone_lock")) return;
-    const targetId = opponentIdOf(activeUnit.id);
-    const target = state.units[targetId];
-    if (!target || !isDroneLockTargetInRange(drone, target)) return;
+    let target = null;
+    if (isPveMode()) {
+      const inRangePhs = getLivingPhantasms().filter((ph) => isDroneLockTargetInRange(drone, ph));
+      if (inRangePhs.length === 0) return;
+      inRangePhs.sort((a, b) => {
+        const aLocked = a.id === drone.lockedTargetId ? 1 : 0;
+        const bLocked = b.id === drone.lockedTargetId ? 1 : 0;
+        if (aLocked !== bLocked) return aLocked - bLocked;
+        return calcGridDistHalf(drone.row, drone.col, a.row, a.col) - calcGridDistHalf(drone.row, drone.col, b.row, b.col);
+      });
+      target = inRangePhs[0];
+    } else {
+      const targetId = opponentIdOf(activeUnit.id);
+      target = state.units[targetId];
+      if (!target || !isDroneLockTargetInRange(drone, target)) return;
+    }
+    const targetId = target.id;
     if (isGuest()) {
       closeCardModal();
       sendGuestAction("PLAY_COMMAND", { cardId: "drone_lock" });
@@ -6007,6 +6565,9 @@
   }
 
   function getEnemyAttackInfo(attacker, target, card, copyKind = null) {
+    if (isPveMode() && attacker && attacker.id === "p1") {
+      return { canHit: false, asShot: false, strike: { canHit: false, isLunge: false, path: null, costHalf: Infinity }, losBlocked: false, canPullEnemy: false, pullOnly: false };
+    }
     const isMeleeOnly = copyKind === "melee_only";
     const isShotOnly = copyKind === "shot_only";
     let strike = (card.kind === "melee" && !isShotOnly)
@@ -6064,6 +6625,116 @@
     closeCardModal();
 
     const via = formatAttackSourcePrefix(src);
+
+    // Direct combat against a PvE Phantasm (takes full damage, supports Pull/Push, Lunge, Teleport, Shot, Hunt, Twin-Fangs!)
+    if (isPhantasmObject(obj)) {
+      const isMeleeOnly = usedCopyKind === "melee_only";
+      const isShotOnly = usedCopyKind === "shot_only";
+      const strike = (card.kind === "melee" && !isShotOnly)
+        ? getMeleeStrikeInfoForObject(activeUnit, obj, card)
+        : { canHit: false, isLunge: false, isTeleport: false, path: null, costHalf: Infinity };
+      const pullInfo = (!strike.canHit && card.canPull && !isShotOnly) ? getPalmPullInfoForObject(activeUnit, obj) : null;
+      const asShot = isShotOnly ? true : isMeleeOnly ? false : (card.kind === "shot" || (card.kind === "melee" && card.throwable && !strike.canHit && !pullInfo));
+      const wasInSiege = activeUnit.siegeState === "active";
+
+      let gainedFangsCopy = null;
+      if (card.throwable && !isDerivedTempCopy(usedCopyKind) && activeUnit.hand.length < HAND_MAX_SIZE) {
+        gainedFangsCopy = asShot ? "melee_only" : "shot_only";
+        activeUnit.hand.push({ id: cardId, copyKind: gainedFangsCopy });
+      }
+      const fangsNote = gainedFangsCopy ? ` Gained a ${copyKindLabel(gainedFangsCopy)} copy of ${card.name} in Hand!` : "";
+      let barrierNote = "";
+      if (card.grantBarrierHp && !isDerivedTempCopy(usedCopyKind) && card.kind === "melee" && effectiveDefenseBuff(activeUnit) <= 0) {
+        setUnitDefenseBuff(activeUnit, card.grantBarrierHp, "barrier");
+        barrierNote = ` (+${card.grantBarrierHp} HP barrier!)`;
+      }
+      const dmg = calcCardDamage(card, activeUnit, asShot);
+      const teleportedFrom = strike.isTeleport ? { row: activeUnit.row, col: activeUnit.col } : null;
+
+      const finishPhantasmHit = () => {
+        const lbl = coordLabel(obj.row, obj.col);
+        obj.hp = Math.max(0, obj.hp - dmg);
+        if (obj.hp <= 0) {
+          state.objects = state.objects.filter((o) => o.id !== obj.id);
+          syncDroneHuntLocks();
+          state.hitFx = { row: obj.row, col: obj.col, text: `-${dmg} SLAIN!`, fxType: "attack", framesLeft: 48, maxFrames: 48 };
+          pushLog(`${activeUnit.name} ${via}defeated ${obj.name} at ${lbl} with ${card.name} (${dmg} DMG)!${barrierNote}${fangsNote}`);
+          if (checkPveVictory()) return;
+        } else {
+          state.hitFx = { row: obj.row, col: obj.col, text: `-${dmg} HP`, fxType: "attack", framesLeft: 44, maxFrames: 44 };
+          pushLog(`${activeUnit.name} ${via}hit ${obj.name} at ${lbl} with ${card.name} for ${dmg} DMG (${obj.hp}/${obj.maxHp} HP left).${barrierNote}${fangsNote}`);
+          if (card.appliesHunt && !asShot) {
+            obj.hunted = true;
+            obj.huntedBy = activeUnit.id;
+            obj.huntedAppliedTurn = state.turnNumber;
+            obj.huntedSource = "knife";
+            pushLog(`${obj.name} is now HUNTED for 1 turn!`);
+          }
+          if (card.canPush) {
+            offerSolarPalmPush(activeUnit.id, obj.id, card, wasInSiege);
+            return;
+          }
+        }
+        if (card.teleportAnywhere && !asShot && teleportedFrom && (activeUnit.row !== teleportedFrom.row || activeUnit.col !== teleportedFrom.col) && !isMassiveAt(teleportedFrom.row, teleportedFrom.col)) {
+          state.pushChoice = {
+            pushKind: "teleport_return",
+            pusherId: activeUnit.id,
+            targetId: obj.id,
+            options: [{ row: teleportedFrom.row, col: teleportedFrom.col }],
+            forced: false,
+            cardName: card.name
+          };
+          refreshReachable();
+          syncUI();
+          return;
+        }
+        if (card.id === "solar_fangs" && !asShot && strike.isLunge) {
+          const jumpOpts = getPushTilesForTarget(obj, 4);
+          if (jumpOpts.length > 0) {
+            state.pushChoice = {
+              pushKind: "jump_out",
+              pusherId: activeUnit.id,
+              targetId: obj.id,
+              options: jumpOpts,
+              forced: false,
+              cardName: card.name
+            };
+            refreshReachable();
+            syncUI();
+            return;
+          }
+        }
+        refreshReachable();
+        syncUI();
+      };
+
+      if (asShot) {
+        const shotColor = card.id === "solar_arrow" ? "#fde047" : card.id === "solar_magnum" ? "#fb923c" : card.id === "vulcan_buster" ? "#c084fc" : card.id === "hawk_tracer" ? "#38bdf8" : card.id === "shadow_star" ? "#f43f5e" : "#67e8f9";
+        fireShotBeam(activeUnit, obj, shotColor);
+        finishPhantasmHit();
+      } else if (pullInfo && pullInfo.path) {
+        animateObjectAlongPath(obj.id, pullInfo.path, 0.2, () => {
+          pushLog(`${activeUnit.name} ${via}reeled ${obj.name} into ${coordLabel(activeUnit.row, activeUnit.col)} with ${card.name} PULL!`);
+          finishPhantasmHit();
+        });
+      } else if (strike.canHit && strike.isTeleport) {
+        cancelSiegeModeOnMove(activeUnit, "teleported");
+        activeUnit.row = obj.row;
+        activeUnit.col = obj.col;
+        activeUnit.lastMoveDir = null;
+        syncDroneHuntLocks();
+        finishPhantasmHit();
+      } else if (strike.canHit && strike.isLunge && strike.path) {
+        cancelSiegeModeOnMove(activeUnit, "lunged");
+        animateUnitAlongPath(activeUnit.id, strike.path, 0.22, () => {
+          syncDroneHuntLocks();
+          finishPhantasmHit();
+        });
+      } else {
+        finishPhantasmHit();
+      }
+      return;
+    }
 
     // Solar Palm against Tile Stone: 0 DMG — PUSH or PULL!
     if (card.id === "solar_palm") {
@@ -7007,7 +7678,7 @@
   }
 
   function finalizeTileStoneSlam(pa, outcome, opts = {}) {
-    const attacker = state.units[pa.attackerId];
+    const attacker = getCombatUnitById(pa.attackerId);
     const defender = state.units[pa.defenderId];
     const stone = pa.slamStoneId ? objectById(pa.slamStoneId) : null;
     const impactRow = pa.slamImpactRow;
@@ -7159,7 +7830,7 @@
       sendGuestAction("REACT_SKIP", {});
       return;
     }
-    const attacker = state.units[pa.attackerId];
+    const attacker = getCombatUnitById(pa.attackerId);
     const defender = state.units[pa.defenderId];
     const atkCard = BATTLE_CARDS[pa.atkCardId];
     const isShot = !!pa.isShot;
@@ -7359,7 +8030,7 @@
       return;
     }
     const pick = pa.palmStonePick;
-    const attacker = state.units[pa.attackerId];
+    const attacker = getCombatUnitById(pa.attackerId);
     const defender = state.units[pa.defenderId];
     const atkCard = BATTLE_CARDS[pa.atkCardId];
     const isShot = !!pa.isShot;
@@ -7431,7 +8102,7 @@
   function renderReactionChoose() {
     const pa = state.pendingAttack;
     if (!pa) return;
-    const attacker = state.units[pa.attackerId];
+    const attacker = getCombatUnitById(pa.attackerId);
     const defender = state.units[pa.defenderId];
     const atkCard = BATTLE_CARDS[pa.atkCardId];
     const isShot = !!pa.isShot;
@@ -7848,7 +8519,7 @@
   function renderReactionQuickDraw() {
     const pa = state.pendingAttack;
     if (!pa) return;
-    const attacker = state.units[pa.attackerId];
+    const attacker = getCombatUnitById(pa.attackerId);
     const defender = state.units[pa.defenderId];
     const atkCard = BATTLE_CARDS[pa.atkCardId];
     const isShot = !!pa.isShot;
@@ -8079,7 +8750,7 @@
   function renderReactionRecall() {
     const pa = state.pendingAttack;
     if (!pa) return;
-    const attacker = state.units[pa.attackerId];
+    const attacker = getCombatUnitById(pa.attackerId);
     const defender = state.units[pa.defenderId];
     const atkCard = BATTLE_CARDS[pa.atkCardId];
     const isShot = !!pa.isShot;
@@ -8318,7 +8989,7 @@
       return;
     }
 
-    const attacker = state.units[pa.attackerId];
+    const attacker = getCombatUnitById(pa.attackerId);
     const defender = state.units[pa.defenderId];
     const atkCard = BATTLE_CARDS[pa.atkCardId];
     const defCard = BATTLE_CARDS[defCardId];
@@ -8563,6 +9234,7 @@
         finalizeTileStoneSlam(savedPa, "dodge");
         return;
       }
+      if (resumePveAiQueueIfPending()) return;
       refreshReachable();
       syncUI();
     });
@@ -8575,7 +9247,7 @@
       sendGuestAction("REACT_CONTINUE", { returnToPulled: !!returnToPulled });
       return;
     }
-    const attacker = state.units[pa.attackerId];
+    const attacker = getCombatUnitById(pa.attackerId);
     const defender = state.units[pa.defenderId];
     const atkCard = BATTLE_CARDS[pa.atkCardId];
     const isShot = !!pa.isShot;
@@ -8670,6 +9342,7 @@
               });
               return;
             }
+            if (resumePveAiQueueIfPending()) return;
             refreshReachable();
             syncUI();
           });
@@ -8717,6 +9390,7 @@
             });
             return;
           }
+          if (resumePveAiQueueIfPending()) return;
           refreshReachable();
           syncUI();
           return;
@@ -8798,6 +9472,7 @@
         finalizeTileStoneSlam(savedSlamPa, "dodge", { skipStoneAdvance: true });
         return;
       }
+      if (resumePveAiQueueIfPending()) return;
       refreshReachable();
       syncUI();
       return;
@@ -8833,7 +9508,7 @@
 
   function playSyncedClashAnimation(pa) {
     const { defCardId, calc, rolls, succeeded, gainedPractice, clashId } = pa.clash;
-    const attacker = state.units[pa.attackerId];
+    const attacker = getCombatUnitById(pa.attackerId);
     const defender = state.units[pa.defenderId];
     const atkCard = BATTLE_CARDS[pa.atkCardId];
     const defCard = BATTLE_CARDS[defCardId];
@@ -9136,13 +9811,16 @@
     if (chipDmg > 0) {
       pushLog(`${defender.name} took ${chipDmg} chip DMG (${defender.hp}/${defender.maxHp} HP).`);
       if (defender.hp <= 0) {
-        state.winnerId = attacker.id;
-        pushLog(`${attacker.name} wins the battle!`);
+        state.winnerId = isPhantasmObject(attacker) ? "phantasms" : attacker.id;
+        pushLog(state.winnerId === "phantasms" ? "Phantasms win the battle!" : `${attacker.name} wins the battle!`);
         refreshReachable();
+        syncUI();
+        return;
       }
     } else {
       pushLog(`${defender.name} negated all damage from ${atkCard.name}!`);
     }
+    if (resumePveAiQueueIfPending()) return;
     syncUI();
   }
 
@@ -9212,8 +9890,18 @@
     }
 
     if (victim.hp <= 0) {
-      state.winnerId = dealer.id;
-      pushLog(`${dealer.name} wins the battle!`);
+      if (isPhantasmObject(victim)) {
+        state.objects = state.objects.filter((o) => o.id !== victim.id);
+        syncDroneHuntLocks();
+        pushLog(`${victim.name} was defeated!`);
+        if (checkPveVictory()) return;
+        if (resumePveAiQueueIfPending()) return;
+        refreshReachable();
+        syncUI();
+        return;
+      }
+      state.winnerId = isPhantasmObject(dealer) ? "phantasms" : dealer.id;
+      pushLog(state.winnerId === "phantasms" ? "Phantasms win the battle!" : `${dealer.name} wins the battle!`);
       refreshReachable();
       syncUI();
       return;
@@ -9272,6 +9960,7 @@
       }
     }
 
+    if (resumePveAiQueueIfPending()) return;
     syncUI();
   }
 
@@ -9399,9 +10088,12 @@
               ? `Out of Pull Range (>${formatMp(effPull)}px)`
               : `Out of Range (>${formatMp(effLunge)}px)`;
       } else if (!enemyInfo.canHit && objTargets.length > 0) {
-        ctaLabel = card.id === "solar_palm"
-          ? `▶ PUSH / PULL TILE STONE (${isCmd ? "CMD" : spendWord})`
-          : `▶ TARGET TILE STONE (${isCmd ? "CMD" : spendWord})`;
+        const hasPhantasm = objTargets.some((ot) => ot.isPhantasm);
+        ctaLabel = hasPhantasm
+          ? `▶ TARGET PHANTASM (${isCmd ? "CMD" : spendWord})`
+          : card.id === "solar_palm"
+            ? `▶ PUSH / PULL TILE STONE (${isCmd ? "CMD" : spendWord})`
+            : `▶ TARGET TILE STONE (${isCmd ? "CMD" : spendWord})`;
       } else if (isShotOnly) {
         ctaLabel = `▶ THROW SHOT (${formatMp(distHalf)}px · VANISHES)`;
       } else if (asThrow) {
@@ -9437,7 +10129,7 @@
           : !anyTarget
             ? "Blocked by Tile Stone (LOS)"
             : (!enemyInfo.canHit && objTargets.length > 0)
-              ? `▶ SHOOT TILE STONE${isCmd ? " (CMD)" : ""}`
+              ? (objTargets.some((ot) => ot.isPhantasm) ? `▶ SHOOT PHANTASM${isCmd ? " (CMD)" : ""}` : `▶ SHOOT TILE STONE${isCmd ? " (CMD)" : ""}`)
               : `▶ FIRE SHOT (${formatMp(distHalf)}px${penTag}${isCmd ? " · CMD" : ""})`;
     } else if (card.kind === "object" && card.objectKind === "scout_drone") {
       const hasDrone = Boolean(getUnitScoutDrone(user.id));
@@ -9524,8 +10216,10 @@
       const drone = getUnitScoutDrone(user.id);
       cardCls = " card-utility" + usedCls;
       if (card.id === "drone_lock") {
-        const inRange = Boolean(drone && isDroneLockTargetInRange(drone, target));
-        const alreadyLocked = Boolean(drone && drone.lockedTargetId === target.id && target.hunted && target.huntedSource === "drone");
+        const inRange = isPveMode()
+          ? Boolean(drone && getLivingPhantasms().some((ph) => isDroneLockTargetInRange(drone, ph)))
+          : Boolean(drone && isDroneLockTargetInRange(drone, target));
+        const alreadyLocked = !isPveMode() && Boolean(drone && drone.lockedTargetId === target.id && target.hunted && target.huntedSource === "drone");
         playable = !used && Boolean(drone) && inRange;
         displayName = "Lock Target";
         statCls = "utility";
@@ -9537,7 +10231,9 @@
             ? "Target > 3px (Take to Skies!)"
             : alreadyLocked
               ? "▶ REFRESH HUNT LOCK"
-              : `▶ LOCK ${target.name.toUpperCase()} (HUNT)`;
+              : isPveMode()
+                ? "▶ LOCK PHANTASM (HUNT)"
+                : `▶ LOCK ${target.name.toUpperCase()} (HUNT)`;
       } else if (card.id === "drone_reposition") {
         const moveOpts = drone ? getScoutDroneRepositionTiles(drone) : [];
         playable = !used && Boolean(drone) && moveOpts.length > 0;
@@ -9989,6 +10685,26 @@
       tc.objTargets.forEach((ot) => {
         const stone = ot.obj;
         const lbl = coordLabel(stone.row, stone.col);
+        if (isPhantasmObject(stone)) {
+          const dmg = calcCardDamage(card, user, ot.asShot);
+          const pBtn = document.createElement("button");
+          pBtn.type = "button";
+          pBtn.className = "battle-card" + (ot.asShot ? " card-shot" : "");
+          pBtn.innerHTML = `
+            <div class="card-tags-row"><span class="card-tag-pill tag-phantasm">PHANTASM</span></div>
+            <span class="card-name">${stone.name} (${lbl})</span>
+            <span class="card-dmg-stat${ot.asShot ? " shot" : ""}">${stone.hp}/${stone.maxHp} HP · -${dmg} DMG</span>
+            <span class="card-desc">${dmg >= stone.hp ? "Defeats this Phantasm immediately!" : `Deals ${dmg} DMG (${stone.hp - dmg}/${stone.maxHp} HP left).`}</span>
+            <span class="card-cta">▶ ${ot.asShot ? "SHOOT" : ot.pullInfo ? "PULL & STRIKE" : "STRIKE"} ${stone.name.toUpperCase()}</span>
+          `;
+          pBtn.addEventListener("click", () => {
+            const cur = state.attackTargetChoice;
+            state.attackTargetChoice = null;
+            launchObjectAttackCard(cur.cardId, cur.src, stone.id, ot.pullInfo ? "pull" : "attack");
+          });
+          grid.appendChild(pBtn);
+          return;
+        }
         if (isScoutDroneObject(stone)) {
           const dmg = calcCardDamage(card, user, ot.asShot);
           const dBtn = document.createElement("button");
@@ -11614,7 +12330,25 @@
       return;
     }
     const uid = state.spawnEditUnitId;
+    if (uid === "ghost_wing" && isPveMode()) {
+      const existing = state.objects.find((o) => isPhantasmObject(o) && o.row === hit.row && o.col === hit.col);
+      if (existing) {
+        state.objects = state.objects.filter((o) => o.id !== existing.id);
+        state.basePhantasms = (state.basePhantasms || []).filter((p) => !(p.row === hit.row && p.col === hit.col));
+        pushLog(`[Admin] Removed ${existing.name} from ${coordLabel(hit.row, hit.col)}.`);
+      } else {
+        const ph = makePhantasmObj("ghost_wing", hit.row, hit.col);
+        state.objects.push(ph);
+        state.basePhantasms = [...(state.basePhantasms || []), { typeId: "ghost_wing", row: hit.row, col: hit.col }];
+        pushLog(`[Admin] Placed ${ph.name} at ${coordLabel(hit.row, hit.col)}.`);
+      }
+      state.inspectedTile = { row: hit.row, col: hit.col };
+      refreshReachable();
+      syncUI();
+      return;
+    }
     const unit = state.units[uid];
+    if (!unit) return;
     state.spawns[uid] = { row: hit.row, col: hit.col };
     savePersistedBattlefield();
     unit.row = hit.row;
@@ -11762,6 +12496,7 @@
     state.baseGrid = saved.grid.map((r) => [...r]);
     state.baseObjects = Array.isArray(saved.baseObjects) ? saved.baseObjects.map((o) => ({ ...o })) : [];
     state.spawns = { p1: { ...saved.spawns.p1 }, p2: { ...saved.spawns.p2 } };
+    if (isPveMode()) state.basePhantasms = makeDefaultPhantasms(GRID_SIZE);
     resetBattlefield();
     if (!opts.silent) {
       pushLog(`[Admin] Battlefield resized to ${GRID_SIZE}×${GRID_SIZE} (${ROWS[0]}${COLS[0]}–${ROWS[GRID_SIZE - 1]}${COLS[GRID_SIZE - 1]}).`);
@@ -11819,6 +12554,8 @@
     state.dronePlaceActive = false;
     state.dronePlaceSrc = null;
     state.droneRepositionActive = false;
+    state.pveAiQueue = null;
+    state.pveAiPaused = false;
     state.objects = [];
     state.baseObjects.forEach((bo) => {
       if (!bo || bo.kind !== "tile_stone") return;
@@ -11843,6 +12580,17 @@
         mimicTile
       });
     });
+    if (isPveMode()) {
+      const bp = (Array.isArray(state.basePhantasms) && state.basePhantasms.length > 0)
+        ? state.basePhantasms.filter((p) => p && p.row >= 0 && p.row < GRID_SIZE && p.col >= 0 && p.col < GRID_SIZE)
+        : makeDefaultPhantasms(GRID_SIZE);
+      state.basePhantasms = bp.map((p) => ({ ...p }));
+      bp.forEach((p) => {
+        if (!isMassiveAt(p.row, p.col)) {
+          state.objects.push(makePhantasmObj(p.typeId || "ghost_wing", p.row, p.col));
+        }
+      });
+    }
     state.objectAnim = null;
     state.shotBeam = null;
     state.retrievalSource = null;
@@ -11891,7 +12639,9 @@
     state.inspectedTile = { row: state.spawns[startSide].row, col: state.spawns[startSide].col };
     centerCameraOnTile(firstUnit.row, firstUnit.col, true);
     state.log = [
-      `${state.battlefieldName}: ${p1Name} at ${coordLabel(state.spawns.p1.row, state.spawns.p1.col)}, ${p2Name} at ${coordLabel(state.spawns.p2.row, state.spawns.p2.col)}. ${firstUnit.name} moves first (+${formatMp(startGain)} MP)!`
+      isPveMode()
+        ? `${state.battlefieldName} (PvE): ${p1Name} at ${coordLabel(state.spawns.p1.row, state.spawns.p1.col)} vs ${getLivingPhantasms().length} Phantasm${getLivingPhantasms().length === 1 ? "" : "s"}. ${firstUnit.name} moves first (+${formatMp(startGain)} MP)!`
+        : `${state.battlefieldName}: ${p1Name} at ${coordLabel(state.spawns.p1.row, state.spawns.p1.col)}, ${p2Name} at ${coordLabel(state.spawns.p2.row, state.spawns.p2.col)}. ${firstUnit.name} moves first (+${formatMp(startGain)} MP)!`
     ];
     if (isOnTileType(firstUnit, "lava")) {
       applyLavaDamage(firstUnit, "started turn on");
@@ -12582,7 +13332,8 @@
 
     // Spawn markers in Move Spawn Point mode
     if (state.spawnEditMode !== null) {
-      [["p1", "#93e1ff"], ["p2", "#ffa3ad"]].forEach(([uid, col]) => {
+      const spList = isPveMode() ? [["p1", "#93e1ff"]] : [["p1", "#93e1ff"], ["p2", "#ffa3ad"]];
+      spList.forEach(([uid, col]) => {
         const sp = state.spawns[uid];
         const p = proj.project(tileWx(sp.col), tileWy(sp.row) - 13.5, tileHeight3D(tileAt(sp.row, sp.col)) + 6);
         ctx.save();
@@ -12744,6 +13495,40 @@
       ctx.restore();
     }
 
+    function drawPhantasm3D(obj, wx, wy, zFloor) {
+      const seed = (obj.id && obj.id.charCodeAt(obj.id.length - 1)) || 0;
+      const fIdx = state.animate ? Math.floor((state.tick + seed * 7) / 11) % sprites.ghostWingFrames.length : 0;
+      const bob = state.animate ? Math.sin(state.tick * 0.14 + seed) * 1.1 : 0;
+      const groundP = proj.project(wx, wy, zFloor + 0.25);
+      const hoverP = proj.project(wx, wy, zFloor + 11.5 + bob);
+      const pxScale = snapPxScale(hoverP.k);
+
+      // Ground contact shadow beneath the low-hovering Ghost Wing
+      ctx.save();
+      ctx.fillStyle = "rgba(3, 5, 10, 0.56)";
+      ctx.beginPath();
+      ctx.ellipse(groundP.x, groundP.y, 10.5 * groundP.k, 3.8 * groundP.k, 0, 0, Math.PI * 2);
+      ctx.fill();
+      if (obj.hunted) {
+        const hPulse = 0.6 + 0.35 * Math.sin(state.tick * 0.22);
+        ctx.strokeStyle = `rgba(248, 113, 113, ${hPulse.toFixed(2)})`;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.ellipse(groundP.x, groundP.y, 13.0 * groundP.k, 4.8 * groundP.k, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      const sp = sprites.ghostWingFrames[fIdx];
+      const w = snapDev(30 * pxScale), h = snapDev(30 * pxScale);
+      const dx = snapDev(hoverP.x - w * 0.5);
+      const dy = snapDev(hoverP.y - h * 0.56);
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(sp, dx, dy, w, h);
+      ctx.restore();
+    }
+
     // Build depth-sorted draw queue combining Tile Stones, Scout Drones, and Cyber-Fighters!
     // In Ortho mode, lock to crisp integer pixel multiples; in 3D Persp mode, scale smoothly with depth (snapped to whole device pixels for w/h/pos so sprites never jitter or drop suddenly across the E1–A5 line).
     const snapPxScale = (rawK) => proj.isPersp
@@ -12767,6 +13552,9 @@
       const baseDepth = proj.isSE ? (wx + wy) : wy;
       if (isScoutDroneObject(obj)) {
         return { kind: "drone", obj, wx, wy, zFloor, depth: obj.airborne ? (baseDepth + 14) : (baseDepth + 1.5) };
+      }
+      if (isPhantasmObject(obj)) {
+        return { kind: "phantasm", obj, wx, wy, zFloor, depth: baseDepth + 0.6 };
       }
       return { kind: "stone", obj, wx, wy, zFloor, depth: isObjectIntangible(obj) ? (baseDepth - 0.5) : baseDepth };
     });
@@ -12859,7 +13647,8 @@
       lastUnitScreen.p2 = { x: cx + 11 * pxScale, y: fy - 19 * pxScale, r: 13.5 * pxScale };
       }
     } else {
-      const unitRenderList = ["p1", "p2"].map((uid) => {
+      const activeUids3D = isPveMode() ? ["p1"] : ["p1", "p2"];
+      const unitRenderList = activeUids3D.map((uid) => {
         const anim = state.activePathAnim;
         let colF, rowF, zFloor, moveTarget = null;
         if (anim && anim.unitId === uid) {
@@ -12893,6 +13682,10 @@
           drawScoutDrone3D(ur.obj, ur.wx, ur.wy, ur.zFloor);
           continue;
         }
+        if (ur.kind === "phantasm") {
+          drawPhantasm3D(ur.obj, ur.wx, ur.wy, ur.zFloor);
+          continue;
+        }
         const palKey = ur.uid === "p1" ? P1_PAL_KEY : P2_PAL_KEY;
         const ground = proj.project(ur.wx, ur.wy, ur.zFloor + 0.35);
         const pxScale = snapPxScale(ground.k);
@@ -12903,6 +13696,14 @@
         if (ur.moveTarget) {
           tgtWx = tileWx(ur.moveTarget.col);
           tgtWy = tileWy(ur.moveTarget.row);
+        } else if (isPveMode()) {
+          const phs = getLivingPhantasms();
+          if (phs.length > 0) {
+            phs.sort((a, b) => calcGridDistHalf(state.units.p1.row, state.units.p1.col, a.row, a.col) - calcGridDistHalf(state.units.p1.row, state.units.p1.col, b.row, b.col));
+            tgtWx = tileWx(phs[0].col); tgtWy = tileWy(phs[0].row);
+          } else {
+            tgtWx = ur.wx + CELL; tgtWy = ur.wy;
+          }
         } else {
           const opp = unitMap3D[opponentIdOf(ur.uid)];
           tgtWx = opp.wx; tgtWy = opp.wy;
@@ -13672,7 +14473,7 @@
 
     // Draw Battlefield Objects (Tile Stones — 36x36 centered inside 48x48 tile so tile edges stay visible!)
     state.objects.forEach((obj) => {
-      if (isScoutDroneObject(obj)) return;
+      if (isScoutDroneObject(obj) || isPhantasmObject(obj)) return;
       let colF = obj.col, rowF = obj.row;
       if (state.objectAnim && state.objectAnim.objId === obj.id) {
         const oa = state.objectAnim;
@@ -13705,7 +14506,8 @@
     const p2Pos = getUnitDrawPos("p2");
 
     // Subtle ground shadows + Brace for Impact shield aura
-    [["p1", p1Pos], ["p2", p2Pos]].forEach(([uid, pos]) => {
+    const drawUids2D = isPveMode() ? [["p1", p1Pos]] : [["p1", p1Pos], ["p2", p2Pos]];
+    drawUids2D.forEach(([uid, pos]) => {
       ctx.save();
       ctx.fillStyle = "rgba(0, 0, 0, 0.42)";
       ctx.beginPath();
@@ -13729,7 +14531,7 @@
 
     const hIdx1 = state.animate ? Math.floor(state.tick / 10) % HELMET_FRAMES : 0;
     const hIdx2 = state.animate ? Math.floor((state.tick + 32) / 10) % HELMET_FRAMES : 0;
-    ctx.drawImage(sprites.p2HelmetFrames[hIdx2], Math.round(p2Pos.x), Math.round(p2Pos.y));
+    if (!isPveMode()) ctx.drawImage(sprites.p2HelmetFrames[hIdx2], Math.round(p2Pos.x), Math.round(p2Pos.y));
     ctx.drawImage(sprites.p1HelmetFrames[hIdx1], Math.round(p1Pos.x), Math.round(p1Pos.y));
 
     if (p1Pos.shared) {
@@ -13738,6 +14540,38 @@
       const sparkStep = state.animate ? Math.floor(state.tick / 5) : 0;
       drawClashSparks(ctx, seamX, seamY, 1.35, P1_PAL_KEY, P2_PAL_KEY, sparkStep);
     }
+
+    // Draw PvE Phantasms (low-hovering shadowy creatures with ground contact shadow)
+    state.objects.forEach((obj) => {
+      if (!isPhantasmObject(obj)) return;
+      let colF = obj.col, rowF = obj.row;
+      if (state.objectAnim && state.objectAnim.objId === obj.id) {
+        const oa = state.objectAnim;
+        const a = oa.path[oa.segIdx], b = oa.path[oa.segIdx + 1], t = oa.progress;
+        const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+        colF = a.col + (b.col - a.col) * ease;
+        rowF = a.row + (b.row - a.row) * ease;
+      }
+      const seed = (obj.id && obj.id.charCodeAt(obj.id.length - 1)) || 0;
+      const fIdx = state.animate ? Math.floor((state.tick + seed * 7) / 11) % sprites.ghostWingFrames.length : 0;
+      const cx = ORIGIN_X + colF * CELL + CELL / 2;
+      const cy = ORIGIN_Y + rowF * CELL + CELL / 2;
+      const bob = state.animate ? Math.sin(state.tick * 0.14 + seed) * 1.1 : 0;
+      ctx.save();
+      ctx.fillStyle = "rgba(0, 0, 0, 0.52)";
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + 10, 9.5, 3.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      if (obj.hunted) {
+        ctx.strokeStyle = "rgba(248, 113, 113, 0.85)";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy + 10, 12.5, 4.4, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+      ctx.drawImage(sprites.ghostWingFrames[fIdx], Math.round(cx - 16), Math.round(cy - 18 - bob), 32, 32);
+    });
 
     // Draw Scout Drones (hovering over the tile with a ground shadow + tether + lock laser!)
     state.objects.forEach((obj) => {
@@ -13992,7 +14826,7 @@
       sctx.drawImage(sprites.p1, 10, 10, 28, 28, 2, 2, el.width - 4, el.height - 4);
     } else if (key === "p2") {
       sctx.drawImage(baseBg, 0, 0, el.width, el.height);
-      sctx.drawImage(sprites.p2, 10, 10, 28, 28, 2, 2, el.width - 4, el.height - 4);
+      sctx.drawImage(isPveMode() ? sprites.ghostWingFrames[0] : sprites.p2, isPveMode() ? 0 : 10, isPveMode() ? 0 : 10, isPveMode() ? 32 : 28, isPveMode() ? 32 : 28, 2, 2, el.width - 4, el.height - 4);
     } else {
       sctx.drawImage(getTileSprite(key, ZERO_IDX), 0, 0, el.width, el.height);
     }
@@ -14062,14 +14896,27 @@
     if (epSelect) {
       const opt1 = epSelect.querySelector('option[value="p1"]');
       const opt2 = epSelect.querySelector('option[value="p2"]');
+      const optGw = epSelect.querySelector('option[value="ghost_wing"]');
       if (opt1) opt1.textContent = `${state.units.p1.name} (P1)`;
-      if (opt2) opt2.textContent = `${state.units.p2.name} (P2)`;
+      if (opt2) {
+        opt2.textContent = `${state.units.p2.name} (P2)`;
+        opt2.hidden = isPveMode();
+        opt2.disabled = isPveMode();
+      }
+      if (optGw) {
+        optGw.hidden = !isPveMode();
+        optGw.disabled = !isPveMode();
+      }
+      if (isPveMode() && state.spawnEditUnitId === "p2") state.spawnEditUnitId = "ghost_wing";
+      if (!isPveMode() && state.spawnEditUnitId === "ghost_wing") state.spawnEditUnitId = "p2";
       epSelect.value = state.spawnEditUnitId || "p1";
     }
     if (spPrompt) {
       if (spActive && state.spawnEditUnitId) {
         spPrompt.classList.remove("hidden");
-        spPrompt.textContent = `Placing ${state.units[state.spawnEditUnitId].name} — click spaces to move & set spawn.`;
+        spPrompt.textContent = state.spawnEditUnitId === "ghost_wing"
+          ? "Placing Ghost Wing (Phantasm) — click open spaces to add, or click an existing Ghost Wing to remove."
+          : `Placing ${state.units[state.spawnEditUnitId].name} — click spaces to move & set spawn.`;
       } else {
         spPrompt.classList.add("hidden");
         spPrompt.textContent = "";
@@ -14126,19 +14973,21 @@
 
     document.getElementById("turn-pill").textContent = isOnline()
       ? (isViewerTurn() ? `YOUR TURN (${state.activeSide.toUpperCase()})` : `${activeUnit.name.toUpperCase()} TURN`)
-      : (isP1 ? "P1 TURN" : "P2 TURN");
+      : isPveMode()
+        ? (isP1 ? "P1 TURN" : "PHANTASM TURN")
+        : (isP1 ? "P1 TURN" : "P2 TURN");
     const roundEl = document.getElementById("round-num");
     if (roundEl) roundEl.textContent = `ROUNDS ${state.roundCount}`;
     document.getElementById("turn-num").textContent = `TURN ${String(state.turnNumber).padStart(2, "0")}`;
 
-    // Sync Online Multiplayer header bar, Chat button & Host pre-match controls
+    // Sync Online Multiplayer header bar, PvE Mode toggle, Chat button & Host pre-match controls
     const netPillEl = document.getElementById("net-status-pill");
     const netBtnEl = document.getElementById("btn-online-lobby");
     const firstTurnBtnEl = document.getElementById("btn-first-turn");
     if (netPillEl) {
       if (!isOnline()) {
-        netPillEl.className = "net-pill local";
-        netPillEl.textContent = "LOCAL";
+        netPillEl.className = isPveMode() ? "net-pill pve" : "net-pill local";
+        netPillEl.textContent = isPveMode() ? "PVE · PHANTASMS" : "LOCAL";
       } else if (net.status === "connected") {
         netPillEl.className = "net-pill " + (isHost() ? "host" : "guest");
         netPillEl.textContent = isHost() ? "ONLINE · P1" : "ONLINE · P2";
@@ -14149,6 +14998,11 @@
         netPillEl.className = "net-pill waiting";
         netPillEl.textContent = "CONNECTING…";
       }
+    }
+    if (btnPveModeEl) {
+      btnPveModeEl.classList.toggle("hidden", isOnline());
+      btnPveModeEl.classList.toggle("active", isPveMode());
+      btnPveModeEl.textContent = isPveMode() ? "PvE: ON" : "PvE: OFF";
     }
     if (btnChatEl) {
       // Keep Chat button visible in Local Mode too for testing, right above the battlefield!
@@ -14310,16 +15164,19 @@
         hint.innerHTML = `<strong>Object Pusher:</strong> Click any <strong>Tile Stone</strong> or <strong>Player</strong> on the board to push/pull with unlimited range (0 DMG, spawn unchanged).`;
       }
     } else if (state.spawnEditMode === "select_tile" && state.spawnEditUnitId) {
-      hint.innerHTML = `<strong>Entity Placer:</strong> Click spaces to place/move <strong>${state.units[state.spawnEditUnitId].name}</strong> (updates spawn). Switch entity or toggle OFF when done.`;
+      hint.innerHTML = state.spawnEditUnitId === "ghost_wing"
+        ? `<strong>Entity Placer:</strong> Click open spaces to add a <strong>Ghost Wing</strong>, or click an existing Ghost Wing to remove it.`
+        : `<strong>Entity Placer:</strong> Click spaces to place/move <strong>${state.units[state.spawnEditUnitId].name}</strong> (updates spawn). Switch entity or toggle OFF when done.`;
     } else if (state.objectPlacerOpen) {
       const objLbl = (ADMIN_OBJECTS.find((o) => o.id === state.objectBrush) || ADMIN_OBJECTS[0]).label;
       hint.innerHTML = `<strong>Object Placer:</strong> Click open spaces to place <strong>${objLbl}</strong>, or click an existing object to remove it.`;
     } else if (state.mapEditorOpen) {
       hint.innerHTML = `<strong>Tile Painter:</strong> Click or drag on the battlefield to paint <strong>${TILE_META[state.editorBrush].label}</strong>.`;
     } else if (state.winnerId) {
+      const winnerLabel = state.winnerId === "phantasms" ? "Phantasms" : state.units[state.winnerId].name;
       hint.innerHTML = isGuest()
-        ? `<strong>${state.units[state.winnerId].name} wins!</strong> Waiting for Host to start Rematch.`
-        : `<strong>${state.units[state.winnerId].name} wins!</strong> Press Rematch or Reset to play again.`;
+        ? `<strong>${winnerLabel} win!</strong> Waiting for Host to start Rematch.`
+        : `<strong>${winnerLabel} ${state.winnerId === "phantasms" ? "win" : "wins"}!</strong> Press Rematch or Reset to play again.`;
     } else if (isHost() && net.status === "waiting") {
       hint.innerHTML = `<strong>Room ${net.roomCode}:</strong> Waiting for Player 2… You can edit the arena or pass First Move while waiting!`;
     } else if (isOnline() && !classesReady) {
@@ -14340,10 +15197,10 @@
           ? `<strong>${rName} RETURN!</strong> Click highlighted space <strong>${retLbl}</strong> to teleport back, or press <strong>Stay Here</strong>.`
           : `<strong>${rName} RETURN!</strong> Waiting for <strong>${pusher.name}</strong> to choose whether to teleport back…`;
       } else if (state.pushChoice.pushKind === "jump_out") {
-        const jumpedFrom = state.units[state.pushChoice.targetId];
+        const jumpedFrom = getCombatUnitById(state.pushChoice.targetId);
         const jName = state.pushChoice.cardName || "Solar Fangs";
         hint.innerHTML = isLocalPlayerSide(state.pushChoice.pusherId)
-          ? `<strong>${jName} JUMP-OUT!</strong> Click any highlighted space within 2px of <strong>${jumpedFrom.name}</strong> to leap out, or press <strong>Skip Jump-Out</strong> to stay.`
+          ? `<strong>${jName} JUMP-OUT!</strong> Click any highlighted space within 2px of <strong>${jumpedFrom ? jumpedFrom.name : "target"}</strong> to leap out, or press <strong>Skip Jump-Out</strong> to stay.`
           : `<strong>${jName} JUMP-OUT!</strong> Waiting for <strong>${pusher.name}</strong> to choose whether to leap out…`;
       } else if (state.pushChoice.pushKind === "tile_stone") {
         const st = objectById(state.pushChoice.stoneId);
@@ -14356,12 +15213,12 @@
               : `<strong>Solar Palm PUSH (Tile Stone)!</strong> Click any highlighted space within 2px of <strong>${pusher.name}</strong> to shove the stone (deals up to <strong>${slamCapDmg} DMG</strong> to non-HEAVY targets), or press <strong>Skip Push</strong>.`)
           : `<strong>${pName} PUSH!</strong> Waiting for <strong>${pusher.name}</strong> to shove the Tile Stone…`;
       } else {
-        const pushedTarget = state.units[state.pushChoice.targetId];
+        const pushedTarget = getCombatUnitById(state.pushChoice.targetId);
         const pCardName = state.pushChoice.cardName || "Solar Palm";
         hint.innerHTML = isLocalPlayerSide(state.pushChoice.pusherId)
           ? (state.pushChoice.forced
-              ? `<strong>${pCardName} FORCED PUSH (3px / Edge)!</strong> Click a highlighted space to knock back <strong>${pushedTarget.name}</strong> (cannot skip).`
-              : `<strong>${pCardName} PUSH!</strong> Click any highlighted space within 2px to shove <strong>${pushedTarget.name}</strong>, or press <strong>Skip Push</strong>.`)
+              ? `<strong>${pCardName} FORCED PUSH (3px / Edge)!</strong> Click a highlighted space to knock back <strong>${pushedTarget ? pushedTarget.name : "target"}</strong> (cannot skip).`
+              : `<strong>${pCardName} PUSH!</strong> Click any highlighted space within 2px to shove <strong>${pushedTarget ? pushedTarget.name : "target"}</strong>, or press <strong>Skip Push</strong>.`)
           : `<strong>${pCardName} PUSH!</strong> Waiting for <strong>${pusher.name}</strong> to choose a shove destination…`;
       }
     } else if (state.attackTargetSelect) {
@@ -14460,12 +15317,20 @@
 
     const sumP1 = document.getElementById("admin-sum-p1");
     const sumP2 = document.getElementById("admin-sum-p2");
+    const btnStatsP2 = document.getElementById("btn-stats-p2");
     const hideP1Cls = isOnline() && (!net.classReady.p1 || (!classesReady && net.localSide !== "p1"));
     const hideP2Cls = isOnline() && (!net.classReady.p2 || (!classesReady && net.localSide !== "p2"));
     const p1ClsBadge = hideP1Cls ? "???" : getUnitClass(p1).name;
     const p2ClsBadge = hideP2Cls ? "???" : getUnitClass(p2).name;
     if (sumP1) sumP1.textContent = hideP1Cls ? "??? · ?/?/?" : `${p1ClsBadge} · ${p1.stats.tgh}/${p1.stats.mbl}/${p1.stats.tac}`;
-    if (sumP2) sumP2.textContent = hideP2Cls ? "??? · ?/?/?" : `${p2ClsBadge} · ${p2.stats.tgh}/${p2.stats.mbl}/${p2.stats.tac}`;
+    if (sumP2) sumP2.textContent = isPveMode()
+      ? `${getLivingPhantasms().length} Active`
+      : (hideP2Cls ? "??? · ?/?/?" : `${p2ClsBadge} · ${p2.stats.tgh}/${p2.stats.mbl}/${p2.stats.tac}`);
+    if (btnStatsP2) {
+      btnStatsP2.disabled = isPveMode();
+      const lblSpan = btnStatsP2.querySelector("span:first-child");
+      if (lblSpan) lblSpan.textContent = isPveMode() ? "Phantasms (PvE)" : "Player 2 Stats";
+    }
 
     const cardP1 = document.getElementById("card-p1");
     const cardP2 = document.getElementById("card-p2");
@@ -14477,14 +15342,24 @@
       p1NameEl.textContent = isOnline() && net.localSide === "p1" ? `${p1.name} (You)` : p1.name;
     }
     if (p2NameEl) {
-      p2NameEl.textContent = isOnline() && net.localSide === "p2" ? `${p2.name} (You)` : p2.name;
+      p2NameEl.textContent = isPveMode()
+        ? `Foes: ${getLivingPhantasms().length}`
+        : (isOnline() && net.localSide === "p2" ? `${p2.name} (You)` : p2.name);
     }
 
     // Victory overlay
     const rematchBtn = document.getElementById("btn-rematch");
     if (state.winnerId) {
-      document.getElementById("victory-title").textContent = `${state.units[state.winnerId].name} Wins!`;
-      document.getElementById("victory-sub").textContent = `${state.units[opponentIdOf(state.winnerId)].name} reduced to 0 HP.`;
+      if (state.winnerId === "phantasms") {
+        document.getElementById("victory-title").textContent = "Phantasms Win!";
+        document.getElementById("victory-sub").textContent = `${state.units.p1.name} was reduced to 0 HP.`;
+      } else if (isPveMode() && state.winnerId === "p1") {
+        document.getElementById("victory-title").textContent = `${state.units.p1.name} Wins!`;
+        document.getElementById("victory-sub").textContent = "All Phantasms defeated!";
+      } else {
+        document.getElementById("victory-title").textContent = `${state.units[state.winnerId].name} Wins!`;
+        document.getElementById("victory-sub").textContent = `${state.units[opponentIdOf(state.winnerId)].name} reduced to 0 HP.`;
+      }
       if (rematchBtn) {
         if (isOnlineConnected()) {
           const mySide = net.localSide || "p1";
@@ -14814,6 +15689,28 @@
     }
 
     objsHere.forEach((obj) => {
+      if (isPhantasmObject(obj)) {
+        const spec = PHANTASM_CATALOG[obj.phantasmType] || PHANTASM_CATALOG.ghost_wing;
+        const hpPct = Math.max(0, Math.min(100, (obj.hp / Math.max(1, obj.maxHp)) * 100));
+        const pBadges = [];
+        if (obj.hunted) pBadges.push(`<span class="msp-badge danger">HUNTED: Incoming SHOTs are SMART &amp; HOMING</span>`);
+        sections.push(`
+          <div class="msp-card phantasm msp-reveal">
+            <div class="msp-card-top">
+              <span class="msp-card-name">${obj.name}</span>
+              <span class="msp-card-sub">Phantasm</span>
+            </div>
+            <div class="msp-bar-row"><span>HP</span><strong>${obj.hp} / ${obj.maxHp}</strong></div>
+            <div class="msp-hp-bar"><div class="msp-hp-fill" style="width:${hpPct}%"></div></div>
+            ${pBadges.length ? `<div class="msp-badges">${pBadges.join("")}</div>` : ""}
+            <div class="msp-phantasm-lore">
+              <div class="msp-phantasm-desc">${spec.description}</div>
+              <div class="msp-phantasm-advice">${spec.huntingAdvice}</div>
+            </div>
+          </div>
+        `);
+        return;
+      }
       if (isScoutDroneObject(obj)) {
         const owner = state.units[obj.ownerId];
         const ownerMbl = owner ? effectiveStat(owner, "mbl") : 3;
@@ -15331,11 +16228,13 @@
     if (!cardEl) return;
     cardEl.addEventListener("mouseenter", (e) => {
       if (lastPointerType === "touch") return;
+      if (uid === "p2" && isPveMode()) return;
       hideCursorTooltip();
       updateEntityTooltip(state.units[uid], e.clientX, e.clientY);
     });
     cardEl.addEventListener("mousemove", (e) => {
       if (lastPointerType === "touch") return;
+      if (uid === "p2" && isPveMode()) return;
       updateEntityTooltip(state.units[uid], e.clientX, e.clientY);
     });
     cardEl.addEventListener("mouseleave", () => {
@@ -15344,6 +16243,7 @@
     });
     cardEl.addEventListener("click", (e) => {
       if (lastPointerType !== "touch" && !isMobileViewport()) return;
+      if (uid === "p2" && isPveMode()) return;
       hideMobileSpacePopup(false);
       if (state.touchEntityTooltipId === uid) {
         hideEntityTooltip();
@@ -15441,11 +16341,14 @@
   if (entityPlacerSelectEl) {
     entityPlacerSelectEl.addEventListener("change", () => {
       const val = entityPlacerSelectEl.value;
-      if (val === "p1" || val === "p2") {
+      if (val === "p1" || val === "p2" || (val === "ghost_wing" && isPveMode())) {
         state.spawnEditUnitId = val;
         syncUI();
       }
     });
+  }
+  if (btnPveModeEl) {
+    btnPveModeEl.addEventListener("click", togglePveMode);
   }
 
   document.getElementById("btn-deck").addEventListener("click", () => {
@@ -16696,6 +17599,7 @@
       return;
     }
     destroyPeer();
+    state.gameMode = "pvp";
     const code = generateRoomCode();
     net.mode = "host";
     net.localSide = "p1";
@@ -16817,6 +17721,7 @@
       return;
     }
     destroyPeer();
+    state.gameMode = "pvp";
     net.mode = "guest";
     net.localSide = "p2";
     net.roomCode = code;
