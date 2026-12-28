@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Project Last Hope — 5×5 Battle Prototype</title>
-  <link rel="stylesheet" href="styles.css?v=99" />
+  <link rel="stylesheet" href="styles.css?v=100" />
 </head>
 <body>
   <div class="viewport-wrap">
@@ -26,6 +26,9 @@
           <div class="net-bar" id="net-bar">
             <span class="net-pill local" id="net-status-pill">LOCAL</span>
             <div class="net-bar-btns">
+              <button id="btn-restart-match" class="net-restart-btn hidden" type="button" title="Request a mutual match restart (resets battlefield &amp; re-selects classes)">
+                ↺ Restart
+              </button>
               <button id="btn-online-lobby" class="net-lobby-btn" type="button" title="Host or join an online 2-player match">
                 Online Match
               </button>
@@ -271,6 +274,19 @@
           </div>
         </div>
 
+        <!-- Mutual Online Restart Request Modal -->
+        <div id="restart-overlay" class="deck-overlay restart-overlay" aria-hidden="true">
+          <div class="deck-modal restart-modal" id="restart-modal">
+            <div class="deck-modal-head">
+              <div>
+                <h2 id="restart-modal-title">Restart Match?</h2>
+                <p id="restart-modal-sub" class="deck-modal-sub">Both players must agree to restart</p>
+              </div>
+            </div>
+            <div id="restart-modal-body" class="mp-body"></div>
+          </div>
+        </div>
+
         <!-- Victory Overlay -->
         <div id="victory-overlay" class="victory-overlay" aria-hidden="true">
           <div class="victory-card">
@@ -397,6 +413,6 @@
   </div>
 
   <script async src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-  <script src="battlefield.js?v=99"></script>
+  <script src="battlefield.js?v=100"></script>
 </body>
 </html>

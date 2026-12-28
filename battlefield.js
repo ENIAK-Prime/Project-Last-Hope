@@ -1484,7 +1484,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v99";
+  const BUILD_VERSION = "v100";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
@@ -1520,6 +1520,10 @@
     classReady: { p1: false, p2: false },
     playerClasses: { p1: null, p2: null },
     playerNames: { p1: "Player 1", p2: "Player 2" },
+    restartRequester: null,        // null | "p1" | "p2" (pending mutual restart request)
+    restartSeq: 0,                 // increments on Host each time a mutual restart executes
+    lastAppliedRestartSeq: 0,      // tracked on Guest to trigger class re-pick on every restart
+    restartModalDismissed: false,  // requester may temporarily hide their waiting popup while keeping request active
     savedMyName: loadSavedPlayerName(),
     lastSentSig: "",
     lastAppliedFxId: 0,
@@ -1574,6 +1578,8 @@
   const chatOverlayEl = document.getElementById("chat-overlay");
   const nameOverlayEl = document.getElementById("name-overlay");
   const classOverlayEl = document.getElementById("class-overlay");
+  const restartOverlayEl = document.getElementById("restart-overlay");
+  const btnRestartMatchEl = document.getElementById("btn-restart-match");
   const btnChatEl = document.getElementById("btn-chat");
   const chatUnreadBadgeEl = document.getElementById("chat-unread-badge");
   const victoryOverlayEl = document.getElementById("victory-overlay");
@@ -1587,7 +1593,8 @@
   const isMobileViewport = () => window.innerWidth <= 900;
   let lastPointerType = "mouse";
   let touchNoteTimer = null;
-  const isAnyModalOpen = () => isCardModalOpen() || state.statsEditorUnitId !== null || net.modalOpen || net.chatOpen || net.namePromptOpen || net.classPromptOpen;
+  const isRestartModalOpen = () => Boolean(restartOverlayEl && restartOverlayEl.classList.contains("open"));
+  const isAnyModalOpen = () => isCardModalOpen() || state.statsEditorUnitId !== null || net.modalOpen || net.chatOpen || net.namePromptOpen || net.classPromptOpen || isRestartModalOpen();
 
   const CODE_GLYPHS = "01{}[]()<>/=;:+*#&$@%0123456789ABCDEFabcdef_|-~^";
   const MATRIX_FONT_SIZE = 13;
@@ -14147,6 +14154,23 @@
     if (netBtnEl) {
       netBtnEl.textContent = isOnline() && net.roomCode ? `Room: ${net.roomCode}` : "Online Match";
     }
+    if (btnRestartMatchEl) {
+      const showRestartBtn = isOnlineConnected();
+      btnRestartMatchEl.classList.toggle("hidden", !showRestartBtn);
+      if (showRestartBtn) {
+        const mySide = net.localSide || "p1";
+        const isIncoming = Boolean(net.restartRequester && net.restartRequester !== mySide);
+        const isWaiting = Boolean(net.restartRequester && net.restartRequester === mySide);
+        btnRestartMatchEl.classList.toggle("incoming", isIncoming);
+        btnRestartMatchEl.classList.toggle("waiting", isWaiting);
+        btnRestartMatchEl.textContent = isIncoming
+          ? "↺ Restart?"
+          : isWaiting
+            ? "↺ Waiting…"
+            : "↺ Restart";
+      }
+    }
+    syncRestartModal();
     if (firstTurnBtnEl) {
       const showFirstToggle = isHost() && !net.matchStarted;
       firstTurnBtnEl.classList.toggle("hidden", !showFirstToggle);
@@ -14453,8 +14477,20 @@
       document.getElementById("victory-title").textContent = `${state.units[state.winnerId].name} Wins!`;
       document.getElementById("victory-sub").textContent = `${state.units[opponentIdOf(state.winnerId)].name} reduced to 0 HP.`;
       if (rematchBtn) {
-        rematchBtn.disabled = isGuest();
-        rematchBtn.textContent = isGuest() ? "Waiting for Host…" : "Rematch";
+        if (isOnlineConnected()) {
+          const mySide = net.localSide || "p1";
+          rematchBtn.disabled = false;
+          if (net.restartRequester && net.restartRequester !== mySide) {
+            rematchBtn.textContent = "✓ Agree & Restart Match";
+          } else if (net.restartRequester === mySide) {
+            rematchBtn.textContent = "Waiting for Opponent… (Cancel)";
+          } else {
+            rematchBtn.textContent = "Request Rematch / Restart";
+          }
+        } else {
+          rematchBtn.disabled = isGuest();
+          rematchBtn.textContent = isGuest() ? "Waiting for Host…" : "Rematch";
+        }
       }
       victoryOverlayEl.classList.add("open");
       victoryOverlayEl.setAttribute("aria-hidden", "false");
@@ -15500,6 +15536,17 @@
     if (canUseAdminTools()) resetBattlefield();
   });
   document.getElementById("btn-rematch").addEventListener("click", () => {
+    if (isOnlineConnected()) {
+      const mySide = net.localSide || "p1";
+      if (net.restartRequester === mySide) {
+        respondToRestart("cancel");
+      } else if (net.restartRequester && net.restartRequester !== mySide) {
+        respondToRestart("accept");
+      } else {
+        requestMatchRestart();
+      }
+      return;
+    }
     if (isGuest()) return;
     if (isHost()) {
       net.matchStarted = false;
@@ -15512,6 +15559,22 @@
       resetBattlefield();
     }
   });
+
+  if (btnRestartMatchEl) {
+    btnRestartMatchEl.addEventListener("click", () => {
+      if (!isOnlineConnected()) return;
+      const mySide = net.localSide || "p1";
+      if (net.restartRequester === mySide) {
+        net.restartModalDismissed = false;
+        syncRestartModal();
+      } else if (net.restartRequester && net.restartRequester !== mySide) {
+        net.restartModalDismissed = false;
+        syncRestartModal();
+      } else {
+        requestMatchRestart();
+      }
+    });
+  }
 
   // ---------------------------------------------------------------------------
   // Online Multiplayer Engine (PeerJS / WebRTC — Host-Authoritative Sync)
@@ -15610,6 +15673,8 @@
       firstTurnSide: net.firstTurnSide,
       classReady: { p1: !!net.classReady.p1, p2: !!net.classReady.p2 },
       playerClasses: { p1: classesRevealed ? net.playerClasses.p1 : null, p2: net.playerClasses.p2 },
+      restartRequester: net.restartRequester || null,
+      restartSeq: net.restartSeq || 0,
       crumbleTimers: Array.from(state.crumbleTimers.values()).map((c) => ({ ...c })),
       objects: state.objects.map((o) => ({ ...o })),
       magnetChoice: state.magnetChoice
@@ -15697,6 +15762,16 @@
     net.matchStarted = !!snap.matchStarted;
     net.firstTurnSide = snap.firstTurnSide || "p1";
     const wasP2ClassReady = !!net.classReady.p2;
+    const prevRestartReq = net.restartRequester;
+    net.restartRequester = (snap.restartRequester === "p1" || snap.restartRequester === "p2") ? snap.restartRequester : null;
+    if (net.restartRequester !== prevRestartReq) {
+      net.restartModalDismissed = false;
+    }
+    const incomingRestartSeq = Number(snap.restartSeq) || 0;
+    const isFreshMutualRestart = incomingRestartSeq > net.lastAppliedRestartSeq;
+    if (isFreshMutualRestart) {
+      net.lastAppliedRestartSeq = incomingRestartSeq;
+    }
     if (snap.classReady) {
       net.classReady = { p1: !!snap.classReady.p1, p2: !!snap.classReady.p2 };
     }
@@ -15808,10 +15883,196 @@
     }
     syncUI();
     net.suppressBroadcast = false;
-    // If Host reset/started a Rematch and cleared Guest's class lock, re-prompt Guest to choose a class
-    if (wasP2ClassReady && !net.classReady.p2 && !net.namePromptOpen && !net.classPromptOpen) {
+    // If both players agreed to a mutual restart (or Host reset/rematched), close overlays & re-prompt Guest to choose a class!
+    if (isFreshMutualRestart) {
+      if (isCardModalOpen()) closeCardModal();
+      if (net.modalOpen) closeMpModal();
+      if (net.chatOpen) closeChatModal();
+      if (reactOverlayEl) { reactOverlayEl.classList.remove("open"); reactOverlayEl.setAttribute("aria-hidden", "true"); }
+      if (!net.namePromptOpen) openClassModal(null);
+    } else if (wasP2ClassReady && !net.classReady.p2 && !net.namePromptOpen && !net.classPromptOpen) {
       openClassModal(null);
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Mutual Online Match Restart (Request / Agree / Decline / Cancel)
+  // ---------------------------------------------------------------------------
+  function executeMutualOnlineRestart() {
+    if (!isHost()) return;
+    net.restartRequester = null;
+    net.restartModalDismissed = false;
+    net.restartSeq = (net.restartSeq || 0) + 1;
+    net.matchStarted = false;
+    net.classReady = { p1: false, p2: false };
+    net.playerClasses = { p1: null, p2: null };
+    if (isCardModalOpen()) closeCardModal();
+    if (state.statsEditorUnitId) closeStatsModal();
+    if (net.modalOpen) closeMpModal();
+    if (net.chatOpen) closeChatModal();
+    if (state.pendingAttack) closeReactionOverlay();
+    exitAdminBoardModes();
+    resetBattlefield();
+    pushLog("[Online] Both players agreed to restart! Battlefield reset — choose your classes!");
+    pushSystemChat("Match restarted by mutual agreement! Both players, choose your classes.");
+    syncRestartModal();
+    openClassModal(null);
+    broadcastNetState(true);
+  }
+
+  function handleHostRestartMessage(fromSide, decision) {
+    if (!isHost()) return;
+    const senderName = (state.units[fromSide] && state.units[fromSide].name) || (fromSide === "p1" ? "Player 1" : "Player 2");
+    if (decision === "request") {
+      if (net.restartRequester && net.restartRequester !== fromSide) {
+        // Both sides requested simultaneously -> mutual agreement!
+        executeMutualOnlineRestart();
+        return;
+      }
+      if (net.restartRequester === fromSide) return;
+      net.restartRequester = fromSide;
+      net.restartModalDismissed = false;
+      pushLog(`[Online] ${senderName} requested a match restart (waiting for opponent to agree).`);
+      pushSystemChat(`${senderName} requested a match restart.`);
+      syncUI();
+      broadcastNetState(true);
+      return;
+    }
+    if (decision === "accept") {
+      if (net.restartRequester && net.restartRequester !== fromSide) {
+        executeMutualOnlineRestart();
+      }
+      return;
+    }
+    if (decision === "decline") {
+      if (net.restartRequester && net.restartRequester !== fromSide) {
+        net.restartRequester = null;
+        net.restartModalDismissed = false;
+        pushLog(`[Online] ${senderName} declined the restart request — battle continues!`);
+        pushSystemChat(`${senderName} declined the restart request.`);
+        syncUI();
+        broadcastNetState(true);
+      }
+      return;
+    }
+    if (decision === "cancel") {
+      if (net.restartRequester === fromSide) {
+        net.restartRequester = null;
+        net.restartModalDismissed = false;
+        pushLog(`[Online] ${senderName} cancelled the restart request.`);
+        pushSystemChat(`${senderName} cancelled the restart request.`);
+        syncUI();
+        broadcastNetState(true);
+      }
+    }
+  }
+
+  function requestMatchRestart() {
+    if (!isOnlineConnected()) return;
+    net.restartModalDismissed = false;
+    if (net.modalOpen) closeMpModal();
+    if (isHost()) {
+      handleHostRestartMessage("p1", "request");
+    } else if (isGuest() && net.conn && net.conn.open) {
+      net.restartRequester = "p2";
+      try { net.conn.send({ type: "RESTART_CTRL", decision: "request" }); } catch (_) {}
+      syncUI();
+    }
+  }
+
+  function respondToRestart(decision) {
+    if (!isOnlineConnected()) return;
+    if (isHost()) {
+      handleHostRestartMessage("p1", decision);
+    } else if (isGuest() && net.conn && net.conn.open) {
+      if (decision === "decline" || decision === "cancel") {
+        net.restartRequester = null;
+        net.restartModalDismissed = false;
+      }
+      try { net.conn.send({ type: "RESTART_CTRL", decision }); } catch (_) {}
+      syncUI();
+    }
+  }
+
+  function syncRestartModal() {
+    if (!restartOverlayEl) return;
+    const mySide = net.localSide || "p1";
+    const req = net.restartRequester;
+    const shouldShow = Boolean(isOnlineConnected() && req && !net.restartModalDismissed && !net.namePromptOpen);
+    if (!shouldShow) {
+      restartOverlayEl.classList.remove("open");
+      restartOverlayEl.setAttribute("aria-hidden", "true");
+      return;
+    }
+
+    const isMine = req === mySide;
+    const oppSide = opponentIdOf(mySide);
+    const oppName = (state.units[oppSide] && state.units[oppSide].name) || (oppSide === "p1" ? "Player 1" : "Player 2");
+    const titleEl = document.getElementById("restart-modal-title");
+    const subEl = document.getElementById("restart-modal-sub");
+    const bodyEl = document.getElementById("restart-modal-body");
+    if (!bodyEl) return;
+    bodyEl.innerHTML = "";
+
+    const box = document.createElement("div");
+    box.className = "restart-prompt-box";
+    if (isMine) {
+      if (titleEl) titleEl.textContent = "Restart Requested";
+      if (subEl) subEl.textContent = `Waiting for ${oppName} to respond…`;
+      box.innerHTML = `
+        <div class="restart-prompt-headline">Waiting for ${oppName} to agree…</div>
+        <div class="restart-prompt-desc">Once both players agree, the battlefield will reset to the beginning and you will both re-choose your classes.</div>
+      `;
+      const row = document.createElement("div");
+      row.className = "mp-row";
+      const hideBtn = document.createElement("button");
+      hideBtn.type = "button";
+      hideBtn.className = "mp-btn";
+      hideBtn.style.flex = "1";
+      hideBtn.textContent = "Hide (Keep Waiting)";
+      hideBtn.addEventListener("click", () => {
+        net.restartModalDismissed = true;
+        syncRestartModal();
+      });
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.id = "btn-restart-cancel";
+      cancelBtn.className = "mp-btn danger";
+      cancelBtn.textContent = "Cancel Request";
+      cancelBtn.addEventListener("click", () => respondToRestart("cancel"));
+      row.appendChild(hideBtn);
+      row.appendChild(cancelBtn);
+      box.appendChild(row);
+    } else {
+      if (titleEl) titleEl.textContent = "Restart Requested!";
+      if (subEl) subEl.textContent = `${oppName} wants to start a fresh battle`;
+      box.innerHTML = `
+        <div class="restart-prompt-headline">${oppName} requested a match restart!</div>
+        <div class="restart-prompt-desc">If you agree, the battlefield will reset to the beginning and both players will re-choose their classes.</div>
+      `;
+      const row = document.createElement("div");
+      row.className = "mp-row";
+      const agreeBtn = document.createElement("button");
+      agreeBtn.type = "button";
+      agreeBtn.id = "btn-restart-agree";
+      agreeBtn.className = "mp-btn primary";
+      agreeBtn.style.flex = "1";
+      agreeBtn.textContent = "✓ Agree & Restart";
+      agreeBtn.addEventListener("click", () => respondToRestart("accept"));
+      const declineBtn = document.createElement("button");
+      declineBtn.type = "button";
+      declineBtn.id = "btn-restart-decline";
+      declineBtn.className = "mp-btn danger";
+      declineBtn.textContent = "✕ Decline";
+      declineBtn.addEventListener("click", () => respondToRestart("decline"));
+      row.appendChild(agreeBtn);
+      row.appendChild(declineBtn);
+      box.appendChild(row);
+    }
+
+    bodyEl.appendChild(box);
+    restartOverlayEl.classList.add("open");
+    restartOverlayEl.setAttribute("aria-hidden", "false");
   }
 
   function sendGuestAction(action, payload) {
@@ -16383,6 +16644,10 @@
     net.classPendingId = null;
     net.classReady = { p1: false, p2: false };
     net.playerClasses = { p1: null, p2: null };
+    net.restartRequester = null;
+    net.restartSeq = 0;
+    net.lastAppliedRestartSeq = 0;
+    net.restartModalDismissed = false;
     net.playerNames = { p1: "Player 1", p2: "Player 2" };
     state.selectedClasses = { p1: "memory", p2: "memory" };
     state.units.p1.name = "Player 1";
@@ -16394,6 +16659,7 @@
     if (chatOverlayEl) { chatOverlayEl.classList.remove("open"); chatOverlayEl.setAttribute("aria-hidden", "true"); }
     if (nameOverlayEl) { nameOverlayEl.classList.remove("open"); nameOverlayEl.setAttribute("aria-hidden", "true"); }
     if (classOverlayEl) { classOverlayEl.classList.remove("open"); classOverlayEl.setAttribute("aria-hidden", "true"); }
+    if (restartOverlayEl) { restartOverlayEl.classList.remove("open"); restartOverlayEl.setAttribute("aria-hidden", "true"); }
     pushLog("[Online] Returned to Local Hot-Seat mode.");
     refreshReachable();
     syncUI();
@@ -16430,6 +16696,10 @@
     net.classPendingId = null;
     net.classReady = { p1: false, p2: false };
     net.playerClasses = { p1: null, p2: null };
+    net.restartRequester = null;
+    net.restartSeq = 0;
+    net.lastAppliedRestartSeq = 0;
+    net.restartModalDismissed = false;
     net.playerNames = { p1: sanitizePlayerName(net.savedMyName, "Player 1"), p2: "Player 2" };
     net.lastSentSig = "";
 
@@ -16467,6 +16737,7 @@
       conn.on("data", (data) => {
         if (!data) return;
         if (data.type === "ACTION") handleGuestAction(data);
+        else if (data.type === "RESTART_CTRL") handleHostRestartMessage("p2", data.decision);
         else if (data.type === "CHAT" && data.msg) receiveChatMessage(data.msg);
         else if (data.type === "SET_NAME") {
           const clean = sanitizePlayerName(data.name, "Player 2");
@@ -16497,6 +16768,8 @@
         if (isHost()) {
           net.conn = null;
           net.status = "waiting";
+          net.restartRequester = null;
+          net.restartModalDismissed = false;
           pushLog("[Online] Player 2 disconnected. Room is still open for reconnect.");
           refreshReachable();
           syncUI();
@@ -16542,6 +16815,10 @@
     net.classPendingId = null;
     net.classReady = { p1: false, p2: false };
     net.playerClasses = { p1: null, p2: null };
+    net.restartRequester = null;
+    net.restartSeq = 0;
+    net.lastAppliedRestartSeq = 0;
+    net.restartModalDismissed = false;
     net.playerNames = { p1: "Player 1", p2: sanitizePlayerName(net.savedMyName, "Player 2") };
     net.lastSentSig = "";
     exitAdminBoardModes();
@@ -16833,6 +17110,19 @@
       backBtn.style.flex = "1";
       backBtn.textContent = "Back to Battlefield";
       backBtn.addEventListener("click", closeMpModal);
+      if (isOnlineConnected()) {
+        const restartBtn = document.createElement("button");
+        restartBtn.type = "button";
+        restartBtn.className = "mp-btn info";
+        restartBtn.textContent = net.restartRequester === "p2" ? "✓ Agree Restart" : net.restartRequester === "p1" ? "Waiting…" : "↺ Request Restart";
+        restartBtn.addEventListener("click", () => {
+          closeMpModal();
+          if (net.restartRequester === "p2") respondToRestart("accept");
+          else if (net.restartRequester === "p1") { net.restartModalDismissed = false; syncRestartModal(); }
+          else requestMatchRestart();
+        });
+        actionsRow.appendChild(restartBtn);
+      }
       const leaveBtn = document.createElement("button");
       leaveBtn.type = "button";
       leaveBtn.className = "mp-btn danger";
@@ -16914,6 +17204,19 @@
       backBtn.textContent = "Back to Battlefield";
       backBtn.addEventListener("click", closeMpModal);
       gRow.appendChild(backBtn);
+      if (isOnlineConnected()) {
+        const gRestartBtn = document.createElement("button");
+        gRestartBtn.type = "button";
+        gRestartBtn.className = "mp-btn info";
+        gRestartBtn.textContent = net.restartRequester === "p1" ? "✓ Agree Restart" : net.restartRequester === "p2" ? "Waiting…" : "↺ Request Restart";
+        gRestartBtn.addEventListener("click", () => {
+          closeMpModal();
+          if (net.restartRequester === "p1") respondToRestart("accept");
+          else if (net.restartRequester === "p2") { net.restartModalDismissed = false; syncRestartModal(); }
+          else requestMatchRestart();
+        });
+        gRow.appendChild(gRestartBtn);
+      }
     }
     const leaveBtn = document.createElement("button");
     leaveBtn.type = "button";
