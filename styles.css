@@ -4714,6 +4714,10 @@ body {
   transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
+.net-restart-btn.hidden {
+  display: none;
+}
+
 .net-restart-btn:hover {
   background: rgba(245, 158, 11, 0.28);
   border-color: #fbbf24;

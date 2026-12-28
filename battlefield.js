@@ -1484,7 +1484,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v100";
+  const BUILD_VERSION = "v101";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
@@ -1551,7 +1551,10 @@
     if (state.statsEditorUnitId) closeStatsModal();
   }
 
-  const tileAt = (row, col) => state.grid[row][col];
+  const tileAt = (row, col) => {
+    const r = state.grid && state.grid[row];
+    return (r && r[col]) ? r[col] : "concrete";
+  };
   const opponentIdOf = (id) => (id === "p1" ? "p2" : "p1");
   const areSharingSpace = () =>
     state.units.p1.row === state.units.p2.row && state.units.p1.col === state.units.p2.col;
@@ -11752,6 +11755,7 @@
       return true;
     }
     GRID_SIZE = nextSize;
+    lastProj3D = null;
     getBoardFrameSprite(GRID_SIZE);
     const saved = loadPersistedBattlefield(GRID_SIZE);
     state.battlefieldName = state.battlefieldName || "The Battlefield";
@@ -11859,7 +11863,12 @@
     state.objectPusherTarget = null;
     state.objectPusherChoices = null;
     closeCardModal();
-    closeReactionOverlay();
+    state.pendingAttack = null;
+    net.lastRenderedClashId = 0;
+    if (reactOverlayEl) {
+      reactOverlayEl.classList.remove("open");
+      reactOverlayEl.setAttribute("aria-hidden", "true");
+    }
     closeStatsModal();
     hideEntityTooltip();
     hideCursorTooltip();
@@ -15743,6 +15752,10 @@
     const sizeChanged = incomingSize !== GRID_SIZE;
     if (sizeChanged) {
       GRID_SIZE = incomingSize;
+      lastProj3D = null;
+      state.hoveredTile = null;
+      state.touchPendingMove = null;
+      hideMobileSpacePopup(false);
       getBoardFrameSprite(GRID_SIZE);
     }
     state.battlefieldName = snap.battlefieldName || state.battlefieldName;
@@ -15877,6 +15890,7 @@
     refreshReachable();
     if (sizeChanged) {
       const focusUnit = state.units[state.activeSide] || state.units.p2;
+      state.inspectedTile = { row: focusUnit.row, col: focusUnit.col };
       centerCameraOnTile(focusUnit.row, focusUnit.col, true);
     } else {
       clampCamTarget();
