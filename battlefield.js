@@ -99,7 +99,7 @@
       id: "secure",
       name: "SECURE Deck",
       short: "SECURE",
-      summary: "Fortress STR deck featuring Vulcan Sledge (CRUSH), Vulcan Shell (HEAVY/SMART), and Siege Mode (ROOTED / Refreshing Barrier / +2px Range)."
+      summary: "Fortress STR deck featuring Vulcan Sledge (CRUSH), Vulcan Shell (HEAVY/SMART/CRATER), and Siege Mode (ROOTED / Refreshing Barrier / +2px Range)."
     },
     detect: {
       id: "detect",
@@ -299,7 +299,7 @@
       kind: "retrieval",
       isRetrieval: true,
       reactionKind: null,
-      flavor: "Sacrifice to return 2 cards from the Discard Pile to your Deck! Keep the pressure on!"
+      flavor: "Sacrifice to return 3 cards from the Discard Pile to your Deck! Keep the pressure on!"
     },
     emergency_recall: {
       id: "emergency_recall",
@@ -359,6 +359,7 @@
       heavyShot: true,            // Deflections get -2 PRB and do NOT return damage to the attacker!
       smartShot: true,            // Arcs over cover walls without requiring LOS
       ignoresExistingCover: true, // Hits targets behind existing structures (still blockable by reactionary Tile Stone)
+      crater: true,               // Can target empty non-Void spaces to destroy the tile into a Void Space!
       halfDamageBlock: true,      // Reduces incoming damage by half (rounded up)
       blockCopyKind: "shot_only", // Reaction discards & generates temporary Shot-Only copy in hand
       statKey: "tgh",
@@ -368,7 +369,7 @@
       baseDmg: 0,
       perStat: 20,
       minDmg: 30,
-      flavor: "An armored mortar shell that arcs over cover walls and doubles as a blast shield!"
+      flavor: "An armored mortar shell that arcs over cover, craters empty ground, and doubles as a blast shield!"
     },
     hawk_tracer: {
       id: "hawk_tracer",
@@ -1146,7 +1147,7 @@
   function cardTagsHtml(card, copyKind = null) {
     const clsKey = getCardClassKey(card);
     const classPill = `<span class="card-tag-pill tag-class-${clsKey}">${clsKey.toUpperCase()}</span>`;
-    if (copyKind === "shot_only") {
+    if (copyKind === "shot_only" && card.kind !== "shot") {
       return `
         <div class="card-tags-row">
           ${classPill}
@@ -1158,6 +1159,7 @@
       if (card.lungeHalf > 0) pills.push(`<span class="card-tag-pill tag-lunge">LUNGING</span>`);
       if (card.teleportAnywhere || card.teleportByMp || card.teleportRangeHalf) pills.push(`<span class="card-tag-pill tag-teleport">TELEPORT</span>`);
       if (card.aoe) pills.push(`<span class="card-tag-pill tag-aoe">AOE</span>`);
+      if (card.crater) pills.push(`<span class="card-tag-pill tag-crater">CRATER</span>`);
       if (card.throwable && copyKind !== "melee_only") pills.push(`<span class="card-tag-pill tag-throw">THROWABLE</span>`);
       if (card.homing) pills.push(`<span class="card-tag-pill tag-homing">HOMING</span>`);
       if (card.phasing) pills.push(`<span class="card-tag-pill tag-phasing">PHASING</span>`);
@@ -1175,6 +1177,7 @@
       const pills = [classPill, `<span class="card-tag-pill tag-shot">SHOT</span>`];
       if (card.heavyShot) pills.push(`<span class="card-tag-pill tag-heavy">HEAVY</span>`);
       if (card.smartShot) pills.push(`<span class="card-tag-pill tag-smart">SMART</span>`);
+      if (card.crater) pills.push(`<span class="card-tag-pill tag-crater">CRATER</span>`);
       if (card.homing) pills.push(`<span class="card-tag-pill tag-homing">HOMING</span>`);
       if (card.phasing) pills.push(`<span class="card-tag-pill tag-phasing">PHASING</span>`);
       if (card.reactionKind === "BLOCK" && copyKind !== "shot_only") pills.push(`<span class="card-tag-pill tag-block">BLOCK</span>`);
@@ -1201,7 +1204,7 @@
         <div class="card-tags-row">
           ${classPill}
           <span class="card-tag-pill tag-retrieval">RETRIEVAL</span>
-          <span class="card-tag-pill tag-disc-count" style="margin-left:0">DECK +2</span>
+          <span class="card-tag-pill tag-disc-count" style="margin-left:0">DECK +3</span>
         </div>`;
     }
     if (card.id === "emergency_recall") {
@@ -2674,6 +2677,42 @@
         }
       }
     });
+    return out;
+  }
+
+  // Determine what a tile becomes when hit by a CRATER attack (null = cannot be cratered, e.g. Void or Cloud)
+  function getCraterResultTile(tileType) {
+    if (tileType === "void" || tileType === "cloud") return null;
+    if (tileType === "concrete") return "cracked";
+    if (tileType === "metal") return "concrete";
+    if (tileType === "ice" || tileType === "thin_ice") return "ocean";
+    return "void";
+  }
+
+  // Enumerate all empty craterable tiles that a CRATER attack card can target!
+  function getCraterableEmptyTiles(user, card, copyKind = null) {
+    if (!user || !card || !card.crater) return [];
+    const isMeleeOnly = copyKind === "melee_only";
+    const isShotOnly = copyKind === "shot_only";
+    const asShot = isShotOnly || card.kind === "shot" || (card.kind === "melee" && !isMeleeOnly && Boolean(card.throwable));
+    const out = [];
+    for (let r = 0; r < GRID_SIZE; r++) {
+      for (let c = 0; c < GRID_SIZE; c++) {
+        if (!getCraterResultTile(tileAt(r, c))) continue;
+        if (state.units.p1.row === r && state.units.p1.col === c) continue;
+        if (!isPveMode() && state.units.p2.row === r && state.units.p2.col === c) continue;
+        if (state.objects.some((o) => o.row === r && o.col === c && (!isPhantasmObject(o) || o.hp > 0))) continue;
+        if (asShot) {
+          const bypassLos = Boolean(card.smartShot || card.ignoresExistingCover || card.phasing);
+          if (!bypassLos && !hasLineOfSight(user.row, user.col, r, c)) continue;
+          out.push({ row: r, col: c });
+        } else if (card.kind === "melee") {
+          const distHalf = calcGridDistHalf(user.row, user.col, r, c);
+          const maxRange = Math.max(2, (card.lungeHalf || 0) + getSiegeRangeBonusHalf(user));
+          if (distHalf <= maxRange) out.push({ row: r, col: c });
+        }
+      }
+    }
     return out;
   }
 
@@ -7747,11 +7786,11 @@
     }
     if (card.kind === "shot") {
       const target = state.units[opponentIdOf(unit.id)];
-      return getEnemyAttackInfo(unit, target, card).canHit || getAttackableObjectsForCard(unit, card).length > 0;
+      return getEnemyAttackInfo(unit, target, card).canHit || getAttackableObjectsForCard(unit, card).length > 0 || getCraterableEmptyTiles(unit, card).length > 0;
     }
     if (card.kind === "melee") {
       const target = state.units[opponentIdOf(unit.id)];
-      return getEnemyAttackInfo(unit, target, card).canHit || getAttackableObjectsForCard(unit, card).length > 0;
+      return getEnemyAttackInfo(unit, target, card).canHit || getAttackableObjectsForCard(unit, card).length > 0 || getCraterableEmptyTiles(unit, card).length > 0;
     }
     return false;
   }
@@ -8394,6 +8433,84 @@
     }
   }
 
+  function launchCraterTileAttack(cardId, src, row, col) {
+    if (state.busy || state.winnerId || state.pendingAttack || state.pushChoice || !isMyTurn()) return;
+    if (!areOnlineClassesReady()) return;
+    const activeUnit = state.units[state.activeSide];
+    if (src && src.kind === "command") {
+      if (!getUnitCommands(activeUnit).includes(src.commandId) || isCommandUsed(activeUnit, src.commandId)) return;
+    }
+    const card = BATTLE_CARDS[cardId];
+    if (!card || !card.crater) return;
+    const usedCopyKind = (src && src.kind === "hand" && activeUnit.hand[src.handIndex] !== undefined)
+      ? handCopyKind(activeUnit.hand[src.handIndex])
+      : null;
+    const validCrater = getCraterableEmptyTiles(activeUnit, card, usedCopyKind).some((t) => t.row === row && t.col === col);
+    if (!validCrater) return;
+
+    if (isGuest()) {
+      closeCardModal();
+      sendGuestAction("ATTACK_CRATER", { cardId, src, row, col });
+      return;
+    }
+
+    markMatchStarted();
+    breakTempBlockIfAny(activeUnit, "attacked");
+    consumeAttackCardSource(activeUnit, src);
+    state.hasAttackedThisTurn = true;
+    closeCardModal();
+
+    const isMeleeOnly = usedCopyKind === "melee_only";
+    const isShotOnly = usedCopyKind === "shot_only";
+    const asShot = isShotOnly || card.kind === "shot" || (card.kind === "melee" && !isMeleeOnly && Boolean(card.throwable));
+    const via = formatAttackSourcePrefix(src);
+    const vanishNote = usedCopyKind ? ` (${copyKindLabel(usedCopyKind)} copy vanished)` : "";
+    const prevTile = tileAt(row, col);
+    const prevLabel = (TILE_META[prevTile] && TILE_META[prevTile].label) || "tile";
+
+    if (asShot) {
+      const shotColor = card.id === "solar_arrow"
+        ? "#fde047"
+        : card.id === "solar_magnum"
+          ? "#fb923c"
+          : card.id === "vulcan_buster"
+            ? "#c084fc"
+            : card.id === "hawk_tracer"
+              ? "#38bdf8"
+              : card.id === "shadow_star"
+                ? "#f43f5e"
+                : "#67e8f9";
+      fireShotBeam(activeUnit, { row, col }, shotColor);
+    }
+
+    const nextTile = getCraterResultTile(prevTile) || "void";
+    const nextLabel = (TILE_META[nextTile] && TILE_META[nextTile].label) || "Void Space";
+    state.grid[row][col] = nextTile;
+    state.crumbleTimers.delete(tileKey(row, col));
+    const fxText = nextTile === "cracked"
+      ? "CRACKED!"
+      : nextTile === "ocean"
+        ? "SHATTERED!"
+        : nextTile === "concrete"
+          ? "DEGRADED!"
+          : "CRATERED!";
+    const fxType = nextTile === "ocean" ? "dodge" : nextTile === "void" ? "abyss" : "attack";
+    state.hitFx = { row, col, text: fxText, fxType, framesLeft: 48, maxFrames: 48 };
+    const verb = asShot ? "fired" : "slammed";
+    const resultVerb = nextTile === "cracked"
+      ? "cracked"
+      : nextTile === "ocean"
+        ? "shattered"
+        : nextTile === "concrete"
+          ? "stripped"
+          : "destroyed";
+    const article = /^[AEIOU]/i.test(nextLabel) ? "an" : "a";
+    pushLog(`${activeUnit.name} ${via}${verb} ${card.name} (CRATER) at ${coordLabel(row, col)}${vanishNote} — ${resultVerb} the ${prevLabel} into ${article} ${nextLabel}!`);
+    state.inspectedTile = { row, col };
+    refreshReachable();
+    syncUI();
+  }
+
   function promptOrLaunchAttackCard(cardId, src) {
     const activeUnit = state.units[state.activeSide];
     const targetUnit = state.units[opponentIdOf(state.activeSide)];
@@ -8404,9 +8521,10 @@
       : null;
     const enemyInfo = getEnemyAttackInfo(activeUnit, targetUnit, card, usedCopyKind);
     const objTargets = getAttackableObjectsForCard(activeUnit, card, usedCopyKind);
+    const craterTiles = card.crater ? getCraterableEmptyTiles(activeUnit, card, usedCopyKind) : [];
 
-    if (objTargets.length > 0) {
-      if (!enemyInfo.canHit && objTargets.length === 1) {
+    if (objTargets.length > 0 || craterTiles.length > 0) {
+      if (!enemyInfo.canHit && craterTiles.length === 0 && objTargets.length === 1) {
         const ot = objTargets[0];
         if (card.id === "solar_palm") {
           const canPush = ot.strike && ot.strike.canHit;
@@ -8418,20 +8536,28 @@
           return;
         }
       }
+      if (!enemyInfo.canHit && objTargets.length === 0 && craterTiles.length === 1) {
+        launchCraterTileAttack(cardId, src, craterTiles[0].row, craterTiles[0].col);
+        return;
+      }
       // Group valid targets by battlefield square so the player can click directly on highlighted tiles!
       const tiles = new Map();
       if (enemyInfo.canHit) {
         const ek = tileKey(targetUnit.row, targetUnit.col);
-        tiles.set(ek, { row: targetUnit.row, col: targetUnit.col, enemy: true, objs: [] });
+        tiles.set(ek, { row: targetUnit.row, col: targetUnit.col, enemy: true, objs: [], crater: false });
       }
       objTargets.forEach((ot) => {
         const ok = tileKey(ot.obj.row, ot.obj.col);
-        if (!tiles.has(ok)) tiles.set(ok, { row: ot.obj.row, col: ot.obj.col, enemy: false, objs: [] });
+        if (!tiles.has(ok)) tiles.set(ok, { row: ot.obj.row, col: ot.obj.col, enemy: false, objs: [], crater: false });
         tiles.get(ok).objs.push(ot);
+      });
+      craterTiles.forEach((ct) => {
+        const ck = tileKey(ct.row, ct.col);
+        if (!tiles.has(ck)) tiles.set(ck, { row: ct.row, col: ct.col, enemy: false, objs: [], crater: true });
       });
       if (tiles.size > 1) {
         closeCardModal();
-        state.attackTargetSelect = { cardId, src, usedCopyKind, enemyInfo, objTargets, tiles };
+        state.attackTargetSelect = { cardId, src, usedCopyKind, enemyInfo, objTargets, tiles, hasCrater: craterTiles.length > 0 };
         state.touchPendingMove = null;
         hideCursorTooltip();
         refreshReachable();
@@ -8490,6 +8616,10 @@
     }
     state.attackTargetSelect = null;
     const card = BATTLE_CARDS[sel.cardId];
+    if (entry.crater && !entry.enemy && entry.objs.length === 0) {
+      launchCraterTileAttack(sel.cardId, sel.src, entry.row, entry.col);
+      return;
+    }
     if (entry.enemy && entry.objs.length === 0) {
       if (sel.enemyInfo.pullOnly) {
         launchAttackCard(sel.cardId, sel.src, "pull");
@@ -8714,7 +8844,7 @@
     const src = state.retrievalSource;
     if (!src) return;
     const eligible = getEligibleReturnDiscardIndices(activeUnit);
-    const needed = Math.min(2, eligible.length);
+    const needed = Math.min(3, eligible.length);
     if (needed === 0 || state.returnSelectedIndices.length !== needed) return;
     if (isGuest()) {
       sendGuestAction("CARD_RETURN", { source: src, indices: [...state.returnSelectedIndices] });
@@ -8748,7 +8878,10 @@
       : src.mode === "quick_draw"
         ? (src.qdCommandId ? "Command: Quick Draw → Card Return" : "Quick Draw → Card Return")
         : "Card Return";
-    pushLog(`${activeUnit.name} used ${viaStr} to return ${returnedNames.join(" & ")} from Discard back into Deck!`);
+    const returnedList = returnedNames.length > 2
+      ? `${returnedNames.slice(0, -1).join(", ")} & ${returnedNames[returnedNames.length - 1]}`
+      : returnedNames.join(" & ");
+    pushLog(`${activeUnit.name} used ${viaStr} to return ${returnedList} from Discard back into Deck!`);
     refreshReachable();
     syncUI();
   }
@@ -11513,7 +11646,8 @@
     } else if (card.kind === "shot") {
       const enemyInfo = getEnemyAttackInfo(user, target, card, copyKind);
       const objTargets = getAttackableObjectsForCard(user, card, copyKind);
-      const anyTarget = enemyInfo.canHit || objTargets.length > 0;
+      const craterTiles = card.crater ? getCraterableEmptyTiles(user, card, copyKind) : [];
+      const anyTarget = enemyInfo.canHit || objTargets.length > 0 || craterTiles.length > 0;
       const dmg = calcCardDamage(card, user, true);
       const distHalf = calcGridDistHalf(user.row, user.col, target.row, target.col);
       const rangePen = getShotRangePenalty(card, user, target, true);
@@ -11529,9 +11663,13 @@
           ? "Reaction Only"
           : !anyTarget
             ? "Blocked by Tile Stone (LOS)"
-            : (!enemyInfo.canHit && objTargets.length > 0)
-              ? (objTargets.some((ot) => ot.isPhantasm) ? `▶ SHOOT PHANTASM${isCmd ? " (CMD)" : ""}` : `▶ SHOOT TILE STONE${isCmd ? " (CMD)" : ""}`)
-              : `▶ FIRE SHOT (${formatMp(distHalf)}px${penTag}${isCmd ? " · CMD" : ""})`;
+            : (!enemyInfo.canHit && objTargets.length === 0 && craterTiles.length > 0)
+              ? `▶ CRATER EMPTY SPACE${isCmd ? " (CMD)" : ""}`
+              : (!enemyInfo.canHit && objTargets.length > 0)
+                ? (objTargets.some((ot) => ot.isPhantasm) ? `▶ SHOOT PHANTASM${isCmd ? " (CMD)" : ""}` : `▶ SHOOT TILE STONE${isCmd ? " (CMD)" : ""}`)
+                : card.crater
+                  ? `▶ FIRE SHOT / CRATER (${formatMp(distHalf)}px${penTag}${isCmd ? " · CMD" : ""})`
+                  : `▶ FIRE SHOT (${formatMp(distHalf)}px${penTag}${isCmd ? " · CMD" : ""})`;
     } else if (card.kind === "object" && card.objectKind === "scout_drone") {
       const hasDrone = Boolean(getUnitScoutDrone(user.id));
       const canPlace = !hasDrone && getScoutDronePlacementTiles(user).length > 0;
@@ -11589,11 +11727,11 @@
           : "Deck Empty";
     } else if (card.id === "card_return") {
       const eligCount = getEligibleReturnDiscardIndices(user).length;
-      const retAmt = Math.min(2, eligCount);
+      const retAmt = Math.min(3, eligCount);
       cardCls = " card-retrieval" + usedCls;
       playable = !used && !isPractice && eligCount > 0;
       statCls = "retrieval";
-      statLine = "RETURN 2 CARDS";
+      statLine = "RETURN 3 CARDS";
       ctaColor = "#99f6e4";
       ctaLabel = used
         ? ctaUsed
@@ -11756,7 +11894,7 @@
       powerText = "PLAY FROM DECK";
       powerCls = "utility";
     } else if (card.id === "card_return") {
-      powerText = "RETURN 2 CARDS";
+      powerText = "RETURN 3 CARDS";
       powerCls = "retrieval";
     } else if (card.id === "emergency_recall") {
       powerText = "PLAY FROM DISCARD";
@@ -12462,7 +12600,7 @@
 
     if (state.modalMode === "card_return") {
       const eligible = getEligibleReturnDiscardIndices(user);
-      const needed = Math.min(2, eligible.length);
+      const needed = Math.min(3, eligible.length);
       const selCount = state.returnSelectedIndices.length;
 
       dlBanner.classList.remove("hidden");
@@ -12861,7 +12999,7 @@
             ${cardTagsHtml(card)}
             <div class="card-tags-row">${countPill}</div>
             <span class="card-name">${card.name}</span>
-            <span class="card-dmg-stat retrieval">RETURN 2 CARDS</span>
+            <span class="card-dmg-stat retrieval">RETURN 3 CARDS</span>
             <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta" style="color:#99f6e4">${eligCount > 0 ? "▶ PICK FROM DISCARD (QD)" : "No Eligible Discards"}</span>
           `;
@@ -14529,9 +14667,11 @@
           const tPulse = 0.65 + 0.35 * Math.sin(state.tick * 0.24);
           const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
           const ent = atkTargetTiles.get(k);
-          const isPullOnlyStone = !ent.enemy && state.attackTargetSelect.cardId === "solar_palm" && ent.objs.every((o) => !o.strike || !o.strike.canHit);
+          const isPullOnlyStone = !ent.enemy && !ent.crater && state.attackTargetSelect.cardId === "solar_palm" && ent.objs.every((o) => !o.strike || !o.strike.canHit);
           if (ent.enemy) {
             fillPoly3D(hPts, isHov ? "rgba(255, 78, 108, 0.5)" : `rgba(255, 78, 108, ${(0.26 * tPulse).toFixed(2)})`, isHov ? "#ffe070" : "#ff6b81", isHov ? 2.4 : 1.8);
+          } else if (ent.crater) {
+            fillPoly3D(hPts, isHov ? "rgba(245, 158, 11, 0.48)" : `rgba(245, 158, 11, ${(0.10 * tPulse).toFixed(2)})`, isHov ? "#fef08a" : "rgba(251, 191, 36, 0.48)", isHov ? 2.4 : 1.2);
           } else if (isPullOnlyStone) {
             fillPoly3D(hPts, isHov ? "rgba(217, 70, 239, 0.48)" : `rgba(217, 70, 239, ${(0.24 * tPulse).toFixed(2)})`, isHov ? "#fdf4ff" : "#e879f9", isHov ? 2.4 : 1.8);
           } else {
@@ -15963,11 +16103,14 @@
         const tcx = ORIGIN_X + ent.col * CELL + CELL / 2;
         const tcy = ORIGIN_Y + ent.row * CELL + CELL / 2;
         const isHov = state.hoveredTile && state.hoveredTile.row === ent.row && state.hoveredTile.col === ent.col;
-        const isPullOnlyStone = !ent.enemy && sel.cardId === "solar_palm" && ent.objs.every((o) => !o.strike || !o.strike.canHit);
+        const isPullOnlyStone = !ent.enemy && !ent.crater && sel.cardId === "solar_palm" && ent.objs.every((o) => !o.strike || !o.strike.canHit);
         drawOctagonPath(ctx, tcx, tcy, CELL / 2 - 1.6, OCT_CUT - 0.4);
         if (ent.enemy) {
           ctx.fillStyle = isHov ? "rgba(255, 78, 108, 0.48)" : `rgba(255, 78, 108, ${(0.24 * pulse).toFixed(2)})`;
           ctx.strokeStyle = isHov ? "#ffe070" : "#ff6b81";
+        } else if (ent.crater) {
+          ctx.fillStyle = isHov ? "rgba(245, 158, 11, 0.46)" : `rgba(245, 158, 11, ${(0.09 * pulse).toFixed(2)})`;
+          ctx.strokeStyle = isHov ? "#fef08a" : "rgba(251, 191, 36, 0.46)";
         } else if (isPullOnlyStone) {
           ctx.fillStyle = isHov ? "rgba(217, 70, 239, 0.46)" : `rgba(217, 70, 239, ${(0.22 * pulse).toFixed(2)})`;
           ctx.strokeStyle = isHov ? "#fdf4ff" : "#e879f9";
@@ -15976,14 +16119,14 @@
           ctx.strokeStyle = isHov ? "#fff7ed" : "#fb923c";
         }
         ctx.fill();
-        ctx.lineWidth = isHov ? 2.8 : 2.1;
+        ctx.lineWidth = isHov ? 2.8 : (ent.crater ? 1.3 : 2.1);
         ctx.stroke();
         if (isHov) {
           ctx.save();
           ctx.beginPath();
           ctx.moveTo(acx, acy);
           ctx.lineTo(tcx, tcy);
-          ctx.strokeStyle = ent.enemy ? "#ffe070" : isPullOnlyStone ? "#f5d0fe" : "#fed7aa";
+          ctx.strokeStyle = ent.enemy ? "#ffe070" : ent.crater ? "#fef08a" : isPullOnlyStone ? "#f5d0fe" : "#fed7aa";
           ctx.lineWidth = 2.6;
           ctx.setLineDash([4, 3]);
           ctx.stroke();
@@ -17001,7 +17144,9 @@
       const selCard = BATTLE_CARDS[state.attackTargetSelect.cardId];
       const palmHelp = selCard && selCard.id === "solar_palm"
         ? " (Red = Pull/Strike Enemy · Orange = Push Stone · Purple = Pull Stone)"
-        : "";
+        : state.attackTargetSelect.hasCrater
+          ? " (Red = Enemy · Orange = Object · Gold = Crater & Destroy Empty Tile)"
+          : "";
       hint.innerHTML = `<strong>${selCard ? selCard.name : "Attack"} — Select Target:</strong> Click any highlighted target on the battlefield${palmHelp}, or click elsewhere / <strong>Cancel Target</strong>.`;
     } else if (state.tileStonePlaceActive) {
       const onMetalNote = isOnTileType(activeUnit, "metal") ? " (+100 HP Reinforced bonus active!)" : " (Placing on a Reinforced Tile grants +100 HP!)";
@@ -18870,6 +19015,8 @@
         launchAttackCard(p.cardId, p.src, p.palmMode || "lunge");
       } else if (action === "ATTACK_OBJECT") {
         launchObjectAttackCard(p.cardId, p.src, p.objId, p.objMode || "attack");
+      } else if (action === "ATTACK_CRATER") {
+        launchCraterTileAttack(p.cardId, p.src, p.row, p.col);
       } else if (action === "PLACE_TILE_STONE") {
         state.tileStonePlaceActive = true;
         state.tileStonePlaceSrc = p.src || null;
