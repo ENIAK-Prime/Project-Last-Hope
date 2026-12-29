@@ -4863,3 +4863,15 @@ body {
   color: #e9d5ff;
   border-color: rgba(192, 132, 252, 0.68);
 }
+
+.card-tag-pill.tag-aoe {
+  background: rgba(234, 88, 12, 0.34);
+  color: #fed7aa;
+  border-color: #fb923c;
+}
+
+.card-tag-pill.style-feeble {
+  background: rgba(100, 116, 139, 0.28);
+  color: #cbd5e1;
+  border-color: rgba(148, 163, 184, 0.6);
+}

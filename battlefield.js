@@ -502,10 +502,10 @@
       reactionKind: null,
       flavor: "Toggle your Scout Drone between AIRBORNE (SHOT-only, tile-immune, full-map lock) and LOW HOVER (cover & tile effects, 3px lock)."
     },
-    evil_glare: {
-      id: "evil_glare",
-      name: "Evil Glare",
-      cardClass: "detect",
+    evil_gaze: {
+      id: "evil_gaze",
+      name: "Evil Gaze",
+      cardClass: "memory",
       kind: "shot",
       reactionKind: null,
       statKey: "tac",
@@ -513,81 +513,188 @@
       baseDmg: 50,
       perStat: 0,
       minDmg: 50,
-      flavor: "An unnerving psychic glare projected from a Ghost Wing's single giant eye."
+      flavor: "An unnerving psychic gaze projected from a Night Watcher's single giant eye."
     },
     feral_swipe: {
       id: "feral_swipe",
       name: "Feral Swipe",
-      cardClass: "breach",
+      cardClass: "memory",
       kind: "melee",
-      lungeHalf: 0,
-      teleportRangeHalf: 4,     // Teleports directly to target within 2px (like a shorter-ranged Shadow Scythe)
+      lungeHalf: 4,             // Can LUNGE (2px range)
       reactionKind: "COUNTER",
-      counterStyle: "RAPID",    // Easily countered by Guard-type melee (+2 PRB)
+      counterStyle: "FEEBLE",   // Inferior melee type: +1 for standard counters, +2 for CRUSH
       doubleHitChance: 1 / 3,   // 33% chance to strike again for free if it deals damage
       statKey: "mbl",
       statLabel: "MBL",
       baseDmg: 50,
       perStat: 0,
       minDmg: 50,
-      flavor: "A ragged, frantic slash from a lurching Lesser Husk."
+      flavor: "A sluggish, wild swipe from a shambling Lesser Husk."
     },
-    feral_scream: {
-      id: "feral_scream",
-      name: "Feral Scream",
+    black_needle: {
+      id: "black_needle",
+      name: "Black Needle",
       cardClass: "breach",
-      kind: "shot",
-      reactionKind: null,
-      phasing: true,            // Phases through barriers & structures to hit HP directly
-      ignoresExistingCover: true,
+      kind: "melee",
+      lungeHalf: 0,
+      teleportRangeHalf: 4,     // Teleports directly to target within 2px
+      phasing: true,            // PHASING: ignores barriers & structures
+      reactionKind: "COUNTER",
+      counterStyle: "RAPID",
+      statKey: "mbl",
+      statLabel: "MBL",
+      baseDmg: 50,
+      perStat: 0,
+      minDmg: 50,
+      flavor: "A sudden swarm-flash of dark needles that phases straight through defenses."
+    },
+    whip_strike: {
+      id: "whip_strike",
+      name: "Whip Strike",
+      cardClass: "detect",
+      kind: "melee",
+      lungeHalf: 4,             // Can LUNGE (2px range)
+      deflect: true,            // Can DEFLECT shots
+      reactionKind: "COUNTER",
+      counterStyle: "GUARD",
       statKey: "tac",
       statLabel: "TAC",
-      baseDmg: 25,
+      baseDmg: 50,
       perStat: 0,
-      minDmg: 25,
-      flavor: "A distorted shriek of phantasmal energy that passes straight through solid defenses."
+      minDmg: 50,
+      flavor: "A lightning-fast serpent snap skilled at batting aside projectiles."
+    },
+    claw_grapple: {
+      id: "claw_grapple",
+      name: "Claw Grapple",
+      cardClass: "secure",
+      kind: "melee",
+      lungeHalf: 4,             // Can LUNGE (2px range)
+      reactionKind: "COUNTER",
+      counterStyle: "CATCH",
+      statKey: "tgh",
+      statLabel: "STR",
+      baseDmg: 50,
+      perStat: 0,
+      minDmg: 50,
+      flavor: "A heavy clamping strike from a Rogue Guardian's oversized metallic pincer."
+    },
+    grav_eruption: {
+      id: "grav_eruption",
+      name: "Grav Eruption",
+      cardClass: "secure",
+      kind: "melee",
+      lungeHalf: 0,
+      aoe: true,                // AOE: can only be dodged by moving out of effect range or becoming intangible
+      aoeRangeHalf: 4,          // 2px blast & pull radius
+      canPull: true,
+      hasBarrier: true,
+      fixedBlock: 50,
+      reactionKind: "COUNTER",
+      counterStyle: "CRUSH",
+      statKey: "tgh",
+      statLabel: "STR",
+      baseDmg: 100,
+      perStat: 0,
+      minDmg: 100,
+      flavor: "Generates a 50 HP barrier, pulls foes within 2px, and erupts in a crushing gravity shockwave."
     }
   };
 
-  // PvE Phantasm Enemy Catalog (flat Rank-3 stats by default; details remain hidden from player!)
+  // PvE Phantasm Enemy Catalog (flat Rank-3 stats by default; only Name, HP & Lore shown on inspection!)
   const PHANTASM_CATALOG = {
-    ghost_wing: {
-      id: "ghost_wing",
-      name: "Ghost Wing",
+    night_watcher: {
+      id: "night_watcher",
+      name: "Night Watcher",
+      phantasmClass: "memory",
       hp: 120,
-      moveHalf: 3,               // Up to 1.5px per turn (1 cardinal or 1 diagonal)
-      prefMinHalf: 6,            // Preferred mid-range: 3.0px
-      prefMaxHalf: 8,            // Preferred mid-range: 4.0px
-      offRangeAttackChance: 0.25,// ~25% chance to fire before reaching 3-4px
-      attackCardId: "evil_glare",
-      airborne: false,           // Low-hovering (not a flier; melee & tile effects apply)
+      moveHalf: 3,               // 1.5px per turn
+      strategy: "hover",
+      prefMinHalf: 6,            // Preferred range: 3.0px
+      prefMaxHalf: 8,            // Preferred range: 4.0px
+      offRangeAttackChance: 1 / 3, // 33% chance to fire when not at preferred range
+      attackCardId: "evil_gaze",
+      defenseKind: "dodge",      // Attempts to dodge with 3 MBL
+      airborne: false,
       stats: { tgh: 3, mbl: 3, tac: 3 },
       description: "A creepy little fluttering fellow about the size of a dog. A shadowy bat-like creature with one giant eye where it's whole face should be. Yeugh!",
-      huntingAdvice: "They're pretty simple to take out. Just don't let them swarm you."
+      huntingAdvice: "They're pretty simple to take out, thankfully. You shouldn't have any issues."
     },
     lesser_husk: {
       id: "lesser_husk",
       name: "Lesser Husk",
-      hp: 120,
-      moveHalf: 3,               // Up to 1.5px per turn
-      beeline: true,             // Beelines directly at the nearest player
-      hazy: true,                // Hidden passive: +1 DODGE vs melee, +2 DODGE vs shot (bypassed by HOMING & counters)
-      hazyMeleeBonus: 1,
-      hazyShotBonus: 2,
+      phantasmClass: "memory",
+      hp: 180,
+      moveHalf: 3,               // 1.5px per turn (allows diagonal movement)
+      strategy: "chase",
       attackCardId: "feral_swipe",
-      swipeRangeHalf: 4,         // Teleports & swipes within 2px
-      secondaryCardId: "feral_scream",
-      secondaryMinRound: 5,      // After 5 rounds have passed, 33% chance to prefer Feral Scream
-      secondaryChance: 1 / 3,
+      lungeRangeHalf: 4,         // Can LUNGE (2px range)
+      defenseKind: "none",       // Never defends — always takes the hit!
       airborne: false,
       stats: { tgh: 3, mbl: 3, tac: 3 },
-      description: "The digital remnants of a now-defunct human consciousness. A virtual zombie...",
-      huntingAdvice: "Will rarely scream a bullet of phantasmal energy at you, but otherwise prefers to just charge at you. Should be easy enough to dispatch."
+      description: "The digital remnants of a now-defunct human consciousness. A virtual zombie. It might've been somebody that you used to know...",
+      huntingAdvice: "Thankfully, easily dispatched. Much like zombies in the TV shows and movies, they'll just try to slowly shamble towards you..."
+    },
+    stinger_swarm: {
+      id: "stinger_swarm",
+      name: "Stinger Swarm",
+      phantasmClass: "breach",
+      hp: 120,
+      moveHalf: 3,               // 1.5px per turn
+      strategy: "chase",
+      attackCardId: "black_needle",
+      teleportRangeHalf: 4,      // Can TELEPORT (2px range)
+      defenseKind: "dodge",      // Dodges with 3 MBL + Swarm (+2 vs MELEE; bypassed by HOMING & counters)
+      swarmMeleeDodgeBonus: 2,
+      airborne: false,
+      stats: { tgh: 3, mbl: 3, tac: 3 },
+      description: "It's a swarm of angry, shadowy bees!? I guess we never did get over that horrible buzzing sound...",
+      huntingAdvice: "Naturally, a cloud of very small individual targets can be a little tough to hit, but they all share a health pool."
+    },
+    black_racer: {
+      id: "black_racer",
+      name: "Black Racer",
+      phantasmClass: "detect",
+      hp: 180,
+      moveHalf: 3,               // 1.5px per turn
+      strategy: "chase",
+      attackCardId: "whip_strike",
+      lungeRangeHalf: 4,         // Can LUNGE (2px range)
+      defenseKind: "counter_deflect", // Counters MELEE (Whip Strike Guard 3 TAC) & Deflects SHOT (+2 Calculation!)
+      calcDeflectBonus: 2,
+      airborne: false,
+      stats: { tgh: 3, mbl: 3, tac: 3 },
+      description: "A black serpent with a sinister gaze. Snakes are one of mankind's oldest and deepest fears for a reason...",
+      huntingAdvice: "It's skilled at swatting away projectiles as it approaches. Let it get close and crush it with something heavy!"
+    },
+    rogue_guardian: {
+      id: "rogue_guardian",
+      name: "Rogue Guardian",
+      phantasmClass: "secure",
+      hp: 240,
+      moveHalf: 6,               // 3px per turn
+      strategy: "chase",
+      attackCardId: "claw_grapple",
+      secondaryCardId: "grav_eruption",
+      lungeRangeHalf: 4,         // Can LUNGE (2px range)
+      defenseKind: "grav_block", // When HP < 150, uses Grav Eruption as BLOCK (3 STR -> 50 HP barrier, erupts next turn!)
+      gravThresholdHp: 150,
+      gravBarrierHp: 50,
+      gravRangeHalf: 4,          // 2px pull & AOE blast radius
+      airborne: false,
+      stats: { tgh: 3, mbl: 3, tac: 3 },
+      description: "One of our Guardian programs turned against us, but how?!",
+      huntingAdvice: "Get away from it when it enters it's defensive mode! It's about to explode!"
     }
   };
 
+  function normalizePhantasmTypeId(id) {
+    if (id === "ghost_wing") return "night_watcher";
+    return PHANTASM_CATALOG[id] ? id : "night_watcher";
+  }
+
   function isPhantasmCatalogId(id) {
-    return Boolean(id && PHANTASM_CATALOG[id]);
+    return Boolean(id && (id === "ghost_wing" || PHANTASM_CATALOG[id]));
   }
 
   // Exact Probability (PRB) chart for 1d8 defender reaction rolls (-4 to +4)
@@ -619,6 +726,15 @@
 
   function counterStyleAdvantage(defStyle, atkStyle) {
     if (!defStyle) return 0;
+    // FEEBLE: inferior melee type — any standard counter gets +1, CRUSH gets +2 against it!
+    if (atkStyle === "FEEBLE") {
+      if (defStyle === "CRUSH") return 2;
+      if (defStyle === "FEEBLE") return 0;
+      return 1;
+    }
+    if (defStyle === "FEEBLE") {
+      return atkStyle === "CRUSH" ? -2 : -1;
+    }
     if (defStyle === "CRUSH") {
       return atkStyle === "CRUSH" ? 0 : 2;
     }
@@ -920,6 +1036,16 @@
     } else if (effKind === "DODGE" && effHoming) {
       prbMode = "auto_fail";
       prbReason = (huntedShot && !atkCard.homing) ? "HUNTED" : "HOMING";
+    } else if (effKind === "DODGE" && atkCard.aoe) {
+      // AOE attacks can ONLY be dodged by moving OUT of the AOE blast radius (or becoming intangible)!
+      const aoeHalf = atkCard.aoeRangeHalf || 4;
+      const canEscapeAoe = !defCard.stationaryDodge && getCardinalNeighbors(defender.row, defender.col).some((n) =>
+        calcGridDistHalf(attacker.row, attacker.col, n.row, n.col) > aoeHalf
+      );
+      if (!canEscapeAoe) {
+        prbMode = "auto_fail";
+        prbReason = "AOE";
+      }
     } else if (effKind === "BLOCK" && atkCard.phasing) {
       prbMode = "phasing_block";
       prbReason = "PHASING";
@@ -1030,7 +1156,8 @@
     if (card.kind === "melee") {
       const pills = [classPill, `<span class="card-tag-pill tag-melee">MELEE</span>`];
       if (card.lungeHalf > 0) pills.push(`<span class="card-tag-pill tag-lunge">LUNGING</span>`);
-      if (card.teleportAnywhere || card.teleportByMp) pills.push(`<span class="card-tag-pill tag-teleport">TELEPORT</span>`);
+      if (card.teleportAnywhere || card.teleportByMp || card.teleportRangeHalf) pills.push(`<span class="card-tag-pill tag-teleport">TELEPORT</span>`);
+      if (card.aoe) pills.push(`<span class="card-tag-pill tag-aoe">AOE</span>`);
       if (card.throwable && copyKind !== "melee_only") pills.push(`<span class="card-tag-pill tag-throw">THROWABLE</span>`);
       if (card.homing) pills.push(`<span class="card-tag-pill tag-homing">HOMING</span>`);
       if (card.phasing) pills.push(`<span class="card-tag-pill tag-phasing">PHASING</span>`);
@@ -1574,7 +1701,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v107";
+  const BUILD_VERSION = "v108";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
 
   function loadSavedPlayerName() {
@@ -1656,27 +1783,28 @@
   function makeDefaultPhantasms(size = GRID_SIZE) {
     if (size === 9) {
       return [
-        { typeId: "ghost_wing", row: 1, col: 8 },
-        { typeId: "ghost_wing", row: 3, col: 8 },
-        { typeId: "ghost_wing", row: 5, col: 8 },
-        { typeId: "ghost_wing", row: 7, col: 7 }
+        { typeId: "night_watcher", row: 1, col: 8 },
+        { typeId: "night_watcher", row: 3, col: 8 },
+        { typeId: "night_watcher", row: 5, col: 8 },
+        { typeId: "night_watcher", row: 7, col: 7 }
       ];
     }
     if (size === 7) {
       return [
-        { typeId: "ghost_wing", row: 1, col: 6 },
-        { typeId: "ghost_wing", row: 3, col: 6 },
-        { typeId: "ghost_wing", row: 5, col: 5 }
+        { typeId: "night_watcher", row: 1, col: 6 },
+        { typeId: "night_watcher", row: 3, col: 6 },
+        { typeId: "night_watcher", row: 5, col: 5 }
       ];
     }
     return [
-      { typeId: "ghost_wing", row: 1, col: 4 },
-      { typeId: "ghost_wing", row: 4, col: 3 }
+      { typeId: "night_watcher", row: 1, col: 4 },
+      { typeId: "night_watcher", row: 4, col: 3 }
     ];
   }
 
   function makePhantasmObj(typeId, row, col) {
-    const spec = PHANTASM_CATALOG[typeId] || PHANTASM_CATALOG.ghost_wing;
+    const normId = normalizePhantasmTypeId(typeId);
+    const spec = PHANTASM_CATALOG[normId] || PHANTASM_CATALOG.night_watcher;
     return {
       id: `obj_${++state.objSeq}`,
       kind: "phantasm",
@@ -1692,6 +1820,7 @@
       stats: { ...spec.stats },
       defenseBuff: 0,
       defenseBuffType: null,
+      gravCharging: false,
       mblPenalty: 0,
       mblPenaltySource: null,
       stunned: false,
@@ -4805,9 +4934,9 @@
     const deep = hexToRgb("#0a0a11");
     const shad = hexToRgb("#16131d");
     const backRidge = hexToRgb("#211824");
-    const redOut = hexToRgb("#781422");
-    const redSoft = hexToRgb("#500c16");
-    const redGlint = hexToRgb("#9c1c2e");
+    const redOut = hexToRgb("#cbd5e1");   // MEMORY silvery-white outline
+    const redSoft = hexToRgb("#94a3b8");
+    const redGlint = hexToRgb("#f8fafc");
     const eyeW = hexToRgb("#ffffff");
     const eyeRim = hexToRgb("#d8e2ef");
 
@@ -5018,7 +5147,7 @@
     const core = hexToRgb("#040407");
     const deep = hexToRgb("#0a0a11");
     const shad = hexToRgb("#16131d");
-    const redOut = hexToRgb("#781422");
+    const redOut = hexToRgb("#cbd5e1");   // MEMORY silvery-white outline
     const eyeW = hexToRgb("#ffffff");
     const eyeRim = hexToRgb("#d8e2ef");
     const c = makeCanvas(S, S);
@@ -5079,6 +5208,443 @@
     return c;
   }
 
+  // Stinger Swarm Phantasm (BREACH): Option-3 Jagged Needle-Cluster (8-frame 32x32 buzzing cloud of tiny black shadow-wasps, no eyes)
+  // variant: "front", "back" (darker rear buzz cloud), "clash" (dense aggressive swarm darting left toward opposing fighter)
+  function bakeStingerSwarmFrames(variant = "front") {
+    const S = 32;
+    const core = hexToRgb("#040407");
+    const deep = hexToRgb("#11131b");
+    const wing = hexToRgb("#4c556b");
+    const mist = hexToRgb("#1c202c");
+    const redTip = hexToRgb("#9f1b2f");
+
+    const blendPx = (d, x, y, col, a = 255) => {
+      x = Math.round(x); y = Math.round(y);
+      if (x < 0 || y < 0 || x >= S || y >= S) return;
+      const i = (y * S + x) * 4;
+      if (a < 255 && d[i + 3] > 0) {
+        const fa = a / 255;
+        d[i]     = Math.round(d[i] * (1 - fa) + col[0] * fa);
+        d[i + 1] = Math.round(d[i + 1] * (1 - fa) + col[1] * fa);
+        d[i + 2] = Math.round(d[i + 2] * (1 - fa) + col[2] * fa);
+        d[i + 3] = Math.min(255, Math.round(d[i + 3] + a * (1 - d[i + 3] / 255)));
+        return;
+      }
+      d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = a;
+    };
+
+    const bugs = Array.from({ length: 14 }, (_, i) => ({
+      a0: i * 2.39996,
+      rx: 2.4 + (i % 5) * 2.05,
+      ry: 1.9 + ((i * 3) % 5) * 1.45,
+      spd: (i % 2 ? 1 : -1) * (1 + (i % 3) * 0.5)
+    }));
+
+    return [0, 1, 2, 3, 4, 5, 6, 7].map((f) => {
+      const c = makeCanvas(S, S);
+      const ctx = c.getContext("2d");
+      const img = ctx.createImageData(S, S);
+      const d = img.data;
+      const t = (f / 8) * Math.PI * 2;
+      const cx = variant === "clash" ? 14.0 : 15.5;
+      const cy = 15.5;
+      const spread = variant === "clash" ? 0.84 : 1.05;
+
+      for (let y = 6; y < 26; y++) {
+        for (let x = 5; x < 27; x++) {
+          const dist = Math.hypot((x - cx) / (7.2 * spread), (y - cy) / (5.4 * spread));
+          if (dist < 1.0 && hash2D(x, y, f * 5 + 3) > 0.62) {
+            blendPx(d, x, y, mist, 80);
+          }
+        }
+      }
+
+      bugs.forEach((b, i) => {
+        const ang = b.a0 + t * b.spd;
+        const jx = (hash2D(i, f, 7) - 0.5) * 2.4;
+        const jy = (hash2D(f, i, 13) - 0.5) * 2.2;
+        const bx = cx + Math.cos(ang) * (b.rx * spread) + jx;
+        const by = cy + Math.sin(ang) * (b.ry * spread) + jy;
+        blendPx(d, bx, by, core, 255);
+        blendPx(d, bx + 1, by, core, 255);
+        blendPx(d, bx, by + 1, deep, 255);
+        const dir = variant === "back" ? 1 : -1;
+        blendPx(d, bx + dir, by + 1, (variant !== "back" && i % 3 === 0) ? redTip : core, 240);
+        blendPx(d, bx - dir * 2, by, deep, 220);
+        const wingUp = (f + i) % 2 === 0;
+        blendPx(d, bx + (wingUp ? 0 : 1), by - 1, wing, 195);
+      });
+
+      ctx.putImageData(img, 0, 0);
+      return c;
+    });
+  }
+
+  // Black Racer Phantasm (DETECT): Option-3 3/4 Arched Stalker (40x32)
+  // variant: "front" (still winding diagonal body, subtle sizing-up head bob), "back" (facing away, no eyes), "clash" (coiled tightly, leaning head back ready to strike!)
+  function bakeBlackRacerFrames(variant = "front") {
+    const W = 40, H = 32;
+    const core = hexToRgb("#040508");
+    const deep = hexToRgb("#0d111a");
+    const sheen = hexToRgb("#223044");
+    const blueRim = hexToRgb("#2e5175");
+    const eyeW = hexToRgb("#ffffff");
+    const eyeGold = hexToRgb("#fef08a");
+    const tongue = hexToRgb("#e11d48");
+
+    const putPx = (d, x, y, col, a = 255) => {
+      x = Math.round(x); y = Math.round(y);
+      if (x < 0 || y < 0 || x >= W || y >= H) return;
+      const i = (y * W + x) * 4;
+      d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = a;
+    };
+    const stampCap = (solid, dm, ax, ay, bx, by, rA, rB) => {
+      const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy || 0.0001;
+      const rMax = Math.max(rA, rB) + 2;
+      for (let y = Math.max(1, Math.floor(Math.min(ay, by) - rMax)); y <= Math.min(H - 2, Math.ceil(Math.max(ay, by) + rMax)); y++) {
+        for (let x = Math.max(1, Math.floor(Math.min(ax, bx) - rMax)); x <= Math.min(W - 2, Math.ceil(Math.max(ax, bx) + rMax)); x++) {
+          const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len2));
+          const dist = Math.hypot(x - (ax + dx * t), y - (ay + dy * t)) - (rA + (rB - rA) * t);
+          const idx = y * W + x;
+          if (dist < dm[idx]) dm[idx] = dist;
+          if (dist <= 0) solid[idx] = 1;
+        }
+      }
+    };
+
+    const count = variant === "clash" ? 6 : 8;
+    return Array.from({ length: count }, (_, f) => {
+      const c = makeCanvas(W, H);
+      const ctx = c.getContext("2d");
+      const img = ctx.createImageData(W, H);
+      const d = img.data;
+      const solid = new Uint8Array(W * H);
+      const dm = new Float32Array(W * H).fill(99);
+      const t = (f / count) * Math.PI * 2;
+
+      let hx = 11.5, hy = 10.2;
+      if (variant === "clash") {
+        // CLASH POSE: coiled tightly on the ground with neck arched & head leaned BACK ready to strike left at Player 1!
+        const tense = Math.sin(t) * 0.85;
+        const coilPts = [
+          { x: 14, y: 26, r: 2.3 }, { x: 22, y: 28, r: 2.3 }, { x: 30, y: 26, r: 2.1 },
+          { x: 31, y: 22, r: 2.0 }, { x: 24, y: 20, r: 2.1 }, { x: 16, y: 21, r: 2.2 },
+          { x: 14, y: 24, r: 2.1 }, { x: 22, y: 24.5, r: 2.0 }, { x: 27, y: 22, r: 1.9 },
+          { x: 27 + tense * 0.4, y: 16.5 + tense * 0.4, r: 2.0 },
+          { x: 24 + tense * 0.6, y: 10.8 + tense * 0.6, r: 2.1 },
+          { x: 18.5 + tense * 0.7, y: 9.2 + tense * 0.5, r: 2.2 }
+        ];
+        for (let i = 0; i < coilPts.length - 1; i++) {
+          stampCap(solid, dm, coilPts[i].x, coilPts[i].y, coilPts[i + 1].x, coilPts[i + 1].y, coilPts[i].r, coilPts[i + 1].r);
+        }
+        stampCap(solid, dm, 30, 26, 35, 24.5, 1.4, 0.7);
+        hx = 18.5 + tense * 0.7;
+        hy = 9.2 + tense * 0.5;
+        stampCap(solid, dm, hx - 3.6, hy + 0.6, hx + 1.4, hy - 0.6, 1.45, 2.55);
+      } else {
+        const headBobY = Math.sin(t) * 1.15;
+        const headSwayX = Math.sin(t * 0.5) * 0.6;
+        const bodyPts = [
+          { x: 11.5 + headSwayX, y: 10.2 + headBobY, r: 2.2 },
+          { x: 13.8 + headSwayX * 0.5, y: 14.0 + headBobY * 0.5, r: 2.1 },
+          { x: 13.2, y: 19.2, r: 2.35 },
+          { x: 17.5, y: 23.0, r: 2.45 },
+          { x: 23.8, y: 21.8, r: 2.25 },
+          { x: 27.6, y: 17.8, r: 1.95 },
+          { x: 32.0, y: 18.8, r: 1.45 },
+          { x: 35.6, y: 16.5, r: 0.90 }
+        ];
+        for (let i = 0; i < bodyPts.length - 1; i++) {
+          stampCap(solid, dm, bodyPts[i].x, bodyPts[i].y, bodyPts[i + 1].x, bodyPts[i + 1].y, bodyPts[i].r, bodyPts[i + 1].r);
+        }
+        hx = bodyPts[0].x;
+        hy = bodyPts[0].y;
+        stampCap(solid, dm, hx - 2.6, hy + 1.4, hx + 1.4, hy - 0.4, 1.55, 2.55);
+      }
+
+      for (let y = 1; y < H - 1; y++) {
+        for (let x = 1; x < W - 1; x++) {
+          const idx = y * W + x;
+          if (!solid[idx]) continue;
+          const dEdge = -dm[idx];
+          putPx(d, x, y, dEdge < 0.72 ? sheen : dEdge < 1.45 ? deep : core, 255);
+        }
+      }
+      for (let y = 1; y < H - 1; y++) {
+        for (let x = 1; x < W - 1; x++) {
+          const idx = y * W + x;
+          if (solid[idx]) continue;
+          if (solid[idx - 1] || solid[idx + 1] || solid[idx - W] || solid[idx + W]) {
+            putPx(d, x, y, variant === "clash" ? blueRim : sheen, 130);
+          }
+        }
+      }
+
+      if (variant !== "back") {
+        putPx(d, hx - 2.0, hy - 0.1, eyeGold, 245);
+        putPx(d, hx - 0.2, hy + 0.4, eyeW, 255);
+        putPx(d, hx + 0.7, hy + 0.2, eyeGold, 245);
+        if ((variant === "front" && f === 3) || (variant === "clash" && (f === 2 || f === 3))) {
+          putPx(d, hx - 4.2, hy + 1.6, tongue, 240);
+          putPx(d, hx - 5.4, hy + 1.2, tongue, 220);
+          putPx(d, hx - 5.2, hy + 2.4, tongue, 220);
+        }
+      }
+
+      ctx.putImageData(img, 0, 0);
+      return c;
+    });
+  }
+
+  // Black Racer 2D Grid forward-facing viper head icon (28x28)
+  function bakeBlackRacerHeadIcon() {
+    const S = 28;
+    const core = hexToRgb("#040508");
+    const deep = hexToRgb("#0d111a");
+    const sheen = hexToRgb("#2e5175");
+    const eyeW = hexToRgb("#ffffff");
+    const eyeGold = hexToRgb("#fef08a");
+    const c = makeCanvas(S, S);
+    const ctx = c.getContext("2d");
+    const img = ctx.createImageData(S, S);
+    const d = img.data;
+    const solid = new Uint8Array(S * S);
+    const putPx = (x, y, col, a = 255) => {
+      x = Math.round(x); y = Math.round(y);
+      if (x < 0 || y < 0 || x >= S || y >= S) return;
+      const i = (y * S + x) * 4;
+      d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = a;
+    };
+    for (let y = 5; y <= 23; y++) {
+      let hw = 0;
+      if (y <= 13) hw = Math.round(2.5 + (y - 5) * 0.78);
+      else if (y <= 20) hw = Math.round(8.8 - (y - 13) * 0.85);
+      else hw = 3;
+      for (let x = 14 - hw; x <= 13 + hw; x++) {
+        if (x > 1 && x < S - 2) solid[y * S + x] = 1;
+      }
+    }
+    for (let y = 1; y < S - 1; y++) {
+      for (let x = 1; x < S - 1; x++) {
+        const idx = y * S + x;
+        if (solid[idx]) {
+          const edge = !(solid[idx - 1] && solid[idx + 1] && solid[idx - S] && solid[idx + S]);
+          putPx(x, y, edge ? deep : core, 255);
+        } else if (solid[idx - 1] || solid[idx + 1] || solid[idx - S] || solid[idx + S]) {
+          putPx(x, y, sheen, 180);
+        }
+      }
+    }
+    putPx(8, 12, eyeGold); putPx(9, 13, eyeW); putPx(10, 13, eyeGold);
+    putPx(19, 12, eyeGold); putPx(18, 13, eyeW); putPx(17, 13, eyeGold);
+    ctx.putImageData(img, 0, 0);
+    return c;
+  }
+
+  // Rogue Guardian Phantasm (SECURE): Option-2 3/4 Fiddler-Aegis Futuristic Metallic Crab (48x38)
+  // variant: "front" (3/4 chrome fiddler crab), "back" (3/4 rear carapace & legs, no eyes), "clash" (BOTH claws raised high above its head in threatening posture!)
+  function bakeRogueGuardianFrames(variant = "front", friendly = false) {
+    const W = 48, H = 38;
+    const P = {
+      out: hexToRgb("#090d14"),
+      joint: hexToRgb("#242e3e"),
+      mDeep: hexToRgb("#475569"),
+      mDark: hexToRgb("#64748b"),
+      mMid: hexToRgb("#94a3b8"),
+      mLight: hexToRgb("#cbd5e1"),
+      mSpec: hexToRgb("#eef2f6"),
+      white: hexToRgb("#ffffff"),
+      ledDeep: hexToRgb(friendly ? "#0284c7" : "#9333ea"),
+      ledMid: hexToRgb(friendly ? "#38bdf8" : "#f43f5e"),
+      ledHi: hexToRgb(friendly ? "#bae6fd" : "#fda4af")
+    };
+    const putPx = (d, x, y, col, a = 255) => {
+      x = Math.round(x); y = Math.round(y);
+      if (x < 0 || y < 0 || x >= W || y >= H) return;
+      const i = (y * W + x) * 4;
+      d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = a;
+    };
+    const drawTaper = (d, x0, y0, x1, y1, r0, r1, col, hiCol = null) => {
+      const steps = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) * 2 + 2;
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const cx = x0 + (x1 - x0) * t, cy = y0 + (y1 - y0) * t;
+        const r = r0 + (r1 - r0) * t;
+        for (let dy = -Math.ceil(r); dy <= Math.ceil(r); dy++) {
+          for (let dx = -Math.ceil(r); dx <= Math.ceil(r); dx++) {
+            if (Math.hypot(dx, dy) <= r) {
+              putPx(d, cx + dx, cy + dy, (hiCol && dy < -r * 0.2) ? hiCol : col);
+            }
+          }
+        }
+      }
+    };
+    const drawLeg = (d, sx, sy, kx, ky, fx, fy, isFar) => {
+      drawTaper(d, sx, sy, kx, ky, 1.35, 1.0, isFar ? P.mDeep : P.mDark, isFar ? P.mDark : P.mLight);
+      drawTaper(d, kx, ky, fx, fy, 1.0, 0.45, isFar ? P.joint : P.mDeep, isFar ? null : P.mMid);
+      putPx(d, kx, ky, P.joint);
+      putPx(d, kx, ky - 1, isFar ? P.mMid : P.mSpec);
+    };
+    const drawClaw = (d, shX, shY, elX, elY, wristX, wristY, dirX, dirY, sc, openAmt, isFar) => {
+      const baseC = isFar ? P.mDark : P.mMid;
+      const litC = isFar ? P.mMid : P.mLight;
+      const specC = isFar ? P.mLight : P.mSpec;
+      drawTaper(d, shX, shY, elX, elY, 1.15 * sc, 1.35 * sc, P.joint, baseC);
+      drawTaper(d, elX, elY, wristX, wristY, 1.35 * sc, 2.0 * sc, baseC, litC);
+      putPx(d, elX, elY, P.ledDeep);
+      const palmX = wristX + dirX * 2.2 * sc, palmY = wristY + dirY * 2.2 * sc;
+      drawTaper(d, wristX, wristY, palmX, palmY, 2.0 * sc, 2.2 * sc, litC, specC);
+      const px = -dirY, py = dirX;
+      const spread = (2.7 + openAmt * 1.1) * sc;
+      const u1x = palmX + dirX * 2.6 * sc + px * spread;
+      const u1y = palmY + dirY * 2.6 * sc + py * spread;
+      const u2x = palmX + dirX * 6.0 * sc + px * (spread * 0.35);
+      const u2y = palmY + dirY * 6.0 * sc + py * (spread * 0.35);
+      drawTaper(d, palmX + px * 0.9 * sc, palmY + py * 0.9 * sc, u1x, u1y, 1.45 * sc, 1.1 * sc, litC, specC);
+      drawTaper(d, u1x, u1y, u2x, u2y, 1.1 * sc, 0.45 * sc, specC, P.white);
+      const l1x = palmX + dirX * 2.3 * sc - px * (spread * 0.85);
+      const l1y = palmY + dirY * 2.3 * sc - py * (spread * 0.85);
+      const l2x = palmX + dirX * 5.2 * sc - px * (spread * 0.25);
+      const l2y = palmY + dirY * 5.2 * sc - py * (spread * 0.25);
+      drawTaper(d, palmX - px * 0.8 * sc, palmY - py * 0.8 * sc, l1x, l1y, 1.25 * sc, 0.95 * sc, P.mDark, litC);
+      drawTaper(d, l1x, l1y, l2x, l2y, 0.95 * sc, 0.45 * sc, litC, null);
+      putPx(d, palmX + dirX * 0.8 * sc, palmY + dirY * 0.8 * sc, P.ledMid);
+      putPx(d, wristX, wristY, P.ledHi);
+    };
+
+    return [0, 1, 2, 3].map((f) => {
+      const c = makeCanvas(W, H);
+      const ctx = c.getContext("2d");
+      const img = ctx.createImageData(W, H);
+      const d = img.data;
+      const bob = (f === 1 || f === 2) ? 1 : 0;
+      const step = f === 0 ? -1.0 : f === 2 ? 1.0 : 0;
+      const openAmt = f === 2 ? 1.0 : f === 3 ? 0.4 : 0.0;
+
+      if (variant === "clash") {
+        // CLASH POSE: threatening crab stance with BOTH claws (including the huge fiddler claw!) raised HIGH ABOVE ITS HEAD!
+        drawLeg(d, 19, 25 + bob, 13, 21 + bob, 9,  32 + step * 0.6, true);
+        drawLeg(d, 23, 24 + bob, 18, 20 + bob, 14, 33 - step * 0.6, true);
+        drawClaw(d, 18, 21 + bob, 13, 15 + bob, 11, 11 + bob, -0.45, -0.89, 0.72, 0.9 + openAmt * 0.4, true);
+
+        const cx = 26, cy = 23 + bob;
+        for (let y = 16 + bob; y <= 29 + bob; y++) {
+          for (let x = 16; x <= 37; x++) {
+            const dx = (x - cx) / 10.2, dy = (y - cy) / 5.8;
+            if (Math.hypot(dx, dy) > 1.0) continue;
+            const sh = dx * 0.35 + dy * 0.88;
+            let col = sh < -0.5 ? P.white : sh < -0.1 ? P.mSpec : sh < 0.35 ? P.mLight : sh < 0.68 ? P.mMid : P.mDark;
+            if (dy > 0.2 && dy < 0.38 && dx > -0.6 && dx < 0.8) col = P.joint;
+            if (dx > 0.1 && dx < 0.72 && Math.abs(dy + 0.05) < 0.14) col = P.ledMid;
+            putPx(d, x, y, col);
+          }
+        }
+        drawTaper(d, 19, 19 + bob, 17, 15 + bob, 0.65, 0.65, P.mDark);
+        putPx(d, 16, 14 + bob, P.ledMid); putPx(d, 17, 14 + bob, P.white);
+        drawTaper(d, 23, 19 + bob, 22, 15 + bob, 0.65, 0.65, P.mDark);
+        putPx(d, 21, 14 + bob, P.ledHi); putPx(d, 22, 14 + bob, P.white);
+
+        drawLeg(d, 28, 26 + bob, 33, 24 + bob, 32, 34 + step * 0.5, false);
+        drawLeg(d, 32, 24 + bob, 38, 22 + bob, 40, 33 - step * 0.5, false);
+        drawLeg(d, 34, 22 + bob, 41, 19 + bob, 44, 30 + step * 0.5, false);
+
+        drawClaw(d, 25, 22 + bob, 26, 16 + bob, 23, 11 + bob, -0.55, -0.83, 1.38, 0.9 + openAmt * 0.4, false);
+        putPx(d, 22, 10 + bob, P.white);
+        putPx(d, 21, 10 + bob, P.ledHi);
+      } else {
+        drawLeg(d, 19, 21 + bob, 13, 15 + bob, 8,  26 + step, true);
+        drawLeg(d, 23, 18 + bob, 18, 12 + bob, 13, 23 - step, true);
+        drawClaw(d, 17, 19 + bob, 14, 15 + bob, 12, 15 + bob, -0.85, -0.5, 0.62, openAmt * 0.5, true);
+
+        const cx = 27, cy = 19 + bob;
+        for (let y = 12 + bob; y <= 25 + bob; y++) {
+          for (let x = 16; x <= 38; x++) {
+            const dx = (x - cx) / 10.5, dy = (y - cy) / 5.8;
+            if (Math.hypot(dx, dy) > 1.0) continue;
+            const sh = dx * 0.35 + dy * 0.88;
+            let col = sh < -0.5 ? P.white : sh < -0.1 ? P.mSpec : sh < 0.35 ? P.mLight : sh < 0.68 ? P.mMid : P.mDark;
+            if (dy > 0.2 && dy < 0.38 && dx > -0.6 && dx < 0.8) col = P.joint;
+            if (dx > 0.1 && dx < 0.72 && Math.abs(dy + 0.05) < 0.14) col = P.ledMid;
+            if (variant === "back" && Math.abs(dx - 0.1) < 0.12 && dy > -0.6 && dy < 0.5) col = P.joint;
+            putPx(d, x, y, col);
+          }
+        }
+        if (variant !== "back") {
+          drawTaper(d, 19, 15 + bob, 17, 11 + bob, 0.65, 0.65, P.mDark);
+          putPx(d, 16, 10 + bob, P.ledMid); putPx(d, 17, 10 + bob, P.white);
+          drawTaper(d, 23, 15 + bob, 22, 11 + bob, 0.65, 0.65, P.mDark);
+          putPx(d, 21, 10 + bob, P.ledHi); putPx(d, 22, 10 + bob, P.white);
+        }
+        drawLeg(d, 29, 23 + bob, 34, 21 + bob, 33, 32 + step, false);
+        drawLeg(d, 33, 21 + bob, 39, 18 + bob, 41, 31 - step, false);
+        drawLeg(d, 35, 19 + bob, 42, 15 + bob, 45, 27 + step, false);
+        drawClaw(d, 24, 23 + bob, 21, 27 + bob, 17, 26 + bob, -0.95, -0.22, 1.48, openAmt, false);
+        putPx(d, 16, 25 + bob, P.white);
+        putPx(d, 15, 25 + bob, P.ledHi);
+        putPx(d, 14, 25 + bob, P.ledMid);
+      }
+
+      const solid = new Uint8Array(W * H);
+      for (let i = 0; i < W * H; i++) if (d[i * 4 + 3] > 200) solid[i] = 1;
+      for (let y = 1; y < H - 1; y++) {
+        for (let x = 1; x < W - 1; x++) {
+          const idx = y * W + x;
+          if (solid[idx]) continue;
+          if (solid[idx - 1] || solid[idx + 1] || solid[idx - W] || solid[idx + W]) putPx(d, x, y, P.out);
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+      return c;
+    });
+  }
+
+  // Rogue Guardian 2D Grid forward-facing metallic crab head/carapace icon (28x28)
+  function bakeRogueGuardianHeadIcon() {
+    const S = 28;
+    const out = hexToRgb("#090d14");
+    const joint = hexToRgb("#242e3e");
+    const mDark = hexToRgb("#64748b");
+    const mMid = hexToRgb("#94a3b8");
+    const mLight = hexToRgb("#cbd5e1");
+    const mSpec = hexToRgb("#f1f5f9");
+    const ledMid = hexToRgb("#f43f5e");
+    const ledHi = hexToRgb("#fda4af");
+    const white = hexToRgb("#ffffff");
+    const c = makeCanvas(S, S);
+    const ctx = c.getContext("2d");
+    const img = ctx.createImageData(S, S);
+    const d = img.data;
+    const putPx = (x, y, col, a = 255) => {
+      x = Math.round(x); y = Math.round(y);
+      if (x < 0 || y < 0 || x >= S || y >= S) return;
+      const i = (y * S + x) * 4;
+      d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = a;
+    };
+    for (let y = 10; y <= 23; y++) {
+      for (let x = 4; x <= 23; x++) {
+        const r = Math.hypot((x - 13.5) / 9.2, (y - 16.5) / 6.2);
+        if (r > 1.0) continue;
+        let col = y <= 13 ? mSpec : y <= 17 ? mLight : y <= 20 ? mMid : mDark;
+        if (y === 18 && x >= 7 && x <= 20) col = joint;
+        putPx(x, y, col);
+      }
+    }
+    putPx(9, 10, joint); putPx(8, 9, mDark); putPx(8, 8, ledMid); putPx(9, 8, white);
+    putPx(18, 10, joint); putPx(19, 9, mDark); putPx(19, 8, ledHi); putPx(18, 8, white);
+    for (let x = 10; x <= 17; x++) putPx(x, 15, (x === 13 || x === 14) ? white : ledMid);
+    const solid = new Uint8Array(S * S);
+    for (let i = 0; i < S * S; i++) if (d[i * 4 + 3] > 200) solid[i] = 1;
+    for (let y = 1; y < S - 1; y++) {
+      for (let x = 1; x < S - 1; x++) {
+        const idx = y * S + x;
+        if (solid[idx]) continue;
+        if (solid[idx - 1] || solid[idx + 1] || solid[idx - S] || solid[idx + S]) putPx(x, y, out);
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    return c;
+  }
+
   const ZERO_IDX = { lava: 0, coal: 0, circuit: 0, magnet: 0, ocean: 0, mist: 0, fan: 0, dark: 0, cloud: 0, sand: 0, earth: 0 };
 
   const sprites = {
@@ -5094,6 +5660,17 @@
     lesserHuskBackFrames: bakeLesserHuskFrames("back"),
     lesserHuskClashFrames: bakeLesserHuskFrames("clash"),
     lesserHuskHead: bakeLesserHuskHeadIcon(),
+    stingerSwarmFrames: bakeStingerSwarmFrames("front"),
+    stingerSwarmBackFrames: bakeStingerSwarmFrames("back"),
+    stingerSwarmClashFrames: bakeStingerSwarmFrames("clash"),
+    blackRacerFrames: bakeBlackRacerFrames("front"),
+    blackRacerBackFrames: bakeBlackRacerFrames("back"),
+    blackRacerClashFrames: bakeBlackRacerFrames("clash"),
+    blackRacerHead: bakeBlackRacerHeadIcon(),
+    rogueGuardianFrames: bakeRogueGuardianFrames("front"),
+    rogueGuardianBackFrames: bakeRogueGuardianFrames("back"),
+    rogueGuardianClashFrames: bakeRogueGuardianFrames("clash"),
+    rogueGuardianHead: bakeRogueGuardianHeadIcon(),
     cracked: bakeCrackedTile(false),
     crackedCrumbling: bakeCrackedTile(true),
     voidTile: bakeVoidTile(),
@@ -5753,24 +6330,55 @@
   }
 
   // ---------------------------------------------------------------------------
-  // PvE Phantasm AI Turn Engine (Ghost Wing & future Phantasms)
+  // PvE Phantasm AI Turn Engine (Night Watcher, Lesser Husk, Stinger Swarm, Black Racer, Rogue Guardian)
   // ---------------------------------------------------------------------------
   function getPhantasmMoveCandidates(ph, maxMoveHalf) {
-    const out = [{ row: ph.row, col: ph.col, costHalf: 0, path: [{ row: ph.row, col: ph.col }] }];
-    for (let i = 0; i < DIRS.length; i++) {
-      const [dr, dc, cost] = DIRS[i];
-      if (cost > maxMoveHalf) continue;
-      const nr = ph.row + dr, nc = ph.col + dc;
-      if (nr < 0 || nr >= GRID_SIZE || nc < 0 || nc >= GRID_SIZE) continue;
-      if (isMassiveAt(nr, nc, ph.id)) continue;
-      out.push({ row: nr, col: nc, costHalf: cost, path: [{ row: ph.row, col: ph.col }, { row: nr, col: nc }] });
+    // Multi-step Dijkstra up to maxMoveHalf (supports 1.5px Phantasms AND 3px Rogue Guardian around obstacles!)
+    const bestCost = new Map();
+    const bestNode = new Map();
+    const startKey = tileKey(ph.row, ph.col);
+    const startNode = { row: ph.row, col: ph.col, costHalf: 0, path: [{ row: ph.row, col: ph.col }] };
+    bestCost.set(startKey, 0);
+    bestNode.set(startKey, startNode);
+    const queue = [startNode];
+
+    while (queue.length > 0) {
+      queue.sort((a, b) => a.costHalf - b.costHalf);
+      const cur = queue.shift();
+      if (cur.costHalf > bestCost.get(tileKey(cur.row, cur.col))) continue;
+      for (let i = 0; i < DIRS.length; i++) {
+        const [dr, dc, stepCost] = DIRS[i];
+        const ncHalf = cur.costHalf + stepCost;
+        if (ncHalf > maxMoveHalf) continue;
+        const nr = cur.row + dr, nc = cur.col + dc;
+        if (nr < 0 || nr >= GRID_SIZE || nc < 0 || nc >= GRID_SIZE) continue;
+        if (isMassiveAt(nr, nc, ph.id)) continue;
+        const k = tileKey(nr, nc);
+        const prev = bestCost.get(k);
+        if (prev === undefined || ncHalf < prev) {
+          bestCost.set(k, ncHalf);
+          const node = { row: nr, col: nc, costHalf: ncHalf, path: [...cur.path, { row: nr, col: nc }] };
+          bestNode.set(k, node);
+          queue.push(node);
+        }
+      }
     }
-    return out;
+    return Array.from(bestNode.values());
   }
 
-  function pickGhostWingMove(ph) {
+  function findPhantasmLungePath(ph, target, maxHalf = 4) {
+    if (!ph || !target) return null;
+    if (ph.row === target.row && ph.col === target.col) {
+      return { costHalf: 0, path: [{ row: ph.row, col: ph.col }] };
+    }
+    if (!hasLineOfSight(ph.row, ph.col, target.row, target.col, ph.id)) return null;
+    const cands = getPhantasmMoveCandidates(ph, maxHalf);
+    return cands.find((c) => c.row === target.row && c.col === target.col) || null;
+  }
+
+  function pickNightWatcherMove(ph) {
     const p1 = state.units.p1;
-    const spec = PHANTASM_CATALOG[ph.phantasmType] || PHANTASM_CATALOG.ghost_wing;
+    const spec = PHANTASM_CATALOG[ph.phantasmType] || PHANTASM_CATALOG.night_watcher;
     const others = getLivingPhantasms().filter((o) => o.id !== ph.id);
     const cands = getPhantasmMoveCandidates(ph, spec.moveHalf || 3);
     let best = cands[0];
@@ -5812,12 +6420,11 @@
     return best;
   }
 
-  function pickLesserHuskMove(ph) {
+  function pickChasePhantasmMove(ph) {
     const p1 = state.units.p1;
     const spec = PHANTASM_CATALOG[ph.phantasmType] || PHANTASM_CATALOG.lesser_husk;
     const others = getLivingPhantasms().filter((o) => o.id !== ph.id);
     const cands = getPhantasmMoveCandidates(ph, spec.moveHalf || 3);
-    // If already on Player 1's space, stay put and swipe!
     if (ph.row === p1.row && ph.col === p1.col) return cands[0];
 
     let best = cands[0];
@@ -5825,11 +6432,10 @@
     cands.forEach((c) => {
       const distHalf = calcGridDistHalf(c.row, c.col, p1.row, p1.col);
       const euclid = Math.hypot(c.row - p1.row, c.col - p1.col);
-      // Strong beeline toward the nearest player
-      let score = 100 - distHalf * 18 - euclid * 4;
+      let score = 120 - distHalf * 18 - euclid * 4;
       if (others.some((o) => o.row === c.row && o.col === c.col)) score -= 28;
       const t = tileAt(c.row, c.col);
-      if (t === "void") score -= 80;
+      if (t === "void") score -= 85;
       else if (t === "lava") score -= 42;
       else if (t === "ocean" || t === "ice") score -= 6;
       score += (Math.random() - 0.5) * 0.4;
@@ -5909,67 +6515,154 @@
 
   function actSinglePhantasm(ph) {
     const p1 = state.units.p1;
-    const spec = PHANTASM_CATALOG[ph.phantasmType] || PHANTASM_CATALOG.ghost_wing;
+    const spec = PHANTASM_CATALOG[ph.phantasmType] || PHANTASM_CATALOG.night_watcher;
 
-    // Lesser Husk AI: beeline up to 1.5px -> after 5 rounds, 33% chance to prefer Feral Scream (25 DMG PHASING SHOT); otherwise Feral Swipe (50 DMG RAPID MELEE, teleports within 2px, 33% free follow-up on hit!)
-    if (ph.phantasmType === "lesser_husk") {
-      const tryHuskAttack = () => {
-        if (state.winnerId || !objectById(ph.id) || ph.hp <= 0) {
-          scheduleTimeout(stepNextPhantasmAI, 120);
-          return;
-        }
-        const distHalf = calcGridDistHalf(ph.row, ph.col, p1.row, p1.col);
-        const minRound = spec.secondaryMinRound || 5;
-        const screamChance = spec.secondaryChance || (1 / 3);
-        if (state.roundCount >= minRound && Math.random() < screamChance) {
-          const screamId = spec.secondaryCardId || "feral_scream";
-          const screamCard = BATTLE_CARDS[screamId];
-          state.busy = false;
-          state.pveAiPaused = true;
-          fireShotBeam(ph, p1, "#ef4444");
-          pushLog(`${ph.name} (${coordLabel(ph.row, ph.col)}) shrieked ${screamCard.name} (PHASING SHOT, ${formatMp(distHalf)}px) at ${p1.name}!`);
-          openReactionPrompt(ph.id, "p1", screamId, { isShot: true });
-          return;
-        }
-        if (distHalf <= (spec.swipeRangeHalf || 4)) {
-          const swipeId = spec.attackCardId || "feral_swipe";
-          const swipeCard = BATTLE_CARDS[swipeId];
-          const fromLbl = coordLabel(ph.row, ph.col);
-          const toLbl = coordLabel(p1.row, p1.col);
-          const teleportedFrom = distHalf > 0 ? { row: ph.row, col: ph.col } : null;
-          if (teleportedFrom) {
-            ph.row = p1.row;
-            ph.col = p1.col;
-            syncDroneHuntLocks();
-            pushLog(`${ph.name} warped through shadow ${fromLbl} → ${toLbl} and unleashed ${swipeCard.name} (RAPID MELEE) at ${p1.name}!`);
-          } else {
-            pushLog(`${ph.name} (${toLbl}) unleashed ${swipeCard.name} (RAPID MELEE) at ${p1.name}!`);
-          }
-          state.busy = false;
-          state.pveAiPaused = true;
-          openReactionPrompt(ph.id, "p1", swipeId, { isShot: false, isTeleport: !!teleportedFrom, teleportedFrom });
-          return;
-        }
-        scheduleTimeout(stepNextPhantasmAI, 240);
-      };
-
-      const move = pickLesserHuskMove(ph);
-      if (move && (move.row !== ph.row || move.col !== ph.col)) {
+    // Post-eruption movement step for Rogue Guardian (erupted first while stationary, now moves up to 3px without attacking again!)
+    if (ph.pendingPostEruptMove) {
+      ph.pendingPostEruptMove = false;
+      const moveAfter = pickChasePhantasmMove(ph);
+      if (moveAfter && (moveAfter.row !== ph.row || moveAfter.col !== ph.col)) {
         const fromLbl = coordLabel(ph.row, ph.col);
-        const toLbl = coordLabel(move.row, move.col);
-        animateObjectAlongPath(ph.id, move.path, 0.14, () => {
-          triggerCrumbleAt(move.row, move.col);
+        const toLbl = coordLabel(moveAfter.row, moveAfter.col);
+        animateObjectAlongPath(ph.id, moveAfter.path, 0.16, () => {
+          triggerCrumbleAt(moveAfter.row, moveAfter.col);
           syncDroneHuntLocks();
-          pushLog(`${ph.name} lurched ${fromLbl} → ${toLbl}.`);
+          pushLog(`${ph.name} scuttled ${fromLbl} → ${toLbl} after erupting.`);
           state.busy = true;
-          scheduleTimeout(tryHuskAttack, 240);
+          scheduleTimeout(stepNextPhantasmAI, 220);
         });
       } else {
-        scheduleTimeout(tryHuskAttack, 200);
+        scheduleTimeout(stepNextPhantasmAI, 200);
       }
       return;
     }
 
+    // Rogue Guardian: if Grav Eruption defensive mode was triggered, ERUPT FIRST while stationary (pulls <= 2px, 100 DMG CRUSH AOE), then move afterward!
+    if (ph.phantasmType === "rogue_guardian" && ph.gravCharging) {
+      ph.gravCharging = false;
+      const gravId = spec.secondaryCardId || "grav_eruption";
+      const gravCard = BATTLE_CARDS[gravId];
+      const rangeHalf = spec.gravRangeHalf || 4;
+      const distHalf = calcGridDistHalf(ph.row, ph.col, p1.row, p1.col);
+      const fromLbl = coordLabel(ph.row, ph.col);
+
+      if (distHalf <= rangeHalf) {
+        // Queue post-eruption 3px move right after the player resolves the Grav Eruption reaction!
+        ph.pendingPostEruptMove = true;
+        if (Array.isArray(state.pveAiQueue)) state.pveAiQueue.unshift(ph.id);
+        const triggerPrompt = (pulledFrom) => {
+          state.busy = false;
+          state.pveAiPaused = true;
+          state.hitFx = { row: ph.row, col: ph.col, text: "GRAV ERUPTION!", fxType: "attack", framesLeft: 48, maxFrames: 48 };
+          pushLog(`${ph.name} (${fromLbl}) unleashed ${gravCard.name} (100 DMG CRUSH AOE)!`);
+          openReactionPrompt(ph.id, "p1", gravId, { isShot: false, pulledFrom });
+        };
+        if (distHalf > 0 && !isEntityRooted(p1)) {
+          const pulledFrom = { row: p1.row, col: p1.col };
+          const p1FromLbl = coordLabel(p1.row, p1.col);
+          pushLog(`${ph.name}'s ${gravCard.name} pulled ${p1.name} ${p1FromLbl} → ${fromLbl}!`);
+          animateUnitAlongPath("p1", [{ row: p1.row, col: p1.col }, { row: ph.row, col: ph.col }], 0.2, () => {
+            syncDroneHuntLocks();
+            triggerPrompt(pulledFrom);
+          });
+        } else {
+          triggerPrompt(null);
+        }
+        return;
+      }
+
+      // Player escaped > 2px away — Grav Eruption misses harmlessly, then Guardian moves!
+      state.hitFx = { row: ph.row, col: ph.col, text: "ERUPTION WHIFFED!", fxType: "block", framesLeft: 48, maxFrames: 48 };
+      pushLog(`${ph.name} (${fromLbl}) unleashed ${gravCard.name}, but ${p1.name} escaped outside its 2px AOE!`);
+      ph.pendingPostEruptMove = true;
+      if (Array.isArray(state.pveAiQueue)) state.pveAiQueue.unshift(ph.id);
+      scheduleTimeout(stepNextPhantasmAI, 320);
+      return;
+    }
+
+    // Chase-strategy Phantasms (Lesser Husk, Stinger Swarm, Black Racer, Rogue Guardian)
+    if (spec.strategy === "chase") {
+      const tryChaseAttack = () => {
+        if (state.winnerId || !objectById(ph.id) || ph.hp <= 0) {
+          scheduleTimeout(stepNextPhantasmAI, 120);
+          return;
+        }
+        const atkCardId = spec.attackCardId;
+        const atkCard = BATTLE_CARDS[atkCardId];
+        const distHalf = calcGridDistHalf(ph.row, ph.col, p1.row, p1.col);
+
+        // Teleport melee (Stinger Swarm: Black Needle within 2px, PHASING)
+        if (spec.teleportRangeHalf) {
+          if (distHalf <= spec.teleportRangeHalf) {
+            const fromLbl = coordLabel(ph.row, ph.col);
+            const toLbl = coordLabel(p1.row, p1.col);
+            const teleportedFrom = distHalf > 0 ? { row: ph.row, col: ph.col } : null;
+            if (teleportedFrom) {
+              ph.row = p1.row;
+              ph.col = p1.col;
+              syncDroneHuntLocks();
+              pushLog(`${ph.name} darted through shadow ${fromLbl} → ${toLbl} and struck with ${atkCard.name} (${atkCard.counterStyle} PHASING MELEE)!`);
+            } else {
+              pushLog(`${ph.name} (${toLbl}) struck with ${atkCard.name} (${atkCard.counterStyle} PHASING MELEE)!`);
+            }
+            state.busy = false;
+            state.pveAiPaused = true;
+            openReactionPrompt(ph.id, "p1", atkCardId, { isShot: false, isTeleport: !!teleportedFrom, teleportedFrom });
+            return;
+          }
+          scheduleTimeout(stepNextPhantasmAI, 220);
+          return;
+        }
+
+        // Lunge / Melee (Lesser Husk Feral Swipe, Black Racer Whip Strike, Rogue Guardian Claw Grapple — 2px lunge!)
+        const lungeInfo = findPhantasmLungePath(ph, p1, spec.lungeRangeHalf || 4);
+        if (lungeInfo) {
+          const fromLbl = coordLabel(ph.row, ph.col);
+          const toLbl = coordLabel(p1.row, p1.col);
+          const isLunge = lungeInfo.costHalf > 0 && lungeInfo.path.length >= 2;
+          const lungedFrom = isLunge ? { row: ph.row, col: ph.col } : null;
+          if (isLunge) {
+            animateObjectAlongPath(ph.id, lungeInfo.path, 0.22, () => {
+              triggerCrumbleAt(p1.row, p1.col);
+              syncDroneHuntLocks();
+              pushLog(`${ph.name} lunged ${fromLbl} → ${toLbl} with ${atkCard.name} (${atkCard.counterStyle} MELEE) at ${p1.name}!`);
+              state.busy = false;
+              state.pveAiPaused = true;
+              openReactionPrompt(ph.id, "p1", atkCardId, { isShot: false, isLunge: true, lungedFrom, lungePath: lungeInfo.path });
+            });
+          } else {
+            pushLog(`${ph.name} (${toLbl}) struck ${p1.name} with ${atkCard.name} (${atkCard.counterStyle} MELEE)!`);
+            state.busy = false;
+            state.pveAiPaused = true;
+            openReactionPrompt(ph.id, "p1", atkCardId, { isShot: false });
+          }
+          return;
+        }
+        scheduleTimeout(stepNextPhantasmAI, 220);
+      };
+
+      const move = pickChasePhantasmMove(ph);
+      if (move && (move.row !== ph.row || move.col !== ph.col)) {
+        const fromLbl = coordLabel(ph.row, ph.col);
+        const toLbl = coordLabel(move.row, move.col);
+        const moveVerb = ph.phantasmType === "stinger_swarm" ? "buzzed"
+          : ph.phantasmType === "black_racer" ? "slithered"
+          : ph.phantasmType === "rogue_guardian" ? "scuttled"
+          : "shambled";
+        animateObjectAlongPath(ph.id, move.path, 0.15, () => {
+          triggerCrumbleAt(move.row, move.col);
+          syncDroneHuntLocks();
+          pushLog(`${ph.name} ${moveVerb} ${fromLbl} → ${toLbl}.`);
+          state.busy = true;
+          scheduleTimeout(tryChaseAttack, 220);
+        });
+      } else {
+        scheduleTimeout(tryChaseAttack, 200);
+      }
+      return;
+    }
+
+    // Hover/Ranged strategy (Night Watcher: prefers 3-4px range, 33% off-range Evil Gaze SHOT)
     const tryAttack = () => {
       if (state.winnerId || !objectById(ph.id) || ph.hp <= 0) {
         scheduleTimeout(stepNextPhantasmAI, 120);
@@ -5978,9 +6671,9 @@
       const distHalf = calcGridDistHalf(ph.row, ph.col, p1.row, p1.col);
       const inPrefRange = distHalf >= spec.prefMinHalf && distHalf <= spec.prefMaxHalf;
       const losOk = hasLineOfSight(ph.row, ph.col, p1.row, p1.col, ph.id);
-      const wantsAttack = losOk && (inPrefRange || Math.random() < (spec.offRangeAttackChance || 0.25));
+      const wantsAttack = losOk && (inPrefRange || Math.random() < (spec.offRangeAttackChance || (1 / 3)));
       if (wantsAttack) {
-        const atkCardId = spec.attackCardId || "evil_glare";
+        const atkCardId = spec.attackCardId || "evil_gaze";
         const atkCard = BATTLE_CARDS[atkCardId];
         state.busy = false;
         state.pveAiPaused = true;
@@ -5992,7 +6685,7 @@
       scheduleTimeout(stepNextPhantasmAI, 240);
     };
 
-    const move = pickGhostWingMove(ph);
+    const move = pickNightWatcherMove(ph);
     if (move && (move.row !== ph.row || move.col !== ph.col)) {
       const fromLbl = coordLabel(ph.row, ph.col);
       const toLbl = coordLabel(move.row, move.col);
@@ -6115,13 +6808,13 @@
       if (!Array.isArray(state.basePhantasms) || state.basePhantasms.length === 0) {
         state.basePhantasms = makeDefaultPhantasms(GRID_SIZE);
       }
-      if (state.spawnEditUnitId === "p2") state.spawnEditUnitId = "ghost_wing";
+      if (state.spawnEditUnitId === "p2") state.spawnEditUnitId = "night_watcher";
     } else {
       if (isPhantasmCatalogId(state.spawnEditUnitId)) state.spawnEditUnitId = "p2";
     }
     resetBattlefield();
     if (state.gameMode === "pve") {
-      pushLog(`[PvE Mode] Battle against Phantasms started! Click any Ghost Wing to inspect it.`);
+      pushLog(`[PvE Mode] Battle against Phantasms started! Click any Phantasm to inspect it.`);
     } else {
       pushLog(`[Local Mode] Switched back to Local PvP.`);
     }
@@ -7196,48 +7889,155 @@
 
       const finishPhantasmHit = () => {
         const lbl = coordLabel(obj.row, obj.col);
-        const phSpec = PHANTASM_CATALOG[obj.phantasmType] || PHANTASM_CATALOG.ghost_wing;
-        // Lesser Husk's hidden HAZY passive: +1 DODGE vs melee, +2 DODGE vs shot (bypassed by HOMING & counters!)
-        const isHomingAttack = Boolean(card.homing || (asShot && obj.hunted));
-        if (phSpec.hazy && !isHomingAttack) {
-          const atkStatVal = effectiveStat(activeUnit, card.statKey);
-          const defStatVal = effectiveStat(obj, "mbl");
-          const hazyBonus = asShot ? (phSpec.hazyShotBonus || 2) : (phSpec.hazyMeleeBonus || 1);
-          const fogBonus = (!obj.airborne && tileAt(obj.row, obj.col) === "mist") ? 2 : 0;
-          const rangePen = asShot ? getShotRangePenalty(card, activeUnit, obj, true) : { defBonus: 0 };
-          const prb = Math.max(-4, Math.min(4, (defStatVal - atkStatVal) + hazyBonus + fogBonus + rangePen.defBonus));
-          const rule = PRB_CHART[String(prb)];
-          let dodged = false;
+        const phSpec = PHANTASM_CATALOG[obj.phantasmType] || PHANTASM_CATALOG.night_watcher;
+        const roll1d8Prb = (prb) => {
+          const clamped = Math.max(-4, Math.min(4, prb));
+          const rule = PRB_CHART[String(clamped)];
           const rollVals = [];
           let rerolls = 0;
+          let succeeded = false;
           while (true) {
             const rolled = 1 + Math.floor(Math.random() * 8);
             rollVals.push(rolled);
-            if (rolled >= rule.safeMin) { dodged = true; break; }
+            if (rolled >= rule.safeMin) { succeeded = true; break; }
             if (rule.reroll !== null && rolled === rule.reroll && rerolls < 3) { rerolls++; continue; }
-            dodged = false; break;
+            succeeded = false; break;
           }
-          const rollStr = rollVals.join("→");
-          if (dodged) {
-            state.hitFx = { row: obj.row, col: obj.col, text: "HAZY MISS!", fxType: "dodge", framesLeft: 46, maxFrames: 46 };
-            pushLog(`${activeUnit.name} ${via}attacked ${obj.name} (${lbl}) with ${card.name} — slipped through a HAZY dodge (${formatPrb(prb)}, d8: ${rollStr})!${barrierNote}${fangsNote}`);
+          return { prb: clamped, succeeded, rollStr: rollVals.join("→") };
+        };
+
+        // 1. Night Watcher & Stinger Swarm: automatic DODGE (3 MBL; Stinger Swarm gets +2 vs MELEE from Swarm; bypassed by HOMING!)
+        const isHomingAttack = Boolean(card.homing || (asShot && obj.hunted));
+        if (phSpec.defenseKind === "dodge" && !isHomingAttack) {
+          const atkStatVal = effectiveStat(activeUnit, card.statKey);
+          const defStatVal = effectiveStat(obj, "mbl");
+          const swarmBonus = (!asShot && phSpec.swarmMeleeDodgeBonus) ? phSpec.swarmMeleeDodgeBonus : 0;
+          const fogBonus = (!obj.airborne && tileAt(obj.row, obj.col) === "mist") ? 2 : 0;
+          const rangePen = asShot ? getShotRangePenalty(card, activeUnit, obj, true) : { defBonus: 0 };
+          const res = roll1d8Prb((defStatVal - atkStatVal) + swarmBonus + fogBonus + rangePen.defBonus);
+          if (res.succeeded) {
+            const fxLabel = swarmBonus > 0 ? "SWARM DODGE!" : "DODGED!";
+            state.hitFx = { row: obj.row, col: obj.col, text: fxLabel, fxType: "dodge", framesLeft: 46, maxFrames: 46 };
+            pushLog(`${activeUnit.name} ${via}attacked ${obj.name} (${lbl}) with ${card.name} — ${obj.name} dodged (${formatPrb(res.prb)}, d8: ${res.rollStr})!${barrierNote}${fangsNote}`);
             refreshReachable();
             syncUI();
             return;
           }
-          pushLog(`${obj.name}'s hazy blur failed to evade (${formatPrb(prb)}, d8: ${rollStr}).`);
+          pushLog(`${obj.name}'s dodge failed (${formatPrb(res.prb)}, d8: ${res.rollStr}).`);
         }
 
-        obj.hp = Math.max(0, obj.hp - dmg);
+        // 2. Black Racer: Counter MELEE with Whip Strike (GUARD, 3 TAC) & Deflect SHOT (+2 Calculation!)
+        if (phSpec.defenseKind === "counter_deflect") {
+          const atkStatVal = effectiveStat(activeUnit, card.statKey);
+          const defStatVal = effectiveStat(obj, "tac");
+          const matBonus = (!obj.airborne && tileAt(obj.row, obj.col) === "training_mat") ? 2 : 0;
+          if (asShot) {
+            const calcBonus = phSpec.calcDeflectBonus || 2;
+            const heavyPen = card.heavyShot ? -2 : 0;
+            const rangePen = getShotRangePenalty(card, activeUnit, obj, true);
+            const res = roll1d8Prb((defStatVal - atkStatVal) + calcBonus + heavyPen + matBonus + rangePen.defBonus);
+            if (res.succeeded) {
+              if (card.heavyShot) {
+                state.hitFx = { row: obj.row, col: obj.col, text: "DEFLECTED!", fxType: "counter", framesLeft: 46, maxFrames: 46 };
+                pushLog(`${obj.name} DEFLECTED HEAVY ${card.name} (${formatPrb(res.prb)}, d8: ${res.rollStr}) harmlessly (no return damage)!${barrierNote}${fangsNote}`);
+                refreshReachable();
+                syncUI();
+                return;
+              }
+              fireShotBeam(obj, activeUnit, "#38bdf8");
+              pushLog(`${obj.name} DEFLECTED ${card.name} (${formatPrb(res.prb)}, d8: ${res.rollStr}) straight back at ${activeUnit.name} for ${dmg} DMG!${barrierNote}${fangsNote}`);
+              applyDamageHit(obj, activeUnit, BATTLE_CARDS.whip_strike, "counter", false, { dmgOverride: dmg, reflectedName: card.name, reflectedPhasing: !!card.phasing, skipPush: true });
+              return;
+            }
+            pushLog(`${obj.name}'s Deflect failed (${formatPrb(res.prb)}, d8: ${res.rollStr}).`);
+          } else {
+            // MELEE Counter with Whip Strike (GUARD) — CRUSH attacks auto-fail!
+            if (card.counterStyle === "CRUSH") {
+              const rolled = 1 + Math.floor(Math.random() * 8);
+              pushLog(`${obj.name} tried to counter CRUSH ${card.name} (PRB=???, d8: ${rolled}) — UNCOUNTERABLE!`);
+            } else {
+              const styleAdv = counterStyleAdvantage("GUARD", card.counterStyle);
+              const res = roll1d8Prb((defStatVal - atkStatVal) + styleAdv + matBonus);
+              if (res.succeeded) {
+                pushLog(`${obj.name} COUNTERED ${card.name} with Whip Strike (${formatPrb(res.prb)}, d8: ${res.rollStr})!${barrierNote}${fangsNote}`);
+                applyDamageHit(obj, activeUnit, BATTLE_CARDS.whip_strike, "counter", false, { skipPush: true });
+                return;
+              }
+              pushLog(`${obj.name}'s Whip Strike counter failed (${formatPrb(res.prb)}, d8: ${res.rollStr}).`);
+            }
+          }
+        }
+
+        // 3. Rogue Guardian: When HP < 150, uses Grav Eruption as BLOCK reaction (3 STR -> 50 HP barrier, primes eruption for next turn!)
+        let applyGravBarrierAfter = false;
+        if (phSpec.defenseKind === "grav_block" && obj.hp < (phSpec.gravThresholdHp || 150)) {
+          const atkStatVal = effectiveStat(activeUnit, card.statKey);
+          const defStatVal = effectiveStat(obj, "tgh");
+          const reinfBonus = (!obj.airborne && tileAt(obj.row, obj.col) === "metal") ? 2 : 0;
+          const rangePen = asShot ? getShotRangePenalty(card, activeUnit, obj, true) : { defBonus: 0 };
+          const barrierVal = phSpec.gravBarrierHp || 50;
+          obj.gravCharging = true;
+          if (card.phasing) {
+            obj.defenseBuff = Math.max(obj.defenseBuff || 0, barrierVal);
+            obj.defenseBuffType = "barrier";
+            pushLog(`${obj.name} entered DEFENSIVE MODE (Grav Eruption primed · +${barrierVal} HP Barrier), but PHASING ${card.name} passes straight through!`);
+          } else {
+            const res = roll1d8Prb((defStatVal - atkStatVal) + reinfBonus + rangePen.defBonus);
+            if (res.succeeded) {
+              obj.defenseBuff = Math.max(obj.defenseBuff || 0, barrierVal);
+              obj.defenseBuffType = "barrier";
+              pushLog(`${obj.name} BLOCKED with Grav Eruption (${formatPrb(res.prb)}, d8: ${res.rollStr}) — +${barrierVal} HP Barrier applied before impact & eruption primed for its turn!`);
+            } else {
+              applyGravBarrierAfter = true;
+              pushLog(`${obj.name}'s Grav Eruption block failed (${formatPrb(res.prb)}, d8: ${res.rollStr}) — taking impact first, then barrier & eruption prime!`);
+            }
+          }
+        }
+
+        // Resolve damage against Phantasm's active Barrier (if any) + HP!
+        let finalDmg = dmg;
+        let absorbed = 0;
+        let shattered = 0;
+        let phased = false;
+        const effBuff = effectiveDefenseBuff(obj);
+        if (effBuff > 0) {
+          if (card.phasing) {
+            phased = true;
+          } else if (card.shatterBarrierFullDmg && dmg > effBuff) {
+            shattered = effBuff;
+            obj.defenseBuff = 0;
+            obj.defenseBuffType = null;
+          } else {
+            absorbed = Math.min(dmg, effBuff);
+            finalDmg = dmg - absorbed;
+            obj.defenseBuff = Math.max(0, effBuff - absorbed);
+            if (obj.defenseBuff === 0) obj.defenseBuffType = null;
+          }
+        }
+
+        obj.hp = Math.max(0, obj.hp - finalDmg);
         if (obj.hp <= 0) {
           state.objects = state.objects.filter((o) => o.id !== obj.id);
           syncDroneHuntLocks();
-          state.hitFx = { row: obj.row, col: obj.col, text: `-${dmg} SLAIN!`, fxType: "attack", framesLeft: 48, maxFrames: 48 };
-          pushLog(`${activeUnit.name} ${via}defeated ${obj.name} at ${lbl} with ${card.name} (${dmg} DMG)!${barrierNote}${fangsNote}`);
+          state.hitFx = { row: obj.row, col: obj.col, text: `-${finalDmg} SLAIN!`, fxType: "attack", framesLeft: 48, maxFrames: 48 };
+          pushLog(`${activeUnit.name} ${via}defeated ${obj.name} at ${lbl} with ${card.name} (${finalDmg} DMG)!${barrierNote}${fangsNote}`);
           if (checkPveVictory()) return;
         } else {
-          state.hitFx = { row: obj.row, col: obj.col, text: `-${dmg} HP`, fxType: "attack", framesLeft: 44, maxFrames: 44 };
-          pushLog(`${activeUnit.name} ${via}hit ${obj.name} at ${lbl} with ${card.name} for ${dmg} DMG (${obj.hp}/${obj.maxHp} HP left).${barrierNote}${fangsNote}`);
+          if (applyGravBarrierAfter) {
+            const barrierVal = phSpec.gravBarrierHp || 50;
+            obj.defenseBuff = Math.max(obj.defenseBuff || 0, barrierVal);
+            obj.defenseBuffType = "barrier";
+          }
+          state.hitFx = {
+            row: obj.row,
+            col: obj.col,
+            text: phased ? `PHASE -${finalDmg}` : shattered > 0 ? `CRUSH -${finalDmg}` : absorbed > 0 ? (finalDmg === 0 ? "BLOCKED! 0" : `BLK -${finalDmg}`) : `-${finalDmg} HP`,
+            fxType: phased ? "abyss" : absorbed > 0 ? "block" : "attack",
+            framesLeft: 44,
+            maxFrames: 44
+          };
+          const defNote = phased ? ` (PHASING bypassed ${effBuff} DEF)` : shattered > 0 ? ` (SHATTERED ${shattered} DEF!)` : absorbed > 0 ? ` (Barrier absorbed ${absorbed})` : "";
+          pushLog(`${activeUnit.name} ${via}hit ${obj.name} at ${lbl} with ${card.name} for ${finalDmg} DMG${defNote} (${obj.hp}/${obj.maxHp} HP left).${barrierNote}${fangsNote}`);
           if (card.appliesHunt && !asShot) {
             obj.hunted = true;
             obj.huntedBy = activeUnit.id;
@@ -9910,11 +10710,15 @@
             }
             if (savedPalmBlockPlan.mode === "lunge" && savedPalmBlockPlan.bounceRow !== null && savedPalmBlockPlan.bounceCol !== null) {
               const bounceLbl = coordLabel(savedPalmBlockPlan.bounceRow, savedPalmBlockPlan.bounceCol);
-              animateUnitAlongPath(attacker.id, [{ row: attacker.row, col: attacker.col }, { row: savedPalmBlockPlan.bounceRow, col: savedPalmBlockPlan.bounceCol }], 0.2, () => {
+              const bouncePath = [{ row: attacker.row, col: attacker.col }, { row: savedPalmBlockPlan.bounceRow, col: savedPalmBlockPlan.bounceCol }];
+              const onBounceDone = () => {
                 pushLog(`${attacker.name} was forced back to ${bounceLbl} opposite the Tile Stone!`);
+                if (resumePveAiQueueIfPending()) return;
                 refreshReachable();
                 syncUI();
-              });
+              };
+              if (isPhantasmObject(attacker)) animateObjectAlongPath(attacker.id, bouncePath, 0.2, onBounceDone);
+              else animateUnitAlongPath(attacker.id, bouncePath, 0.2, onBounceDone);
               return;
             }
             if (resumePveAiQueueIfPending()) return;
@@ -9958,11 +10762,15 @@
 
           if (plan.mode === "lunge" && plan.bounceRow !== null && plan.bounceCol !== null) {
             const bounceLbl = coordLabel(plan.bounceRow, plan.bounceCol);
-            animateUnitAlongPath(attacker.id, [{ row: attacker.row, col: attacker.col }, { row: plan.bounceRow, col: plan.bounceCol }], 0.2, () => {
+            const bouncePath = [{ row: attacker.row, col: attacker.col }, { row: plan.bounceRow, col: plan.bounceCol }];
+            const onBounceDone = () => {
               pushLog(`${attacker.name} was forced back to ${bounceLbl} opposite the Tile Stone!`);
+              if (resumePveAiQueueIfPending()) return;
               refreshReachable();
               syncUI();
-            });
+            };
+            if (isPhantasmObject(attacker)) animateObjectAlongPath(attacker.id, bouncePath, 0.2, onBounceDone);
+            else animateUnitAlongPath(attacker.id, bouncePath, 0.2, onBounceDone);
             return;
           }
           if (resumePveAiQueueIfPending()) return;
@@ -10231,7 +11039,10 @@
       actEl.innerHTML = "";
 
       if (succeeded && effReactKind === "DODGE" && !defCard.stationaryDodge) {
-        const neighbors = getCardinalNeighbors(defender.row, defender.col);
+        const rawNeighbors = getCardinalNeighbors(defender.row, defender.col);
+        const neighbors = atkCard.aoe
+          ? rawNeighbors.filter((n) => calcGridDistHalf(attacker.row, attacker.col, n.row, n.col) > (atkCard.aoeRangeHalf || 4))
+          : rawNeighbors;
         outEl.className = "clash-outcome success";
         if (neighbors.length > 0) {
           if (isLocalPlayerSide(pa.defenderId)) {
@@ -13177,7 +13988,7 @@
       state.basePhantasms = bp.map((p) => ({ ...p }));
       bp.forEach((p) => {
         if (!isMassiveAt(p.row, p.col)) {
-          state.objects.push(makePhantasmObj(p.typeId || "ghost_wing", p.row, p.col));
+          state.objects.push(makePhantasmObj(p.typeId || "night_watcher", p.row, p.col));
         }
       });
     }
@@ -14098,21 +14909,17 @@
 
     function drawPhantasm3D(obj, wx, wy, zFloor) {
       const p1P = proj.project(tileWx(state.units.p1.col), tileWy(state.units.p1.row), zFloor + 0.35);
+      const seed = (obj.id && obj.id.charCodeAt(obj.id.length - 1)) || 0;
 
       if (obj.phantasmType === "lesser_husk") {
-        const seed = (obj.id && obj.id.charCodeAt(obj.id.length - 1)) || 0;
         const phase = state.tick + seed * 29;
-        // Half-speed slow, unsteady zombie lurch & wobble
         const fIdx = state.animate ? Math.floor(phase / 18) % sprites.lesserHuskFrames.length : 0;
         const tilt = state.animate ? Math.sin(phase * 0.042) * 0.042 + Math.cos(phase * 0.084) * 0.018 : 0;
         const groundP = proj.project(wx, wy, zFloor + 0.35);
         const pxScale = snapPxScale(groundP.k);
         const fy = snapDev(groundP.y + 1.2 * pxScale);
-
-        // Face toward Player 1 (use backward-facing sprite when Player 1 is behind/up on screen!)
         const sdx = p1P.x - groundP.x;
-        const sdy = p1P.y - groundP.y;
-        const useBack = sdy < -4;
+        const useBack = (p1P.y - groundP.y) < -4;
         const flipX = sdx > 4;
 
         ctx.save();
@@ -14142,15 +14949,133 @@
         return;
       }
 
+      if (obj.phantasmType === "stinger_swarm") {
+        const phase = state.tick + seed * 23;
+        const fIdx = state.animate ? Math.floor(phase / 4) % sprites.stingerSwarmFrames.length : 0;
+        const bobZ = state.animate ? Math.sin(phase * 0.22) * 2.4 + Math.cos(phase * 0.41) * 1.0 : 0;
+        const swayX = state.animate ? Math.sin(phase * 0.17) * 1.8 : 0;
+        const groundP = proj.project(wx + swayX * 0.3, wy, zFloor + 0.25);
+        const hoverP = proj.project(wx + swayX * 0.7, wy, zFloor + 20.0 + bobZ);
+        const pxScale = snapPxScale(hoverP.k);
+        const useBack = (p1P.y - groundP.y) < -4;
+
+        ctx.save();
+        ctx.fillStyle = "rgba(3, 5, 10, 0.42)";
+        ctx.beginPath();
+        ctx.ellipse(groundP.x, groundP.y, 10.5 * groundP.k, 3.6 * groundP.k, 0, 0, Math.PI * 2);
+        ctx.fill();
+        if (obj.hunted) {
+          const hPulse = 0.6 + 0.35 * Math.sin(state.tick * 0.22);
+          ctx.strokeStyle = `rgba(248, 113, 113, ${hPulse.toFixed(2)})`;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.ellipse(groundP.x, groundP.y, 13.0 * groundP.k, 4.6 * groundP.k, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        const sp = useBack ? sprites.stingerSwarmBackFrames[fIdx] : sprites.stingerSwarmFrames[fIdx];
+        const w = snapDev(32 * pxScale), h = snapDev(32 * pxScale);
+        ctx.save();
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(sp, snapDev(hoverP.x - w * 0.5), snapDev(hoverP.y - h * 0.55), w, h);
+        ctx.restore();
+        return;
+      }
+
+      if (obj.phantasmType === "black_racer") {
+        const phase = state.tick + seed * 17;
+        const fIdx = state.animate ? Math.floor(phase / 11) % sprites.blackRacerFrames.length : 0;
+        const groundP = proj.project(wx, wy, zFloor + 0.35);
+        const pxScale = snapPxScale(groundP.k);
+        const fy = snapDev(groundP.y + 2.2 * pxScale);
+        const useBack = (p1P.y - groundP.y) < -4;
+        const flipX = (p1P.x - groundP.x) > 4;
+
+        ctx.save();
+        ctx.fillStyle = "rgba(4, 5, 10, 0.52)";
+        ctx.beginPath();
+        ctx.ellipse(groundP.x, fy, 15.5 * pxScale, 4.6 * pxScale, 0, 0, Math.PI * 2);
+        ctx.fill();
+        if (obj.hunted) {
+          const hPulse = 0.6 + 0.35 * Math.sin(state.tick * 0.22);
+          ctx.strokeStyle = `rgba(248, 113, 113, ${hPulse.toFixed(2)})`;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.ellipse(groundP.x, fy, 18.0 * pxScale, 5.8 * pxScale, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        const sp = useBack ? sprites.blackRacerBackFrames[fIdx] : sprites.blackRacerFrames[fIdx];
+        const w = snapDev(40 * pxScale), h = snapDev(32 * pxScale);
+        ctx.save();
+        ctx.imageSmoothingEnabled = false;
+        ctx.translate(snapDev(groundP.x), fy);
+        if (flipX) ctx.scale(-1, 1);
+        ctx.drawImage(sp, -w * 0.5, -h * 0.80, w, h);
+        ctx.restore();
+        return;
+      }
+
+      if (obj.phantasmType === "rogue_guardian") {
+        const phase = state.tick + seed * 13;
+        const fIdx = state.animate ? Math.floor(phase / 12) % sprites.rogueGuardianFrames.length : 0;
+        const groundP = proj.project(wx, wy, zFloor + 0.35);
+        const pxScale = snapPxScale(groundP.k);
+        const fy = snapDev(groundP.y + 2.0 * pxScale);
+        const useBack = (p1P.y - groundP.y) < -4;
+        const flipX = (p1P.x - groundP.x) > 4;
+
+        ctx.save();
+        ctx.fillStyle = "rgba(4, 5, 10, 0.56)";
+        ctx.beginPath();
+        ctx.ellipse(groundP.x, fy, 16.5 * pxScale, 4.8 * pxScale, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Visible pulsing purple-crimson defensive charging dome when Grav Eruption is primed!
+        if (obj.gravCharging || obj.defenseBuff > 0) {
+          const gPulse = 0.62 + 0.36 * Math.sin(state.tick * 0.24);
+          ctx.beginPath();
+          ctx.ellipse(groundP.x, fy - 14 * pxScale, 20.5 * pxScale, 16.5 * pxScale, 0, 0, Math.PI * 2);
+          ctx.fillStyle = obj.gravCharging
+            ? `rgba(168, 85, 247, ${(0.24 * gPulse).toFixed(2)})`
+            : `rgba(148, 163, 184, ${(0.20 * gPulse).toFixed(2)})`;
+          ctx.fill();
+          ctx.lineWidth = obj.gravCharging ? 2.2 : 1.6;
+          ctx.strokeStyle = obj.gravCharging
+            ? `rgba(244, 63, 94, ${gPulse.toFixed(2)})`
+            : `rgba(226, 232, 240, ${gPulse.toFixed(2)})`;
+          ctx.stroke();
+        }
+        if (obj.hunted) {
+          const hPulse = 0.6 + 0.35 * Math.sin(state.tick * 0.22);
+          ctx.strokeStyle = `rgba(248, 113, 113, ${hPulse.toFixed(2)})`;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.ellipse(groundP.x, fy, 19.0 * pxScale, 5.8 * pxScale, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        const sp = useBack ? sprites.rogueGuardianBackFrames[fIdx] : sprites.rogueGuardianFrames[fIdx];
+        const w = snapDev(46 * pxScale), h = snapDev(36 * pxScale);
+        ctx.save();
+        ctx.imageSmoothingEnabled = false;
+        ctx.translate(snapDev(groundP.x), fy);
+        if (flipX) ctx.scale(-1, 1);
+        ctx.drawImage(sp, -w * 0.5, -h * 0.86, w, h);
+        ctx.restore();
+        return;
+      }
+
+      // Default: Night Watcher (formerly Ghost Wing)
       const fl = ghostWingFlightState(obj);
       const groundP = proj.project(wx + fl.swayX * 0.35, wy, zFloor + 0.25);
-      // Head-height low hover (~30 world z puts its eye level with a standing Cyber-Fighter's helmet)
       const hoverP = proj.project(wx + fl.swayX * 0.75, wy, zFloor + 30.0 + fl.bobZ);
       const pxScale = snapPxScale(hoverP.k);
       const shScale = Math.max(0.76, Math.min(1.16, 1 - fl.bobZ * 0.025));
       const useBack = (p1P.y - groundP.y) < -4;
 
-      // Ground contact shadow beneath the hovering Ghost Wing
       ctx.save();
       ctx.fillStyle = "rgba(3, 5, 10, 0.46)";
       ctx.beginPath();
@@ -14241,7 +15166,6 @@
         }
 
         if (ph.phantasmType === "lesser_husk") {
-          // Lesser Husk Clash: standing tall & straight with both arms raised above head poised to pounce downward!
           const seed = (ph.id && ph.id.charCodeAt(ph.id.length - 1)) || 0;
           const phase = state.tick + seed * 19;
           const fIdx = state.animate ? Math.floor(phase / 12) % sprites.lesserHuskClashFrames.length : 0;
@@ -14253,8 +15177,54 @@
           ctx.translate(hx, fy);
           ctx.drawImage(sp, -hw * 0.5, -hh * 0.89, hw, hh);
           ctx.restore();
+        } else if (ph.phantasmType === "stinger_swarm") {
+          const seed = (ph.id && ph.id.charCodeAt(ph.id.length - 1)) || 0;
+          const phase = state.tick + seed * 23;
+          const fIdx = state.animate ? Math.floor(phase / 3) % sprites.stingerSwarmClashFrames.length : 0;
+          const hoverP = proj.project(clashWx, clashWy, zFloor + 21.0 + (state.animate ? Math.sin(phase * 0.25) * 1.8 : 0));
+          const swScale = snapPxScale(hoverP.k);
+          const sw = snapDev(32 * swScale), sh = snapDev(32 * swScale);
+          ctx.save();
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(sprites.stingerSwarmClashFrames[fIdx], snapDev(cx + 12.5 * pxScale + extraOff - sw * 0.5), snapDev(hoverP.y - sh * 0.55), sw, sh);
+          ctx.restore();
+        } else if (ph.phantasmType === "black_racer") {
+          // Black Racer Clash: coiled tightly on its right side, head leaned back ready to strike!
+          const seed = (ph.id && ph.id.charCodeAt(ph.id.length - 1)) || 0;
+          const phase = state.tick + seed * 17;
+          const fIdx = state.animate ? Math.floor(phase / 9) % sprites.blackRacerClashFrames.length : 0;
+          const sp = sprites.blackRacerClashFrames[fIdx];
+          const rw = snapDev(38 * pxScale), rh = snapDev(30 * pxScale);
+          ctx.save();
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(sp, snapDev(cx + 13.5 * pxScale + extraOff - rw * 0.5), snapDev(fy - rh * 0.84), rw, rh);
+          ctx.restore();
+        } else if (ph.phantasmType === "rogue_guardian") {
+          // Rogue Guardian Clash: threatening stance with BOTH metallic crab claws raised high above its head!
+          const seed = (ph.id && ph.id.charCodeAt(ph.id.length - 1)) || 0;
+          const phase = state.tick + seed * 13;
+          const fIdx = state.animate ? Math.floor(phase / 10) % sprites.rogueGuardianClashFrames.length : 0;
+          const sp = sprites.rogueGuardianClashFrames[fIdx];
+          const cw = snapDev(44 * pxScale), ch = snapDev(35 * pxScale);
+          const rx = snapDev(cx + 14.5 * pxScale + extraOff);
+          if (ph.gravCharging || ph.defenseBuff > 0) {
+            const gPulse = 0.62 + 0.36 * Math.sin(state.tick * 0.24);
+            ctx.save();
+            ctx.beginPath();
+            ctx.ellipse(rx, fy - 14 * pxScale, 18 * pxScale, 16 * pxScale, 0, 0, Math.PI * 2);
+            ctx.fillStyle = ph.gravCharging ? `rgba(168, 85, 247, ${(0.24 * gPulse).toFixed(2)})` : `rgba(148, 163, 184, ${(0.20 * gPulse).toFixed(2)})`;
+            ctx.fill();
+            ctx.lineWidth = 2.0;
+            ctx.strokeStyle = ph.gravCharging ? `rgba(244, 63, 94, ${gPulse.toFixed(2)})` : `rgba(226, 232, 240, ${gPulse.toFixed(2)})`;
+            ctx.stroke();
+            ctx.restore();
+          }
+          ctx.save();
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(sp, snapDev(rx - cw * 0.5), snapDev(fy - ch * 0.86), cw, ch);
+          ctx.restore();
         } else {
-          // Ghost Wing Clash: tilted diagonally on its right side, giant eye staring straight at Player 1!
+          // Night Watcher Clash: tilted diagonally on its right side, giant eye staring straight at Player 1!
           const fl = ghostWingFlightState(ph);
           const hoverP = proj.project(clashWx, clashWy, zFloor + 29.0 + fl.bobZ * 0.65);
           const gwScale = snapPxScale(hoverP.k);
@@ -15331,6 +16301,18 @@
       const sharesWithP1 = isPveMode() && state.units.p1.row === obj.row && state.units.p1.col === obj.col && !(state.objectAnim && state.objectAnim.objId === obj.id);
       const cx = ORIGIN_X + colF * CELL + CELL / 2 + (sharesWithP1 ? 8 : 0);
       const cy = ORIGIN_Y + rowF * CELL + CELL / 2;
+      if (obj.gravCharging || obj.defenseBuff > 0) {
+        const gPulse = 0.62 + 0.36 * Math.sin(state.tick * 0.24);
+        ctx.save();
+        ctx.strokeStyle = obj.gravCharging ? `rgba(244, 63, 94, ${gPulse.toFixed(2)})` : `rgba(226, 232, 240, ${gPulse.toFixed(2)})`;
+        ctx.fillStyle = obj.gravCharging ? `rgba(168, 85, 247, ${(0.22 * gPulse).toFixed(2)})` : `rgba(148, 163, 184, ${(0.18 * gPulse).toFixed(2)})`;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 17, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
       if (obj.hunted) {
         ctx.save();
         ctx.strokeStyle = "rgba(248, 113, 113, 0.85)";
@@ -15344,6 +16326,12 @@
       ctx.imageSmoothingEnabled = false;
       if (obj.phantasmType === "lesser_husk") {
         ctx.drawImage(sprites.lesserHuskHead, Math.round(cx - 15), Math.round(cy - 15), 30, 30);
+      } else if (obj.phantasmType === "stinger_swarm") {
+        ctx.drawImage(sprites.stingerSwarmFrames[0], Math.round(cx - 16), Math.round(cy - 16), 32, 32);
+      } else if (obj.phantasmType === "black_racer") {
+        ctx.drawImage(sprites.blackRacerHead, Math.round(cx - 15), Math.round(cy - 15), 30, 30);
+      } else if (obj.phantasmType === "rogue_guardian") {
+        ctx.drawImage(sprites.rogueGuardianHead, Math.round(cx - 15), Math.round(cy - 15), 30, 30);
       } else {
         ctx.drawImage(sprites.ghostWingFrames[0], Math.round(cx - 16), Math.round(cy - 16), 32, 32);
       }
@@ -15694,8 +16682,9 @@
           optP.disabled = !isPveMode();
         }
       });
-      if (isPveMode() && state.spawnEditUnitId === "p2") state.spawnEditUnitId = "ghost_wing";
+      if (isPveMode() && state.spawnEditUnitId === "p2") state.spawnEditUnitId = "night_watcher";
       if (!isPveMode() && isPhantasmCatalogId(state.spawnEditUnitId)) state.spawnEditUnitId = "p2";
+      if (state.spawnEditUnitId === "ghost_wing") state.spawnEditUnitId = "night_watcher";
       epSelect.value = state.spawnEditUnitId || "p1";
     }
     if (spPrompt) {
@@ -16477,9 +17466,11 @@
 
     objsHere.forEach((obj) => {
       if (isPhantasmObject(obj)) {
-        const spec = PHANTASM_CATALOG[obj.phantasmType] || PHANTASM_CATALOG.ghost_wing;
+        const spec = PHANTASM_CATALOG[obj.phantasmType] || PHANTASM_CATALOG.night_watcher;
         const hpPct = Math.max(0, Math.min(100, (obj.hp / Math.max(1, obj.maxHp)) * 100));
         const pBadges = [];
+        if (obj.gravCharging) pBadges.push(`<span class="msp-badge danger">DEFENSIVE MODE: ABOUT TO ERUPT!</span>`);
+        if (obj.defenseBuff > 0) pBadges.push(`<span class="msp-badge warn">BARRIER: ${obj.defenseBuff} HP</span>`);
         if (obj.hunted) pBadges.push(`<span class="msp-badge danger">HUNTED: Incoming SHOTs are SMART &amp; HOMING</span>`);
         sections.push(`
           <div class="msp-card phantasm msp-reveal">
