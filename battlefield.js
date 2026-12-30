@@ -1028,27 +1028,28 @@
     const statDiff = defStatVal - atkStatVal;
     const prb = Math.max(-4, Math.min(4, statDiff + styleAdv + tileBonus + rangeBonus + heavyPenalty));
 
-    const huntedShot = Boolean(isShot && isTargetHunted(defender));
-    const effHoming = Boolean(atkCard.homing || huntedShot);
+    const isStoneSlam = Boolean(state.pendingAttack && state.pendingAttack.isStoneSlam);
+    const huntedShot = Boolean(!isStoneSlam && isShot && isTargetHunted(defender));
+    const effHoming = Boolean(!isStoneSlam && (atkCard.homing || huntedShot));
     let prbMode = null;
     let prbReason = null;
-    if (effKind === "COUNTER" && !isShot && atkCard.counterStyle === "CRUSH" && defCard.counterStyle !== "CRUSH") {
+    if (effKind === "COUNTER" && !isShot && !isStoneSlam && atkCard.counterStyle === "CRUSH" && defCard.counterStyle !== "CRUSH") {
       prbMode = "auto_fail";
       prbReason = "CRUSH";
     } else if (effKind === "DODGE" && effHoming) {
       prbMode = "auto_fail";
       prbReason = (huntedShot && !atkCard.homing) ? "HUNTED" : "HOMING";
-    } else if (effKind === "DODGE" && atkCard.aoe) {
-      // AOE attacks can ONLY be dodged by moving OUT of the AOE blast radius (or becoming intangible)!
-      const aoeHalf = atkCard.aoeRangeHalf || 4;
-      const canEscapeAoe = !defCard.stationaryDodge && getCardinalNeighbors(defender.row, defender.col).some((n) =>
-        calcGridDistHalf(attacker.row, attacker.col, n.row, n.col) > aoeHalf
-      );
+    } else if (effKind === "DODGE" && (atkCard.aoe || isStoneSlam)) {
+      // AOE attacks (including pushed Tile Stone slams!) can ONLY be dodged by moving OUT of the affected space(s) — in-space dodges like Demon Time fail!
+      const neighbors = getCardinalNeighbors(defender.row, defender.col);
+      const canEscapeAoe = !defCard.stationaryDodge && (isStoneSlam
+        ? neighbors.length > 0
+        : neighbors.some((n) => calcGridDistHalf(attacker.row, attacker.col, n.row, n.col) > (atkCard.aoeRangeHalf || 4)));
       if (!canEscapeAoe) {
         prbMode = "auto_fail";
         prbReason = "AOE";
       }
-    } else if (effKind === "BLOCK" && atkCard.phasing) {
+    } else if (effKind === "BLOCK" && !isStoneSlam && atkCard.phasing) {
       prbMode = "phasing_block";
       prbReason = "PHASING";
     }
@@ -1710,7 +1711,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v117";
+  const BUILD_VERSION = "v119";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
   const TUTORIAL_VISITED_KEY = "plh_tutorial_visited_v1";
   const SANDBOX_TOUR_SEEN_KEY = "plh_sandbox_tour_seen_v1";
@@ -7505,11 +7506,11 @@
       }
 
       const hitUnits = unitsAt(nr, nc).filter((u) => isAdmin || !pusher || u.id !== pusher.id);
-      const hitObj = objectAt(nr, nc, stone.id);
+      const hitObjs = state.objects.filter((o) => o.id !== stone.id && o.row === nr && o.col === nc && !(isScoutDroneObject(o) && o.airborne));
 
       // Fog Space: Structure becomes INTANGIBLE while in the space (coexists with players, no crush / HEAVY stop)
       if (nextTile === "mist") {
-        if (hitObj && s === stepCoords.length - 1) break;
+        if (hitObjs.length > 0 && s === stepCoords.length - 1) break;
         curR = nr;
         curC = nc;
         stonePath.push({ row: curR, col: curC });
@@ -7517,13 +7518,14 @@
       }
 
       const heavyUnit = hitUnits.find((u) => isEntityHeavy(u));
-      if (heavyUnit || isObjectHeavy(hitObj)) {
-        heavyBlocker = heavyUnit || hitObj;
+      const heavyObj = hitObjs.find((o) => isObjectHeavy(o));
+      if (heavyUnit || heavyObj) {
+        heavyBlocker = heavyUnit || heavyObj;
         break;
       }
-      if (hitUnits.length > 0 || hitObj) {
+      if (hitUnits.length > 0 || hitObjs.length > 0) {
         const displaceTo = findOpenDisplacementTile(nr, nc, dr, dc, stone.id);
-        impact = { row: nr, col: nc, prevRow: curR, prevCol: curC, units: hitUnits, obj: hitObj, displaceTo };
+        impact = { row: nr, col: nc, prevRow: curR, prevCol: curC, units: hitUnits, objs: hitObjs, displaceTo };
         if (displaceTo && (noDamage || !hitUnits.some((u) => pusher && u.id !== pusher.id))) {
           curR = nr;
           curC = nc;
@@ -7627,42 +7629,64 @@
         const palmDmg = pusher ? calcCardDamage(BATTLE_CARDS.solar_palm, pusher, false) : stone.hp;
         const crushDmg = noDamage ? 0 : Math.min(stone.hp, palmDmg);
         const sourceLabel = `pushed Tile Stone (${crushDmg} DMG)`;
-        if (impact.obj) {
-          const hitIsPhantasm = isPhantasmObject(impact.obj);
-          const objLbl = hitIsPhantasm ? impact.obj.name : "Tile Stone";
-          if (!noDamage) impact.obj.hp = Math.max(0, impact.obj.hp - crushDmg);
-          if (!noDamage && impact.obj.hp <= 0) {
-            state.objects = state.objects.filter((o) => o.id !== impact.obj.id);
-            pushLog(`${objLbl} at ${coordLabel(impact.row, impact.col)} took ${crushDmg} collision DMG and was ${hitIsPhantasm ? "DEFEATED" : "SHATTERED"}!`);
-            if (hitIsPhantasm && checkPveVictory()) return;
-          } else if (impact.displaceTo) {
-            const dispTile = tileAt(impact.displaceTo.row, impact.displaceTo.col);
-            const oldLbl = coordLabel(impact.obj.row, impact.obj.col);
-            const dispLbl = coordLabel(impact.displaceTo.row, impact.displaceTo.col);
-            if (dispTile === "void") {
-              const dMimic = impact.obj.mimicTile || "concrete";
-              const dLabel = (TILE_META[dMimic] && TILE_META[dMimic].label) || "Concrete Tile";
-              state.objects = state.objects.filter((o) => o.id !== impact.obj.id);
-              state.grid[impact.displaceTo.row][impact.displaceTo.col] = dMimic;
-              state.crumbleTimers.delete(tileKey(impact.displaceTo.row, impact.displaceTo.col));
-              pushLog(`Tile Stone at ${oldLbl} was shoved into Void Space ${dispLbl}, vanished, and transformed it into a ${dLabel}!`);
-            } else if (dispTile === "cloud") {
-              state.objects = state.objects.filter((o) => o.id !== impact.obj.id);
-              pushLog(`Tile Stone at ${oldLbl} was shoved onto Cloud Space ${dispLbl} and fell through!`);
-            } else if (!objectAt(impact.displaceTo.row, impact.displaceTo.col, impact.obj.id) && (dispTile === "mist" || unitsAt(impact.displaceTo.row, impact.displaceTo.col).length === 0)) {
-              impact.obj.row = impact.displaceTo.row;
-              impact.obj.col = impact.displaceTo.col;
-              pushLog(
-                noDamage
-                  ? `[Admin Pusher] Tile Stone at ${oldLbl} was shoved → ${dispLbl} (0 DMG${dispTile === "mist" ? ", now INTANGIBLE" : ""})!`
-                  : `Tile Stone at ${oldLbl} was shoved → ${dispLbl} and took ${crushDmg} DMG (${impact.obj.hp}/${impact.obj.maxHp} HP)${dispTile === "mist" ? " (now INTANGIBLE)" : ""}!`
-              );
+        if (impact.objs && impact.objs.length > 0) {
+          let anyPhantasmHit = false;
+          const multiCount = impact.objs.length;
+          impact.objs.forEach((hitO) => {
+            const hitIsPhantasm = isPhantasmObject(hitO);
+            const hitIsDrone = isScoutDroneObject(hitO);
+            const hitIsStone = !hitIsPhantasm && !hitIsDrone;
+            if (hitIsPhantasm) anyPhantasmHit = true;
+            const objLbl = hitIsPhantasm ? hitO.name : hitIsDrone ? hitO.name : "Tile Stone";
+            const aoeTag = multiCount > 1 ? " AOE" : "";
+
+            if (!noDamage) hitO.hp = Math.max(0, hitO.hp - crushDmg);
+            if (!noDamage && hitO.hp <= 0) {
+              if (hitIsDrone) clearDroneHuntLock(hitO, "crushed by Tile Stone");
+              state.objects = state.objects.filter((o) => o.id !== hitO.id);
+              pushLog(`${objLbl} at ${coordLabel(impact.row, impact.col)} took ${crushDmg}${aoeTag} collision DMG and was ${hitIsPhantasm ? "DEFEATED" : hitIsDrone ? "DESTROYED" : "SHATTERED"}!`);
+            } else if (impact.displaceTo) {
+              const dispTile = tileAt(impact.displaceTo.row, impact.displaceTo.col);
+              const oldLbl = coordLabel(hitO.row, hitO.col);
+              const dispLbl = coordLabel(impact.displaceTo.row, impact.displaceTo.col);
+              if (hitIsStone && dispTile === "void") {
+                const dMimic = hitO.mimicTile || "concrete";
+                const dLabel = (TILE_META[dMimic] && TILE_META[dMimic].label) || "Concrete Tile";
+                state.objects = state.objects.filter((o) => o.id !== hitO.id);
+                state.grid[impact.displaceTo.row][impact.displaceTo.col] = dMimic;
+                state.crumbleTimers.delete(tileKey(impact.displaceTo.row, impact.displaceTo.col));
+                pushLog(`Tile Stone at ${oldLbl} was shoved into Void Space ${dispLbl}, vanished, and transformed it into a ${dLabel}!`);
+              } else if (hitIsStone && dispTile === "cloud") {
+                state.objects = state.objects.filter((o) => o.id !== hitO.id);
+                pushLog(`Tile Stone at ${oldLbl} was shoved onto Cloud Space ${dispLbl} and fell through!`);
+              } else if (hitIsPhantasm || hitIsDrone || (!objectAt(impact.displaceTo.row, impact.displaceTo.col, hitO.id) && (dispTile === "mist" || unitsAt(impact.displaceTo.row, impact.displaceTo.col).length === 0))) {
+                hitO.row = impact.displaceTo.row;
+                hitO.col = impact.displaceTo.col;
+                if (hitIsDrone) syncDroneHuntLocks();
+                pushLog(
+                  noDamage
+                    ? `[Admin Pusher] ${objLbl} at ${oldLbl} was shoved → ${dispLbl} (0 DMG${hitIsStone && dispTile === "mist" ? ", now INTANGIBLE" : ""})!`
+                    : `${objLbl} at ${oldLbl} was shoved → ${dispLbl} and took ${crushDmg}${aoeTag} DMG (${hitO.hp}/${hitO.maxHp} HP)${hitIsStone && dispTile === "mist" ? " (now INTANGIBLE)" : ""}!`
+                );
+              } else if (!noDamage) {
+                pushLog(`${objLbl} at ${coordLabel(impact.row, impact.col)} took ${crushDmg}${aoeTag} collision DMG (${hitO.hp}/${hitO.maxHp} HP)!`);
+              }
             } else if (!noDamage) {
-              pushLog(`Tile Stone at ${coordLabel(impact.row, impact.col)} took ${crushDmg} collision DMG (${impact.obj.hp}/${impact.obj.maxHp} HP)!`);
+              pushLog(`${objLbl} at ${coordLabel(impact.row, impact.col)} took ${crushDmg}${aoeTag} collision DMG (${hitO.hp}/${hitO.maxHp} HP)!`);
             }
-          } else if (!noDamage) {
-            pushLog(`Tile Stone at ${coordLabel(impact.row, impact.col)} took ${crushDmg} collision DMG (${impact.obj.hp}/${impact.obj.maxHp} HP)!`);
+          });
+          if (!noDamage) {
+            state.hitFx = {
+              row: impact.row,
+              col: impact.col,
+              text: multiCount > 1 ? `AOE ×${multiCount} -${crushDmg}` : `-${crushDmg}`,
+              fxType: "attack",
+              framesLeft: 46,
+              maxFrames: 46
+            };
           }
+          if (anyPhantasmHit) syncDroneHuntLocks();
+          if (anyPhantasmHit && checkPveVictory()) return;
         }
         if (impact.units.length > 0) {
           impact.units.forEach((u) => {
@@ -9551,6 +9575,20 @@
           stone.col = impactCol;
         }
       }
+      // AOE slam also damages any other ground-level enemies/drones sharing the impacted space!
+      if (Number.isFinite(impactRow) && Number.isFinite(impactCol)) {
+        const splashObjs = state.objects.filter((o) => (!stone || o.id !== stone.id) && o.row === impactRow && o.col === impactCol && (isPhantasmObject(o) || (isScoutDroneObject(o) && !o.airborne)));
+        splashObjs.forEach((so) => {
+          so.hp = Math.max(0, so.hp - slamDmg);
+          if (so.hp <= 0) {
+            if (isScoutDroneObject(so)) clearDroneHuntLock(so, "crushed by Tile Stone AOE");
+            state.objects = state.objects.filter((o) => o.id !== so.id);
+            pushLog(`${so.name} at ${coordLabel(impactRow, impactCol)} was also crushed by the Tile Stone AOE (${slamDmg} DMG) and DESTROYED!`);
+          } else {
+            pushLog(`${so.name} at ${coordLabel(impactRow, impactCol)} also took ${slamDmg} Tile Stone AOE DMG (${so.hp}/${so.maxHp} HP)!`);
+          }
+        });
+      }
       applyDirectCrushDamageToUnit(attacker, defender, slamDmg, `pushed Tile Stone (${slamDmg} DMG)`);
       runFollow({ row: defender.row, col: defender.col });
       return;
@@ -9690,6 +9728,7 @@
     const badges = [];
     if (isSlam) {
       badges.push(`<span class="card-tag-pill tag-object">TILE STONE SLAM</span>`);
+      badges.push(`<span class="card-tag-pill tag-aoe">AOE</span>`);
       badges.push(`<span class="card-tag-pill style-catch">CATCH</span>`);
     } else if (isShot) {
       badges.push(`<span class="card-tag-pill tag-shot">SHOT</span>`);
@@ -11586,7 +11625,9 @@
               ? `Rolled ${r.val} — HUNTED targets cannot dodge SHOT attacks! Dodge fails!`
               : calc.prbReason === "HOMING"
                 ? `Rolled ${r.val} — HOMING attacks cannot be dodged! Dodge fails!`
-              : `Rolled ${r.val} — Not safe. ${effReactKind} fails!`;
+                : calc.prbReason === "AOE"
+                  ? `Rolled ${r.val} — AOE requires moving out of the affected space! In-space dodge fails!`
+                  : `Rolled ${r.val} — Not safe. ${effReactKind} fails!`;
           showClashOutcome();
         }
       }
