@@ -1710,7 +1710,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v116";
+  const BUILD_VERSION = "v117";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
   const TUTORIAL_VISITED_KEY = "plh_tutorial_visited_v1";
   const SANDBOX_TOUR_SEEN_KEY = "plh_sandbox_tour_seen_v1";
@@ -7360,9 +7360,15 @@
   function offerSolarPalmPush(pusherId, targetId, card = null, fromSiege = false) {
     const pusher = state.units[pusherId];
     const targetUnit = getCombatUnitById(targetId);
-    if (!targetUnit || targetUnit.hp <= 0) return;
+    if (!targetUnit || targetUnit.hp <= 0) {
+      if (resumePveAiQueueIfPending()) return;
+      if (onTutorialReactionResolved()) return;
+      return;
+    }
     if (isEntityRooted(targetUnit)) {
       pushLog(`${targetUnit.name} is ROOTED (Siege Mode) — immune to ${card ? card.name : "Solar Palm"} PUSH!`);
+      if (resumePveAiQueueIfPending()) return;
+      if (onTutorialReactionResolved()) return;
       refreshReachable();
       syncUI();
       return;
@@ -7375,7 +7381,13 @@
     const options = (card && card.forcedPush)
       ? getForcedPushTilesForTarget(targetUnit, distHalf)
       : getPushTilesForTarget(targetUnit, distHalf);
-    if (options.length === 0) return;
+    if (options.length === 0) {
+      if (resumePveAiQueueIfPending()) return;
+      if (onTutorialReactionResolved()) return;
+      refreshReachable();
+      syncUI();
+      return;
+    }
     state.pushChoice = {
       pushKind: "unit",
       pusherId,
@@ -7735,7 +7747,13 @@
       return;
     }
     const target = getCombatUnitById(pc.targetId);
-    if (!target) { refreshReachable(); syncUI(); return; }
+    if (!target) {
+      if (resumePveAiQueueIfPending()) return;
+      if (onTutorialReactionResolved()) return;
+      refreshReachable();
+      syncUI();
+      return;
+    }
     const fromLabel = coordLabel(target.row, target.col);
     const toLabel = coordLabel(row, col);
     const pushCardName = pc.cardName || "Solar Palm";
@@ -7745,6 +7763,7 @@
         pushLog(`${pusher.name} shoved ${target.name} ${fromLabel} → ${toLabel} with ${pushCardName} PUSH!`);
         state.inspectedTile = { row, col };
         syncDroneHuntLocks();
+        if (resumePveAiQueueIfPending()) return;
         refreshReachable();
         syncUI();
       });
@@ -7754,6 +7773,8 @@
       state.hitFx = { row, col, text: "PUSHED!", fxType: "dodge", framesLeft: 42, maxFrames: 42 };
       pushLog(`${pusher.name} shoved ${target.name} ${fromLabel} → ${toLabel} with ${pushCardName} PUSH!`);
       state.inspectedTile = { row, col };
+      if (resumePveAiQueueIfPending()) return;
+      if (onTutorialReactionResolved()) return;
       refreshReachable();
       syncUI();
     });
@@ -7777,6 +7798,8 @@
     } else {
       pushLog(`${pusher.name} chose not to push ${targetName}.`);
     }
+    if (resumePveAiQueueIfPending()) return;
+    if (onTutorialReactionResolved()) return;
     refreshReachable();
     syncUI();
   }
