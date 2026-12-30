@@ -1708,10 +1708,14 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v111";
+  const BUILD_VERSION = "v112";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
   const TUTORIAL_VISITED_KEY = "plh_tutorial_visited_v1";
   const SANDBOX_TOUR_SEEN_KEY = "plh_sandbox_tour_seen_v1";
+  const PALETTE_UNLOCKED_KEY = "plh_palette_unlocked_v1";
+  const P1_PALETTE_KEY = "plh_p1_palette_v1";
+  const PALETTE_CYCLE = ["cyan", "red", "green"];
+  const PALETTE_LABELS = { cyan: "Blue", red: "Red", green: "Green" };
 
   const HUB_MODES = {
     "1,0": {
@@ -1788,6 +1792,22 @@
   function markSandboxTourSeen() {
     try { localStorage.setItem(SANDBOX_TOUR_SEEN_KEY, "1"); } catch (_) {}
   }
+  function hasUnlockedPaletteSwap() {
+    try { return localStorage.getItem(PALETTE_UNLOCKED_KEY) === "1"; } catch (_) { return false; }
+  }
+  function unlockPaletteSwap() {
+    try { localStorage.setItem(PALETTE_UNLOCKED_KEY, "1"); } catch (_) {}
+  }
+  function loadSavedP1Palette() {
+    try {
+      const saved = localStorage.getItem(P1_PALETTE_KEY);
+      if (saved && PALETTE_CYCLE.includes(saved)) return saved;
+    } catch (_) {}
+    return "cyan";
+  }
+  function saveP1Palette(pk) {
+    try { localStorage.setItem(P1_PALETTE_KEY, pk); } catch (_) {}
+  }
   const isMenuMode = () => state.appMode === "menu";
   const isSandboxMode = () => state.appMode === "sandbox";
   const isTutorialMode = () => state.appMode === "tutorial";
@@ -1797,6 +1817,59 @@
   }
   function isHubModeLocked(modeObj) {
     return Boolean(modeObj && modeObj.key !== "tutorial" && !hasVisitedTutorial());
+  }
+
+  // Tutorial interaction lock helpers (single source of truth across HUD, modals & board)
+  function tutPart() {
+    return (isTutorialMode() && state.tutorial) ? state.tutorial.part : 99;
+  }
+  function tutCanInspectBoard() {
+    if (!isTutorialMode() || !state.tutorial) return true;
+    if (state.tutorial.wrongMovePopup || state.tutorial.waitingDeckAuto) return false;
+    const p = state.tutorial.part;
+    return (p >= 2 && p <= 16) || p >= 21;
+  }
+  function tutCanMove() {
+    if (!isTutorialMode() || !state.tutorial) return true;
+    if (state.tutorial.wrongMovePopup || state.tutorial.waitingDeckAuto) return false;
+    return state.tutorial.part === 4.5 || state.tutorial.part >= 21;
+  }
+  function tutShowWalkable() {
+    if (!isTutorialMode() || !state.tutorial) return true;
+    const p = state.tutorial.part;
+    return p === 4 || p === 4.5 || p >= 21;
+  }
+  function tutCanClickDeck() {
+    if (!isTutorialMode() || !state.tutorial) return true;
+    return state.tutorial.part === 10 || state.tutorial.part >= 21;
+  }
+  function tutCanClickActions() {
+    if (!isTutorialMode() || !state.tutorial) return true;
+    return state.tutorial.part >= 21;
+  }
+  function tutCanClickDiscard() {
+    if (!isTutorialMode() || !state.tutorial) return true;
+    return state.tutorial.part >= 21;
+  }
+  function tutCanClickEndTurn() {
+    if (!isTutorialMode() || !state.tutorial) return true;
+    const p = state.tutorial.part;
+    if (p === 5) return true; // Trick step! Triggers Part 6 instead of ending turn
+    if (p === 10) return state.units.p1 && state.units.p1.stagedDownloads.length > 0;
+    return p >= 21;
+  }
+  function tutCanCloseCardModal() {
+    if (!isTutorialMode() || !state.tutorial) return true;
+    const p = state.tutorial.part;
+    if (p === 9 || p === 18) return false;
+    return true;
+  }
+  function tutReactionLockMode() {
+    if (!isTutorialMode() || !state.tutorial) return null;
+    const p = state.tutorial.part;
+    if (p >= 13 && p <= 15) return "all";
+    if (p === 16) return "only_brace";
+    return null;
   }
 
   function loadSavedPlayerName() {
@@ -2020,17 +2093,31 @@
     }
   }
 
+  function getActivePaletteKey() {
+    return state.activeSide === "p2" ? P2_PAL_KEY : P1_PAL_KEY;
+  }
+  function getPaletteAccentRgba(palKey, a) {
+    if (palKey === "red") return `rgba(255, 68, 88, ${a})`;
+    if (palKey === "green") return `rgba(34, 197, 94, ${a})`;
+    return `rgba(56, 189, 248, ${a})`;
+  }
+  function getPaletteStrokeRgba(palKey, a) {
+    if (palKey === "red") return `rgba(255, 100, 118, ${a})`;
+    if (palKey === "green") return `rgba(74, 222, 128, ${a})`;
+    return `rgba(96, 205, 255, ${a})`;
+  }
+
   function renderMatrix(stepMotion) {
-    const isP2 = state.activeSide === "p2";
-    mctx.fillStyle = isP2 ? "#0c0203" : "#020710";
+    const pal = getActivePaletteKey();
+    mctx.fillStyle = pal === "red" ? "#0c0203" : pal === "green" ? "#020c06" : "#020710";
     mctx.fillRect(0, 0, matrixW, matrixH);
 
     const grad = mctx.createRadialGradient(
       matrixW * 0.65, matrixH * 0.5, 20,
       matrixW * 0.65, matrixH * 0.5, Math.max(matrixW, matrixH) * 0.62
     );
-    grad.addColorStop(0, isP2 ? "rgba(64, 10, 16, 0.42)" : "rgba(10, 42, 78, 0.42)");
-    grad.addColorStop(1, isP2 ? "rgba(10, 2, 3, 0)" : "rgba(2, 7, 16, 0)");
+    grad.addColorStop(0, pal === "red" ? "rgba(64, 10, 16, 0.42)" : pal === "green" ? "rgba(10, 66, 30, 0.42)" : "rgba(10, 42, 78, 0.42)");
+    grad.addColorStop(1, pal === "red" ? "rgba(10, 2, 3, 0)" : pal === "green" ? "rgba(2, 12, 6, 0)" : "rgba(2, 7, 16, 0)");
     mctx.fillStyle = grad;
     mctx.fillRect(0, 0, matrixW, matrixH);
 
@@ -2059,10 +2146,14 @@
         if (cy < -MATRIX_FONT_SIZE || cy > matrixH) continue;
 
         const fade = (1 - j / len) * col.depth;
-        if (isP2) {
+        if (pal === "red") {
           if (j === 0) mctx.fillStyle = `rgba(255, 196, 204, ${(0.76 * col.depth).toFixed(2)})`;
           else if (j < 3) mctx.fillStyle = `rgba(255, 68, 88, ${(0.62 * fade).toFixed(2)})`;
           else mctx.fillStyle = `rgba(204, 24, 44, ${(0.46 * fade).toFixed(2)})`;
+        } else if (pal === "green") {
+          if (j === 0) mctx.fillStyle = `rgba(200, 255, 218, ${(0.78 * col.depth).toFixed(2)})`;
+          else if (j < 3) mctx.fillStyle = `rgba(52, 224, 118, ${(0.62 * fade).toFixed(2)})`;
+          else mctx.fillStyle = `rgba(16, 158, 72, ${(0.46 * fade).toFixed(2)})`;
         } else {
           if (j === 0) mctx.fillStyle = `rgba(196, 238, 255, ${(0.78 * col.depth).toFixed(2)})`;
           else if (j < 3) mctx.fillStyle = `rgba(56, 189, 248, ${(0.62 * fade).toFixed(2)})`;
@@ -3455,8 +3546,8 @@
       glowCss: "rgba(255, 40, 70, 0.24)", sparkCss: "#ff7d90"
     }
   };
-  const P1_PAL_KEY = "cyan";
-  const P2_PAL_KEY = "red";
+  let P1_PAL_KEY = hasUnlockedPaletteSwap() ? loadSavedP1Palette() : "cyan";
+  let P2_PAL_KEY = PALETTE_CYCLE[(PALETTE_CYCLE.indexOf(P1_PAL_KEY) + 1) % PALETTE_CYCLE.length];
 
   // 20x20 Option #2 Stealth V-Brow Helmet Icon (2D battlefield & HUD swatches)
   const HELMET_2D_ROWS = [
@@ -5834,15 +5925,57 @@
     training_mat: bakeTrainingMatTile(),
     voidHalf: bakeVoidHalfSpace(),
     half: bakeHalfSpace(),
-    p1HelmetFrames: Array.from({ length: HELMET_FRAMES }, (_, i) => bakeHelmetTileIcon(P1_PAL_KEY, i)),
-    p2HelmetFrames: Array.from({ length: HELMET_FRAMES }, (_, i) => bakeHelmetTileIcon(P2_PAL_KEY, i)),
-    p1: bakeHelmetTileIcon(P1_PAL_KEY, 0),
-    p2: bakeHelmetTileIcon(P2_PAL_KEY, 0),
-    fighters: {
-      p1: bakeFighterSet(P1_PAL_KEY),
-      p2: bakeFighterSet(P2_PAL_KEY)
-    }
+    palettes: PALETTE_CYCLE.reduce((acc, pk) => {
+      acc[pk] = {
+        fighter: bakeFighterSet(pk),
+        helmetFrames: Array.from({ length: HELMET_FRAMES }, (_, i) => bakeHelmetTileIcon(pk, i)),
+        helmet0: bakeHelmetTileIcon(pk, 0)
+      };
+      return acc;
+    }, {}),
+    p1HelmetFrames: null,
+    p2HelmetFrames: null,
+    p1: null,
+    p2: null,
+    fighters: { p1: null, p2: null }
   };
+
+  function applyPlayerPalette(p1Key, persist = true, refreshUi = true) {
+    const validKey = PALETTE_CYCLE.includes(p1Key) ? p1Key : "cyan";
+    P1_PAL_KEY = validKey;
+    P2_PAL_KEY = PALETTE_CYCLE[(PALETTE_CYCLE.indexOf(validKey) + 1) % PALETTE_CYCLE.length];
+    const p1Set = sprites.palettes[P1_PAL_KEY];
+    const p2Set = sprites.palettes[P2_PAL_KEY];
+    sprites.p1HelmetFrames = p1Set.helmetFrames;
+    sprites.p2HelmetFrames = p2Set.helmetFrames;
+    sprites.p1 = p1Set.helmet0;
+    sprites.p2 = p2Set.helmet0;
+    sprites.fighters.p1 = p1Set.fighter;
+    sprites.fighters.p2 = p2Set.fighter;
+    if (persist) saveP1Palette(validKey);
+    if (refreshUi) {
+      if (typeof initUnitSwatches === "function") initUnitSwatches();
+      if (typeof syncUI === "function") syncUI();
+    }
+  }
+
+  function cyclePlayerPalette() {
+    const nextIdx = (PALETTE_CYCLE.indexOf(P1_PAL_KEY) + 1) % PALETTE_CYCLE.length;
+    const nextKey = PALETTE_CYCLE[nextIdx];
+    applyPlayerPalette(nextKey, true, true);
+    const p1Lbl = PALETTE_LABELS[P1_PAL_KEY] || P1_PAL_KEY;
+    const p2Lbl = PALETTE_LABELS[P2_PAL_KEY] || P2_PAL_KEY;
+    state.hitFx = {
+      row: state.units.p1.row,
+      col: state.units.p1.col,
+      text: `${p1Lbl.toUpperCase()} / ${p2Lbl.toUpperCase()}!`,
+      fxType: P1_PAL_KEY === "green" ? "counter" : P1_PAL_KEY === "red" ? "lava" : "dodge",
+      framesLeft: 46,
+      maxFrames: 46
+    };
+  }
+
+  applyPlayerPalette(P1_PAL_KEY, false, false);
 
   function getTileSprite(type, idx) {
     if (type === "coal") return sprites.coalFrames[idx.coal];
@@ -9907,6 +10040,7 @@
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "battle-card" + cardExtraCls;
+        btn.dataset.reactCardId = defCardId;
         btn.disabled = !usableVsAtk || cmdUsed;
         btn.innerHTML = `
           ${cardTagsHtml(defCard, copyKind)}
@@ -10137,6 +10271,34 @@
     }
     foot.appendChild(skipBtn);
     body.appendChild(foot);
+
+    // Tutorial Reaction Spotlight & Locks (Parts 13-16)
+    const tutLock = (pa.defenderId === "p1") ? tutReactionLockMode() : null;
+    if (tutLock) {
+      const cards = Array.from(body.querySelectorAll(".battle-card"));
+      const takeBtn = body.querySelector(".take-hit-btn");
+      if (tutLock === "all") {
+        cards.forEach((b) => { b.disabled = true; b.classList.add("tut-react-locked"); });
+        if (takeBtn) { takeBtn.disabled = true; takeBtn.classList.add("tut-react-locked"); }
+        if (tutPart() === 15) {
+          body.querySelectorAll(".prb-badge").forEach((el) => el.classList.add("tut-prb-highlight"));
+        }
+      } else if (tutLock === "only_brace") {
+        cards.forEach((b) => {
+          if (b.dataset.reactCardId === "brace_for_impact") {
+            b.disabled = false;
+            b.classList.add("tut-highlight");
+          } else {
+            b.disabled = true;
+            b.classList.add("tut-react-locked");
+          }
+        });
+        if (takeBtn) {
+          takeBtn.disabled = true;
+          takeBtn.classList.add("tut-highlight");
+        }
+      }
+    }
   }
 
   function getEligibleDiscardReactionGroups(defender, allowQuickDraw = false) {
@@ -10395,6 +10557,34 @@
     skipBtn.addEventListener("click", resolveReactionSkip);
     foot.appendChild(skipBtn);
     body.appendChild(foot);
+
+    // Tutorial Reaction Spotlight & Locks (Parts 13-16)
+    const tutLock = (pa.defenderId === "p1") ? tutReactionLockMode() : null;
+    if (tutLock) {
+      const cards = Array.from(body.querySelectorAll(".battle-card"));
+      const takeBtn = body.querySelector(".take-hit-btn");
+      if (tutLock === "all") {
+        cards.forEach((b) => { b.disabled = true; b.classList.add("tut-react-locked"); });
+        if (takeBtn) { takeBtn.disabled = true; takeBtn.classList.add("tut-react-locked"); }
+        if (tutPart() === 15) {
+          body.querySelectorAll(".prb-badge").forEach((el) => el.classList.add("tut-prb-highlight"));
+        }
+      } else if (tutLock === "only_brace") {
+        cards.forEach((b) => {
+          if (b.dataset.reactCardId === "brace_for_impact") {
+            b.disabled = false;
+            b.classList.add("tut-highlight");
+          } else {
+            b.disabled = true;
+            b.classList.add("tut-react-locked");
+          }
+        });
+        if (takeBtn) {
+          takeBtn.disabled = true;
+          takeBtn.classList.add("tut-highlight");
+        }
+      }
+    }
   }
 
   function renderReactionRecall() {
@@ -10626,6 +10816,34 @@
     skipBtn.addEventListener("click", resolveReactionSkip);
     foot.appendChild(skipBtn);
     body.appendChild(foot);
+
+    // Tutorial Reaction Spotlight & Locks (Parts 13-16)
+    const tutLock = (pa.defenderId === "p1") ? tutReactionLockMode() : null;
+    if (tutLock) {
+      const cards = Array.from(body.querySelectorAll(".battle-card"));
+      const takeBtn = body.querySelector(".take-hit-btn");
+      if (tutLock === "all") {
+        cards.forEach((b) => { b.disabled = true; b.classList.add("tut-react-locked"); });
+        if (takeBtn) { takeBtn.disabled = true; takeBtn.classList.add("tut-react-locked"); }
+        if (tutPart() === 15) {
+          body.querySelectorAll(".prb-badge").forEach((el) => el.classList.add("tut-prb-highlight"));
+        }
+      } else if (tutLock === "only_brace") {
+        cards.forEach((b) => {
+          if (b.dataset.reactCardId === "brace_for_impact") {
+            b.disabled = false;
+            b.classList.add("tut-highlight");
+          } else {
+            b.disabled = true;
+            b.classList.add("tut-react-locked");
+          }
+        });
+        if (takeBtn) {
+          takeBtn.disabled = true;
+          takeBtn.classList.add("tut-highlight");
+        }
+      }
+    }
   }
 
   function startReactionClash(defCardId, defHandIndex, specialInfo = null) {
@@ -10644,6 +10862,10 @@
     const atkCard = BATTLE_CARDS[pa.atkCardId];
     const defCard = BATTLE_CARDS[defCardId];
     if (!defCard) return;
+    if (isTutorialMode() && state.tutorial && state.tutorial.part === 16 && pa.defenderId === "p1") {
+      state.tutorial.part = 16.5;
+      renderTutorialBanner();
+    }
 
     const srcKind = specialInfo && specialInfo.kind
       ? specialInfo.kind
@@ -12653,7 +12875,8 @@
 
       // --- TOP SECTION: Permanent Class Commands as compact Deck-style nametags ---
       const cmdGroup = document.createElement("div");
-      cmdGroup.className = "actions-group";
+      cmdGroup.id = "tut-actions-cmd-group";
+      cmdGroup.className = "actions-group" + (isTutorialMode() && tutPart() === 18 ? " tut-section-highlight" : "");
       const cmdHead = document.createElement("div");
       cmdHead.className = "actions-group-head commands-head";
       cmdHead.innerHTML = `<span>Commands · ${cls.name}</span><span class="actions-group-sub">Permanent · Locks next turn on use · Click to inspect &amp; confirm</span>`;
@@ -12684,6 +12907,7 @@
         btn.appendChild(nameSpan);
         btn.appendChild(rightWrap);
         btn.addEventListener("click", () => {
+          if (!tutCanClickActions()) return;
           state.actionConfirm = { kind: "command", cardId };
           state.modalMode = "action_confirm";
           hideCursorTooltip();
@@ -12696,7 +12920,8 @@
 
       // --- BOTTOM SECTION: Cards in Hand as compact Deck-style nametags ---
       const handGroup = document.createElement("div");
-      handGroup.className = "actions-group";
+      handGroup.id = "tut-actions-hand-group";
+      handGroup.className = "actions-group" + (isTutorialMode() && tutPart() === 9 ? " tut-section-highlight" : "");
       const handHead = document.createElement("div");
       handHead.className = "actions-group-head";
       handHead.innerHTML = `<span>Cards in Hand (${user.hand.length}/${HAND_MAX_SIZE})</span><span class="actions-group-sub">Click any card nametag to inspect &amp; confirm</span>`;
@@ -12738,6 +12963,7 @@
         btn.appendChild(nameSpan);
         btn.appendChild(rightWrap);
         btn.addEventListener("click", () => {
+          if (!tutCanClickActions()) return;
           state.actionConfirm = { kind: "hand", handIdx };
           state.modalMode = "action_confirm";
           hideCursorTooltip();
@@ -14847,8 +15073,9 @@
           const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
           fillPoly3D(hPts, isHov ? "rgba(120, 195, 255, 0.42)" : `rgba(110, 175, 255, ${(0.24 * mPulse).toFixed(2)})`, isHov ? "#ffffff" : "#78c8ff", isHov ? 2.2 : 1.7);
         } else if (!state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pendingAttack && !state.quickStepActive && !state.tileStonePlaceActive && !state.dronePlaceActive && !state.droneRepositionActive && !state.attackTargetSelect && !state.magnetChoice && !state.pushChoice) {
-          if (state.showReachable && state.reachable.has(k)) {
-            fillPoly3D(hPts, isP2 ? "rgba(255, 68, 88, 0.18)" : "rgba(56, 189, 248, 0.18)", isP2 ? "rgba(255, 96, 114, 0.78)" : "rgba(96, 205, 255, 0.78)", 1.3);
+          const actPal3D = getActivePaletteKey();
+          if (state.showReachable && tutShowWalkable() && state.reachable.has(k)) {
+            fillPoly3D(hPts, getPaletteAccentRgba(actPal3D, 0.18), getPaletteStrokeRgba(actPal3D, 0.78), 1.3);
           }
           if (isMenuMode()) {
             const hm = getHubModeAt(it.r, it.c);
@@ -14861,15 +15088,15 @@
                 fillPoly3D(hPts, `rgba(74, 222, 128, ${(0.22 * bPulse).toFixed(2)})`, "#4ade80", 2.2);
               }
             }
-          } else if (isTutorialMode() && state.tutorial && state.tutorial.step === 0 && it.r === 2 && it.c === 2) {
+          } else if (isTutorialMode() && state.tutorial && (state.tutorial.part === 4 || state.tutorial.part === 4.5) && it.r === 3 && it.c === 2) {
             const bPulse = 0.55 + 0.45 * Math.sin(state.tick * 0.18);
             fillPoly3D(hPts, `rgba(74, 222, 128, ${(0.26 * bPulse).toFixed(2)})`, "#4ade80", 2.4);
           }
-          if (state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c) {
-            if (state.reachable.has(k)) {
+          if (tutCanInspectBoard() && state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c) {
+            if (tutCanMove() && state.reachable.has(k)) {
               fillPoly3D(hPts, "rgba(255, 224, 112, 0.26)", "#ffe070", 2.0);
             } else if (tType !== "void") {
-              fillPoly3D(hPts, null, isP2 ? "rgba(255, 200, 206, 0.5)" : "rgba(220, 255, 232, 0.48)", 1.3);
+              fillPoly3D(hPts, null, getPaletteStrokeRgba(actPal3D, 0.5), 1.3);
             }
           }
         }
@@ -14949,9 +15176,9 @@
       });
     }
 
-    if (!state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pendingAttack && !state.quickStepActive && !state.tileStonePlaceActive && !state.dronePlaceActive && !state.droneRepositionActive && !state.magnetChoice && !state.pushChoice && !state.attackTargetSelect && previewTile3D) {
+    if (tutCanInspectBoard() && !state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pendingAttack && !state.quickStepActive && !state.tileStonePlaceActive && !state.dronePlaceActive && !state.droneRepositionActive && !state.magnetChoice && !state.pushChoice && !state.attackTargetSelect && previewTile3D) {
       const hKey = tileKey(previewTile3D.row, previewTile3D.col);
-      const entry = state.reachable.get(hKey);
+      const entry = tutCanMove() ? state.reachable.get(hKey) : null;
       if (entry && entry.path && entry.path.length >= 2) {
         ctx.save();
         ctx.beginPath();
@@ -15789,7 +16016,7 @@
           const pulse = 0.55 + 0.35 * Math.sin(state.tick * 0.12);
           ctx.beginPath(); ctx.ellipse(ground.x, fy + 0.4, 14.5 * pxScale, 5.2 * pxScale, 0, 0, Math.PI * 2);
           ctx.lineWidth = 1.9;
-          ctx.strokeStyle = isP2 ? `rgba(255, 100, 118, ${pulse})` : `rgba(56, 189, 248, ${pulse})`;
+          ctx.strokeStyle = getPaletteStrokeRgba(getActivePaletteKey(), pulse);
           ctx.stroke();
         }
         ctx.restore();
@@ -16387,20 +16614,21 @@
         ctx.strokeStyle = isHov ? "#ffe070" : "#ff6b8b";
         ctx.stroke();
       });
-    } else if (state.showReachable && !state.busy && !state.winnerId && state.reachable.size > 0) {
+    } else if (state.showReachable && tutShowWalkable() && !state.busy && !state.winnerId && state.reachable.size > 0) {
+      const actPal2D = getActivePaletteKey();
       state.reachable.forEach((entry) => {
         const cx = ORIGIN_X + entry.col * CELL + CELL / 2;
         const cy = ORIGIN_Y + entry.row * CELL + CELL / 2;
         drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.8, OCT_CUT - 0.4);
-        ctx.fillStyle = isP2 ? "rgba(255, 68, 88, 0.18)" : "rgba(56, 189, 248, 0.18)";
+        ctx.fillStyle = getPaletteAccentRgba(actPal2D, 0.18);
         ctx.fill();
         ctx.lineWidth = 1.6;
-        ctx.strokeStyle = isP2 ? "rgba(255, 96, 114, 0.75)" : "rgba(96, 205, 255, 0.78)";
+        ctx.strokeStyle = getPaletteStrokeRgba(actPal2D, 0.78);
         ctx.stroke();
       });
     }
 
-    // Main Menu Hub locked-tile shading & Tutorial C3 pulse (2D view parity)
+    // Main Menu Hub locked-tile shading & Tutorial D3 pulse (2D view parity)
     if (!state.busy && !state.winnerId && !isAnyModalOpen()) {
       if (isMenuMode()) {
         Object.values(HUB_MODES).forEach((hm) => {
@@ -16424,9 +16652,9 @@
             ctx.stroke();
           }
         });
-      } else if (isTutorialMode() && state.tutorial && state.tutorial.step === 0) {
+      } else if (isTutorialMode() && state.tutorial && (state.tutorial.part === 4 || state.tutorial.part === 4.5)) {
         const cx = ORIGIN_X + 2 * CELL + CELL / 2;
-        const cy = ORIGIN_Y + 2 * CELL + CELL / 2;
+        const cy = ORIGIN_Y + 3 * CELL + CELL / 2;
         const bPulse = 0.55 + 0.45 * Math.sin(state.tick * 0.18);
         drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.5, OCT_CUT - 0.4);
         ctx.fillStyle = `rgba(74, 222, 128, ${(0.26 * bPulse).toFixed(2)})`;
@@ -16439,9 +16667,9 @@
 
     // Hover / pending-move path preview (normal gameplay mode only)
     const previewTile2D = state.touchPendingMove || state.hoveredTile;
-    if (!state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pushChoice && !state.attackTargetSelect && !state.quickStepActive && !state.tileStonePlaceActive && !state.dronePlaceActive && !state.droneRepositionActive && previewTile2D) {
+    if (tutCanInspectBoard() && !state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pushChoice && !state.attackTargetSelect && !state.quickStepActive && !state.tileStonePlaceActive && !state.dronePlaceActive && !state.droneRepositionActive && previewTile2D) {
       const hKey = tileKey(previewTile2D.row, previewTile2D.col);
-      const entry = state.reachable.get(hKey);
+      const entry = tutCanMove() ? state.reachable.get(hKey) : null;
       const cx = ORIGIN_X + previewTile2D.col * CELL + CELL / 2;
       const cy = ORIGIN_Y + previewTile2D.row * CELL + CELL / 2;
 
@@ -16587,7 +16815,7 @@
       ctx.beginPath();
       ctx.arc(activePos.x + CELL / 2, activePos.y + CELL / 2, activePos.shared ? 11.0 : 13.2, 0, Math.PI * 2);
       ctx.lineWidth = 2.0;
-      ctx.strokeStyle = isP2 ? `rgba(255, 100, 118, ${pulse})` : `rgba(56, 189, 248, ${pulse})`;
+      ctx.strokeStyle = getPaletteStrokeRgba(getActivePaletteKey(), pulse);
       ctx.stroke();
     }
 
@@ -17032,9 +17260,11 @@
     const activeUnit = state.units[state.activeSide];
     const shared = areSharingSpace();
 
-    // Dynamic Green (P1) / Red (P2) UI theme
-    gameScreenEl.classList.toggle("theme-p1", isP1);
-    gameScreenEl.classList.toggle("theme-p2", !isP1);
+    // Dynamic Blue / Red / Green UI theme based on active player's palette
+    const activePalKey = getActivePaletteKey();
+    gameScreenEl.classList.toggle("theme-p1", activePalKey === "cyan");
+    gameScreenEl.classList.toggle("theme-p2", activePalKey === "red");
+    gameScreenEl.classList.toggle("theme-green", activePalKey === "green");
 
     // Sync Admin Tile Painter, Object Placer & Entity Placer UI
     const mapEdBtn = document.getElementById("btn-map-editor");
@@ -17167,7 +17397,10 @@
     if (hubHeaderEl) hubHeaderEl.classList.toggle("hidden", !isMenuMode());
     if (hubLockPillEl) hubLockPillEl.classList.toggle("hidden", !isMenuMode() || hasVisitedTutorial());
     const tutBannerEl = document.getElementById("tutorial-banner");
-    if (tutBannerEl) tutBannerEl.classList.toggle("hidden", !isTutorialMode());
+    if (tutBannerEl) {
+      const showTut = isTutorialMode() && state.tutorial && !(state.tutorial.part === 21 && state.tutorial.dismissed21);
+      tutBannerEl.classList.toggle("hidden", !showTut);
+    }
     syncTutorialBannerHost();
     const btnMainMenuEl = document.getElementById("btn-main-menu");
     const btnSkipTutEl = document.getElementById("btn-skip-tutorial");
@@ -17291,7 +17524,7 @@
 
     const deckBtn = document.getElementById("btn-deck");
     document.getElementById("deck-count").textContent = `${viewerUnit.deck.length}/${getDeckMaxSize(viewerUnit)}`;
-    deckBtn.disabled = locked;
+    deckBtn.disabled = locked || !tutCanClickDeck();
 
     const handBtn = document.getElementById("btn-hand");
     const onVoid = isOnTileType(activeUnit, "void");
@@ -17313,14 +17546,14 @@
     canvas.classList.toggle("painting-touch", !!state.mapEditorOpen);
     const lungeDist = !shared ? findLungePath(activeUnit, targetUnit, 4) : null;
     document.getElementById("hand-count").textContent = `${viewerUnit.hand.length}/${HAND_MAX_SIZE}`;
-    const handDisabled = locked || (canAct && (viewerOnVoid || state.hasBracedThisTurn));
+    const handDisabled = locked || !tutCanClickActions() || (canAct && (viewerOnVoid || state.hasBracedThisTurn));
     handBtn.classList.toggle("is-disabled", handDisabled);
     handBtn.setAttribute("aria-disabled", handDisabled ? "true" : "false");
-    handBtn.classList.toggle("melee-ready", !locked && !state.hasBracedThisTurn && canStrikeFromHand);
+    handBtn.classList.toggle("melee-ready", !handDisabled && !state.hasBracedThisTurn && canStrikeFromHand);
 
     const discardBtn = document.getElementById("btn-discard");
     document.getElementById("discard-count").textContent = String(viewerUnit.discard.length);
-    discardBtn.disabled = locked;
+    discardBtn.disabled = locked || !tutCanClickDiscard();
 
     const dlStatus = document.getElementById("download-status");
     const dlLimit = viewerUnit.dlBudget || 1;
@@ -17333,10 +17566,26 @@
       dlStatus.innerHTML = "";
     }
 
-    const needDL = canAct && mustDownloadToEndTurn(activeUnit);
+    const needDL = canAct && mustDownloadToEndTurn(activeUnit) && !(isTutorialMode() && tutPart() === 5);
     const endBtn = document.getElementById("btn-end-turn");
-    endBtn.classList.toggle("is-disabled", locked || !canAct || needDL);
-    endBtn.setAttribute("aria-disabled", locked || !canAct || needDL ? "true" : "false");
+    const endDisabled = locked || !canAct || needDL || !tutCanClickEndTurn();
+    endBtn.classList.toggle("is-disabled", endDisabled);
+    endBtn.setAttribute("aria-disabled", endDisabled ? "true" : "false");
+
+    // Tutorial HUD spotlight highlights & modal close lock
+    const tp = tutPart();
+    const waitDeckAuto = Boolean(isTutorialMode() && state.tutorial && state.tutorial.waitingDeckAuto);
+    endBtn.classList.toggle("tut-highlight", isTutorialMode() && tp === 5);
+    endBtn.classList.toggle("tut-highlight-locked", isTutorialMode() && tp === 6);
+    deckBtn.classList.toggle("tut-highlight", isTutorialMode() && (tp === 7 || waitDeckAuto));
+    handBtn.classList.toggle("tut-highlight", isTutorialMode() && tp === 8);
+    discardBtn.classList.toggle("tut-highlight", isTutorialMode() && (tp === 19 || tp === 20));
+    const closeDeckBtnEl = document.getElementById("btn-close-deck");
+    if (closeDeckBtnEl) {
+      const lockClose = !tutCanCloseCardModal();
+      closeDeckBtnEl.disabled = lockClose;
+      closeDeckBtnEl.style.opacity = lockClose ? "0.35" : "";
+    }
 
     const skipPushBtn = document.getElementById("btn-skip-push");
     if (skipPushBtn) {
@@ -17363,8 +17612,11 @@
     const hint = document.getElementById("stage-hint");
     if (isMenuMode()) {
       const verb = lastPointerType === "touch" ? "Tap" : "Click";
+      const palTip = hasUnlockedPaletteSwap()
+        ? ` · <strong>Click your fighter on B2</strong> to swap color palette (${PALETTE_LABELS[P1_PAL_KEY]} / ${PALETTE_LABELS[P2_PAL_KEY]})!`
+        : "";
       hint.innerHTML = hasVisitedTutorial()
-        ? `<strong>Main Menu:</strong> ${verb} any tile to inspect a mode, or ${verb.toLowerCase()} a space twice to walk onto it and select.`
+        ? `<strong>Main Menu:</strong> ${verb} any tile to inspect a mode, or ${verb.toLowerCase()} a space twice to walk onto it and select.${palTip}`
         : `<strong>Main Menu:</strong> Walk onto <strong>C2 (How to Play)</strong> to begin the tutorial and unlock all modes — or ${verb.toLowerCase()} any tile to inspect!`;
     } else if (state.objectPusherOpen) {
       const curPush = getObjectPusherTargetEntity();
@@ -17590,6 +17842,14 @@
       }
       victoryOverlayEl.classList.add("open");
       victoryOverlayEl.setAttribute("aria-hidden", "false");
+      if (isTutorialMode() && state.tutorial && state.winnerId === "p1" && !state.tutorial.rewardShown) {
+        unlockPaletteSwap();
+        state.tutorial.part = 22;
+        state.tutorial.dismissed21 = false;
+        state.tutorial.rewardShown = true;
+        renderTutorialBanner();
+      }
+      syncTutorialBannerHost();
     } else {
       victoryOverlayEl.classList.remove("open");
       victoryOverlayEl.setAttribute("aria-hidden", "true");
@@ -18461,8 +18721,17 @@
       syncUI();
       return;
     }
+    if (!tutCanInspectBoard()) {
+      return;
+    }
+    // Unlocked Tutorial AI Reward: clicking your fighter in the center of the Main Menu Hub cycles color palettes!
+    if (isMenuMode() && hasUnlockedPaletteSwap() && hit.row === state.units.p1.row && hit.col === state.units.p1.col) {
+      hideMobileSpacePopup(true);
+      cyclePlayerPalette();
+      return;
+    }
     state.inspectedTile = hit;
-    const isReachable = state.reachable.has(tileKey(hit.row, hit.col));
+    const isReachable = tutCanMove() && state.reachable.has(tileKey(hit.row, hit.col));
     if (isReachable) {
       hideEntityTooltip();
       const pm = state.touchPendingMove;
@@ -18617,12 +18886,17 @@
   }
 
   document.getElementById("btn-deck").addEventListener("click", () => {
-    if (state.modalMode === "deck") closeCardModal(); else openCardModal("deck");
+    if (!tutCanClickDeck()) return;
+    if (state.modalMode === "deck") {
+      if (tutCanCloseCardModal()) closeCardModal();
+    } else {
+      openCardModal("deck");
+    }
   });
 
   const btnHandEl = document.getElementById("btn-hand");
   btnHandEl.addEventListener("click", (e) => {
-    if (!areOnlineClassesReady()) return;
+    if (!areOnlineClassesReady() || !tutCanClickActions()) return;
     const vu = state.units[isOnline() ? net.localSide : state.activeSide];
     if (isMyTurn() && isOnTileType(vu, "void")) {
       if (lastPointerType === "touch" || isMobileViewport()) {
@@ -18651,12 +18925,16 @@
   btnHandEl.addEventListener("mouseleave", hideCursorTooltip);
 
   document.getElementById("btn-discard").addEventListener("click", () => {
+    if (!tutCanClickDiscard()) return;
     if (state.modalMode === "discard") closeCardModal(); else openCardModal("discard");
   });
 
-  document.getElementById("btn-close-deck").addEventListener("click", closeCardModal);
+  document.getElementById("btn-close-deck").addEventListener("click", () => {
+    if (!tutCanCloseCardModal()) return;
+    closeCardModal();
+  });
   deckOverlayEl.addEventListener("click", (e) => {
-    if (e.target === deckOverlayEl) closeCardModal();
+    if (e.target === deckOverlayEl && tutCanCloseCardModal()) closeCardModal();
   });
 
   document.getElementById("btn-stats-p1").addEventListener("click", () => {
@@ -18676,7 +18954,7 @@
       else if (net.modalOpen) closeMpModal();
       else if (state.statsEditorUnitId) closeStatsModal();
       else if (state.modalMode === "action_confirm") { state.actionConfirm = null; state.modalMode = "hand"; renderCardModal(); }
-      else if (isCardModalOpen()) closeCardModal();
+      else if (isCardModalOpen()) { if (tutCanCloseCardModal()) closeCardModal(); }
       else if (state.tileStonePlaceActive) { state.tileStonePlaceActive = false; state.tileStonePlaceSrc = null; refreshReachable(); syncUI(); }
       else if (state.dronePlaceActive || state.droneRepositionActive) { state.dronePlaceActive = false; state.dronePlaceSrc = null; state.droneRepositionActive = false; refreshReachable(); syncUI(); }
       else if (state.objectPusherOpen && state.objectPusherTarget) { state.objectPusherTarget = null; state.objectPusherChoices = null; syncUI(); }
@@ -18686,7 +18964,14 @@
 
   const btnEndEl = document.getElementById("btn-end-turn");
   btnEndEl.addEventListener("click", () => {
-    if (!isMyTurn() || !areOnlineClassesReady()) return;
+    if (!isMyTurn() || !areOnlineClassesReady() || !tutCanClickEndTurn()) return;
+    if (isTutorialMode() && tutPart() === 5) {
+      // Trick step! Clicking End Turn pulls up Part 6 instead of ending the turn
+      state.tutorial.part = 6;
+      renderTutorialBanner();
+      syncUI();
+      return;
+    }
     const au = state.units[state.activeSide];
     if (!state.busy && !state.winnerId && !state.pendingAttack && mustDownloadToEndTurn(au)) {
       if (lastPointerType === "touch" || isMobileViewport()) {
@@ -20827,14 +21112,26 @@
     if (modeConfirmSubEl) modeConfirmSubEl.textContent = `${modeObj.title} · ${modeObj.subtitle}`;
     if (modeConfirmBodyEl) {
       const isLocked = isHubModeLocked(modeObj);
-      modeConfirmBodyEl.innerHTML = `
-        <div class="mc-desc">${modeObj.desc}</div>
-        <div class="mc-meta${modeObj.comingSoon || isLocked ? " warn" : ""}">${isLocked ? "🔒 Visit How to Play (C2) at least once to unlock this mode." : modeObj.detail}</div>
-        <div class="mc-actions">
-          <button type="button" id="btn-mc-cancel" class="mc-btn">← Back to Hub</button>
-          <button type="button" id="btn-mc-enter" class="mc-btn primary"${modeObj.comingSoon || isLocked ? " disabled" : ""}>${modeObj.cta}</button>
-        </div>
-      `;
+      if (modeKey === "tutorial") {
+        modeConfirmBodyEl.innerHTML = `
+          <div class="mc-desc">${modeObj.desc}</div>
+          <div class="mc-meta">${modeObj.detail}</div>
+          <div class="mc-actions">
+            <button type="button" id="btn-mc-cancel" class="mc-btn">← Back to Hub</button>
+            <button type="button" id="btn-mc-enter" class="mc-btn primary">Basics of Gameplay</button>
+            <button type="button" id="btn-mc-mystery" class="mc-btn" disabled title="Locked — future tutorial lesson">???</button>
+          </div>
+        `;
+      } else {
+        modeConfirmBodyEl.innerHTML = `
+          <div class="mc-desc">${modeObj.desc}</div>
+          <div class="mc-meta${modeObj.comingSoon || isLocked ? " warn" : ""}">${isLocked ? "🔒 Visit How to Play (C2) at least once to unlock this mode." : modeObj.detail}</div>
+          <div class="mc-actions">
+            <button type="button" id="btn-mc-cancel" class="mc-btn">← Back to Hub</button>
+            <button type="button" id="btn-mc-enter" class="mc-btn primary"${modeObj.comingSoon || isLocked ? " disabled" : ""}>${modeObj.cta}</button>
+          </div>
+        `;
+      }
       const cancelBtn = document.getElementById("btn-mc-cancel");
       const enterBtn = document.getElementById("btn-mc-enter");
       if (cancelBtn) cancelBtn.addEventListener("click", () => closeModeConfirmModal(true));
@@ -20974,21 +21271,53 @@
     }
   }
 
-  // --- How to Play Scripted Interactive Tutorial ---
+  // --- How to Play: 22-Part "Basics of Gameplay" Scripted Tutorial + AI Sparring ---
+  const TUTORIAL_PARTS = {
+    1:  { badge: "BASICS OF GAMEPLAY · PART 1/21",  body: "Welcome to Project Last Hope. Thank you for trying our game. In this tutorial we'll try to run you through the basics of how to play the game so you can get right into playing around with our systems.", next: true },
+    2:  { badge: "BASICS OF GAMEPLAY · PART 2/21",  body: "Much of this game takes place on a <strong>BATTLEFIELD</strong> like this. At any point during battle (even your opponent's turn), you can click/tap on any tilespace on the field to get a readout of the space. This will include valuable information like what floor type the space has, and information about any enemies, allies or objects occupying that space.", next: true },
+    3:  { badge: "BASICS OF GAMEPLAY · PART 3/21",  body: "In this game, you take turns moving around the board and attacking each other, or setting up defenses and buffs to make yourself stronger. Much of the damage in this game comes from <strong>MELEE</strong> attacks, which require your opponent to be nearby, so you will need to move closer.", next: true },
+    4:  { badge: "BASICS OF GAMEPLAY · PART 4/21",  body: "Your ability to move around will be affected by a few different things, but most of all your Mobility (<strong>MBL</strong>) stat. But don't worry about the more complicated stuff for now. The important thing you need to know is that the game will show you where you can move with this highlight on the ground. This is your <strong>\"Walkable Range\"</strong>. Click on this space (<strong>D3</strong>) to inspect it, then click again to move there.", next: true },
+    4.5:{ badge: "MOVE TO D3!",                     body: "Move to <strong>D3</strong>!", compact: true, next: false },
+    5:  { badge: "BASICS OF GAMEPLAY · PART 5/21",  body: "Now, you have some actions you can use here, but for the sake of the tutorial, let's just end your turn. Go ahead and click <strong>END TURN</strong> over there.", next: false },
+    6:  { badge: "BASICS OF GAMEPLAY · PART 6/21",  body: "Oh, right, I almost forgot. Before you can end your turn...", next: true },
+    7:  { badge: "BASICS OF GAMEPLAY · PART 7/21",  body: "You need to download some <strong>BATTLE CARDS</strong> from your <strong>DECK</strong>!", next: true },
+    8:  { badge: "BASICS OF GAMEPLAY · PART 8/21",  body: "Battle Cards are the lifeblood of combat here in the game, but you can't use them right away. You have to download them into your hand, first.", next: true },
+    9:  { badge: "BASICS OF GAMEPLAY · PART 9/21",  body: "This is where your in-hand cards would be... <strong>IF YOU HAD ANY!!!</strong>", next: true },
+    10: { badge: "BASICS OF GAMEPLAY · PART 10/21", body: "You can download a number of cards each turn relative to your <strong>TAC</strong> stat. For a normie <strong>MEMORY-Type</strong> like you, that means <strong>2 cards per turn</strong>, so select any two cards here (or just one, if you're feeling cheeky), then close the deck. Once you've done that, you can end your turn!", next: false },
+    11: { badge: "BASICS OF GAMEPLAY · PART 11/21", body: "Now it's the enemy's turn. You can tell by the sudden change in atmosphere.", next: true },
+    12: { badge: "BASICS OF GAMEPLAY · PART 12/21", body: "I know what you're thinking. It's HIS first turn, too, so he doesn't have any cards he can use either, right?", next: true },
+    13: { badge: "BASICS OF GAMEPLAY · PART 13/21", body: "I'll explain this later, but for now, you need to <strong>REACT!</strong>", next: true },
+    14: { badge: "BASICS OF GAMEPLAY · PART 14/21", body: "These are your <strong>AVAILABLE REACTIONS</strong>. As you can see, you have your choice of 3 different ones.", next: true },
+    15: { badge: "BASICS OF GAMEPLAY · PART 15/21", body: "Each reaction will have a Probability (<strong>PRB</strong>) rating. This tells you how likely a reaction is to succeed. <strong>PRB=0</strong> doesn't mean it's going to fail, this actually means you have about a 50/50 chance. (For this lesson, though, this reaction will succeed because we're, like, SUPER nice. Aren't we SUPER NICE?). Also, notice down here...", next: true },
+    16: { badge: "BASICS OF GAMEPLAY · PART 16/21", body: "You always have the option to simply eat the damage. This can be useful even if you have valid reactions, if the attack is low damage and you want to conserve your cards and commands for more impactful clashes. Now, pick <strong>Brace for Impact</strong> and let's move on.", next: false },
+    16.5:{ badge: "BASICS OF GAMEPLAY · CLASH!",    body: "Watch the guaranteed <strong>8</strong> roll succeed, then click <strong>Continue</strong>!", compact: true, next: false },
+    17: { badge: "BASICS OF GAMEPLAY · PART 17/21", body: "Now, how'd he do that without any cards? I'll show you.", next: true },
+    18: { badge: "BASICS OF GAMEPLAY · PART 18/21", body: "These are your <strong>COMMANDS</strong>. Commands are different from your cards. They're always available to use, but you can only use them once each turn. And if you use them on your turn, they won't be available as a reaction on your opponent's turn (barring some odd exceptions). So even though these are more-or-less free attacks and defenses, you still want to be careful with how and when you use them.", next: true },
+    19: { badge: "BASICS OF GAMEPLAY · PART 19/21", body: "One last thing I will tell you before I go!", next: true },
+    20: { badge: "BASICS OF GAMEPLAY · PART 20/21", body: "Cards you use will end up here. You can look at this anytime, and you'll want to keep tabs of what's in your <strong>DISCARD</strong> pile, because there are some cards that allow you to retrieve other cards from your Discard Pile!", next: true },
+    21: { badge: "BASICS OF GAMEPLAY · COMPLETE!",  body: "If you want, you can practice beating up this AI-controlled player, or you can go back to the menu and try some REAL game modes! Come back here if you need a refresher anytime.", next: false, sparringEnd: true },
+    22: { badge: "BONUS UNLOCKED · COLOR PALETTE!", body: "Heeey not bad. Just for sticking around and beating the tutorial AI, I'll let you swap your color pallette in the menu by clicking your guy in the center. Go ahead. Try it out.", next: false, rewardEnd: true }
+  };
+
   function syncTutorialBannerHost() {
     const tutBannerEl = document.getElementById("tutorial-banner");
     if (!tutBannerEl) return;
     const reactOv = document.getElementById("react-overlay");
     const deckOv = document.getElementById("deck-overlay");
+    const vicOv = document.getElementById("victory-overlay");
     const bfArea = document.querySelector(".battlefield-area");
     const bfTopBar = bfArea ? bfArea.querySelector(".battlefield-top-bar") : null;
-    const showInReact = isTutorialMode() && Boolean(reactOv && reactOv.classList.contains("open"));
-    const showInDeck = !showInReact && isTutorialMode() && Boolean(deckOv && deckOv.classList.contains("open"));
+    const showInVic = isTutorialMode() && Boolean(vicOv && vicOv.classList.contains("open"));
+    const showInReact = !showInVic && isTutorialMode() && Boolean(reactOv && reactOv.classList.contains("open"));
+    const showInDeck = !showInVic && !showInReact && isTutorialMode() && Boolean(deckOv && deckOv.classList.contains("open"));
 
+    if (vicOv) vicOv.classList.toggle("has-tutorial-banner", showInVic);
     if (reactOv) reactOv.classList.toggle("has-tutorial-banner", showInReact);
     if (deckOv) deckOv.classList.toggle("has-tutorial-banner", showInDeck);
 
-    if (showInReact && reactOv) {
+    if (showInVic && vicOv) {
+      if (tutBannerEl.parentElement !== vicOv) vicOv.insertBefore(tutBannerEl, vicOv.firstChild);
+    } else if (showInReact && reactOv) {
       if (tutBannerEl.parentElement !== reactOv) reactOv.insertBefore(tutBannerEl, reactOv.firstChild);
     } else if (showInDeck && deckOv) {
       if (tutBannerEl.parentElement !== deckOv) deckOv.insertBefore(tutBannerEl, deckOv.firstChild);
@@ -21000,49 +21329,214 @@
 
   function renderTutorialBanner() {
     if (!isTutorialMode() || !state.tutorial) return;
+    const bannerEl = document.getElementById("tutorial-banner");
     const badgeEl = document.getElementById("tut-step-badge");
     const bodyEl = document.getElementById("tut-body");
     const actEl = document.getElementById("tut-actions");
-    if (!badgeEl || !bodyEl || !actEl) return;
-    const st = state.tutorial.step;
-    const steps = [
-      {
-        badge: "HOW TO PLAY · STEP 1/5 — MOVEMENT & SCANNING",
-        body: "Click (or tap) the glowing <strong>C3 Reinforced Tile</strong> to scan it, then click it again to move there using <strong>Movement Points</strong> (1 MP cardinal · 1.5 MP diagonal). Reinforced Tiles boost your Block PRB (+2) and Block Power (+50)!",
-        actions: ""
-      },
-      {
-        badge: "HOW TO PLAY · STEP 2/5 — DOWNLOADING CARDS",
-        body: "Great! Now open <strong>Deck</strong> on the left Player Console, click <strong>Solar Edge</strong> or <strong>Shadow Star</strong> (or any card) to queue a download, close Deck, and press <strong>End Turn</strong>. Queued cards arrive in your Hand on your next turn!",
-        actions: ""
-      },
-      {
-        badge: "HOW TO PLAY · STEP 3/5 — REACTIONS & 1d8 CLASH",
-        body: "Incoming attack from <strong>Training AI</strong>! When attacked, you can react with <strong>Commands</strong> (permanent, usable once per cycle) or Hand cards using a <strong>1d8 PRB roll</strong>. Pick <strong>Brace for Impact</strong> or <strong>Quick Step</strong> — this tutorial roll is guaranteed to succeed!",
-        actions: ""
-      },
-      {
-        badge: "HOW TO PLAY · STEP 4/5 — ACTIONS & STRIKING BACK",
-        body: "Your turn! Notice the Command you reacted with is on cooldown this turn, while your downloaded card arrived in <strong>Actions</strong>. Open <strong>Actions</strong> and attack <strong>Training AI</strong> — their defense roll is scripted to miss so you can see a direct hit!",
-        actions: ""
-      },
-      {
-        badge: "HOW TO PLAY · STEP 5/5 — READY FOR BATTLE!",
-        body: "Direct hit! You've learned the core loop: <strong>Move → Download → Action → React</strong>. Remember: <strong>Tile Stones</strong> block Line of Sight (and can be pushed/pulled with Solar Palm), terrain tiles add hazards &amp; buffs, and each Class has its own stats, Commands, and Deck. All Main Menu modes are now unlocked!",
-        actions: `<button type="button" id="btn-tut-finish" class="tut-action-btn">✓ Finish &amp; Return to Main Menu</button>`
+    if (!bannerEl || !badgeEl || !bodyEl || !actEl) return;
+
+    const tut = state.tutorial;
+    bannerEl.classList.remove("tut-compact", "tut-warn");
+
+    if (tut.wrongMovePopup) {
+      bannerEl.classList.add("tut-warn");
+      badgeEl.textContent = "HOLD ON!";
+      bodyEl.innerHTML = "Okay, you COULD move here, but... just for the tutorial, let's not. Okay?";
+      actEl.innerHTML = `<button type="button" id="btn-tut-reset-pos" class="tut-action-btn">Okay, back to D1!</button>`;
+      actEl.classList.remove("hidden");
+      const rstBtn = document.getElementById("btn-tut-reset-pos");
+      if (rstBtn) {
+        rstBtn.addEventListener("click", () => {
+          tut.wrongMovePopup = false;
+          state.units.p1.row = 3;
+          state.units.p1.col = 0;
+          state.units.p1.lastMoveDir = null;
+          state.units.p1.mpHalf = 4;
+          state.mpSpentThisTurnHalf = 0;
+          refreshReachable();
+          renderTutorialBanner();
+          syncUI();
+        });
       }
-    ];
-    const cur = steps[Math.min(st, steps.length - 1)];
+      return;
+    }
+
+    if (tut.waitingDeckAuto) {
+      bannerEl.classList.add("tut-compact");
+      badgeEl.textContent = "OPENING DECK…";
+      bodyEl.innerHTML = "Look over at your <strong>DECK</strong> button…";
+      actEl.innerHTML = "";
+      actEl.classList.add("hidden");
+      return;
+    }
+
+    const cur = TUTORIAL_PARTS[tut.part] || TUTORIAL_PARTS[1];
+    if (cur.compact) bannerEl.classList.add("tut-compact");
     badgeEl.textContent = cur.badge;
     bodyEl.innerHTML = cur.body;
-    if (cur.actions) {
-      actEl.innerHTML = cur.actions;
+
+    if (cur.next) {
+      actEl.innerHTML = `<button type="button" id="btn-tut-next" class="tut-action-btn">Next →</button>`;
       actEl.classList.remove("hidden");
-      const finBtn = document.getElementById("btn-tut-finish");
-      if (finBtn) finBtn.addEventListener("click", () => { markTutorialVisited(); enterMainMenu(); });
+      const nBtn = document.getElementById("btn-tut-next");
+      if (nBtn) nBtn.addEventListener("click", advanceTutorialPart);
+    } else if (cur.sparringEnd) {
+      actEl.innerHTML = `
+        <button type="button" id="btn-tut-spar" class="tut-action-btn">Keep Fighting AI</button>
+        <button type="button" id="btn-tut-menu" class="tut-action-btn">← Main Menu</button>
+      `;
+      actEl.classList.remove("hidden");
+      const sBtn = document.getElementById("btn-tut-spar");
+      const mBtn = document.getElementById("btn-tut-menu");
+      if (sBtn) sBtn.addEventListener("click", () => { tut.dismissed21 = true; syncUI(); });
+      if (mBtn) mBtn.addEventListener("click", () => { markTutorialVisited(); enterMainMenu(); });
+    } else if (cur.rewardEnd) {
+      actEl.innerHTML = `<button type="button" id="btn-tut-finish" class="tut-action-btn">← Try It Out on Main Menu!</button>`;
+      actEl.classList.remove("hidden");
+      const fBtn = document.getElementById("btn-tut-finish");
+      if (fBtn) fBtn.addEventListener("click", () => { markTutorialVisited(); enterMainMenu(); });
     } else {
       actEl.innerHTML = "";
       actEl.classList.add("hidden");
+    }
+  }
+
+  function advanceTutorialPart() {
+    if (!isTutorialMode() || !state.tutorial) return;
+    const tut = state.tutorial;
+    const p = tut.part;
+
+    if (p === 1) {
+      tut.part = 2;
+      renderTutorialBanner();
+      syncUI();
+      return;
+    }
+    if (p === 2) {
+      tut.part = 3;
+      renderTutorialBanner();
+      syncUI();
+      return;
+    }
+    if (p === 3) {
+      tut.part = 4;
+      refreshReachable();
+      renderTutorialBanner();
+      syncUI();
+      return;
+    }
+    if (p === 4) {
+      tut.part = 4.5;
+      hideMobileSpacePopup(true);
+      refreshReachable();
+      renderTutorialBanner();
+      syncUI();
+      return;
+    }
+    if (p === 6) {
+      tut.part = 7;
+      renderTutorialBanner();
+      syncUI();
+      return;
+    }
+    if (p === 7) {
+      tut.part = 8;
+      renderTutorialBanner();
+      syncUI();
+      return;
+    }
+    if (p === 8) {
+      // Force-open Actions screen and highlight the entire "Cards in Hand" section for Part 9!
+      tut.part = 9;
+      openCardModal("hand");
+      renderTutorialBanner();
+      syncUI();
+      return;
+    }
+    if (p === 9) {
+      // Close Actions screen, highlight DECK for 2 seconds, then auto-open DECK for Part 10!
+      closeCardModal();
+      tut.waitingDeckAuto = true;
+      renderTutorialBanner();
+      syncUI();
+      const delayMs = state.animate ? 2000 : 120;
+      scheduleTimeout(() => {
+        if (!isTutorialMode() || !state.tutorial || !state.tutorial.waitingDeckAuto) return;
+        state.tutorial.waitingDeckAuto = false;
+        state.tutorial.part = 10;
+        openCardModal("deck");
+        renderTutorialBanner();
+        syncUI();
+      }, delayMs);
+      return;
+    }
+    if (p === 11) {
+      // Animate Training AI moving from B5 (1,4) -> B3 (1,2), no attack yet!
+      const p2 = state.units.p2;
+      const movePath = [{ row: 1, col: 4 }, { row: 1, col: 3 }, { row: 1, col: 2 }];
+      p2.mpHalf = Math.max(0, p2.mpHalf - 4);
+      animateUnitAlongPath("p2", movePath, 0.14, () => {
+        pushLog("[Tutorial] Training AI moved B5 → B3 (2 MP).");
+        if (!isTutorialMode() || !state.tutorial) return;
+        state.tutorial.part = 12;
+        renderTutorialBanner();
+        syncUI();
+      });
+      return;
+    }
+    if (p === 12) {
+      // Training AI lunges with Command: Solar Edge from B3 (1,2) -> D3 (3,2)!
+      const p2 = state.units.p2;
+      const lungePath = [{ row: 1, col: 2 }, { row: 2, col: 2 }, { row: 3, col: 2 }];
+      const lungedFrom = { row: 1, col: 2 };
+      animateUnitAlongPath("p2", lungePath, 0.22, () => {
+        if (!isTutorialMode() || !state.tutorial) return;
+        markCommandUsed(p2, "solar_edge");
+        pushLog("[Tutorial] Training AI lunged B3 → D3 with Command: Solar Edge!");
+        state.tutorial.part = 13;
+        state.tutorial.forceRoll = "p1_success";
+        openReactionPrompt("p2", "p1", "solar_edge", { isShot: false, isLunge: true, lungedFrom, lungePath });
+        renderTutorialBanner();
+        syncUI();
+      });
+      return;
+    }
+    if (p === 13 || p === 14 || p === 15) {
+      tut.part = p + 1;
+      renderPendingAttackModal();
+      renderTutorialBanner();
+      syncUI();
+      return;
+    }
+    if (p === 17) {
+      // Force-open P1's Actions screen and highlight COMMANDS for Part 18!
+      tut.part = 18;
+      openCardModal("hand");
+      renderTutorialBanner();
+      syncUI();
+      return;
+    }
+    if (p === 18) {
+      closeCardModal();
+      tut.part = 19;
+      renderTutorialBanner();
+      syncUI();
+      return;
+    }
+    if (p === 19) {
+      tut.part = 20;
+      renderTutorialBanner();
+      syncUI();
+      return;
+    }
+    if (p === 20) {
+      // Return ALL control to the player and let them spar against Training AI!
+      tut.part = 21;
+      tut.forceRoll = null;
+      refreshReachable();
+      renderTutorialBanner();
+      syncUI();
+      return;
     }
   }
 
@@ -21057,31 +21551,39 @@
 
     state.appMode = "tutorial";
     state.pveMode = false;
-    state.tutorial = { step: 0, forceRoll: null, aiBusy: false, finished: false };
+    state.tutorial = {
+      part: 1,
+      wrongMovePopup: false,
+      forceRoll: null,
+      waitingDeckAuto: false,
+      dismissed21: false,
+      aiBusy: false,
+      rewardShown: false
+    };
     GRID_SIZE = 5;
     lastProj3D = null;
     getBoardFrameSprite(GRID_SIZE);
 
-    state.battlefieldName = "Training Simulation";
+    state.battlefieldName = "Basics of Gameplay";
+    // 5x5 Concrete with Lava at A1 (0,0) and Reinforced at E5 (4,4)
     state.baseGrid = [
-      ["concrete", "concrete", "concrete", "concrete", "lava"],
+      ["lava",     "concrete", "concrete", "concrete", "concrete"],
       ["concrete", "concrete", "concrete", "concrete", "concrete"],
-      ["concrete", "concrete", "metal",    "concrete", "concrete"],
       ["concrete", "concrete", "concrete", "concrete", "concrete"],
-      ["concrete", "concrete", "concrete", "concrete", "concrete"]
+      ["concrete", "concrete", "concrete", "concrete", "concrete"],
+      ["concrete", "concrete", "concrete", "concrete", "metal"]
     ];
-    state.baseObjects = [
-      { kind: "tile_stone", row: 2, col: 1, mimicTile: "concrete", reinforcedBonus: false }
-    ];
-    state.spawns = { p1: { row: 3, col: 1 }, p2: { row: 2, col: 3 } };
+    state.baseObjects = [];
+    // P1 at D1 (row 3, col 0), AI P2 at B5 (row 1, col 4)
+    state.spawns = { p1: { row: 3, col: 0 }, p2: { row: 1, col: 4 } };
     state.selectedClasses.p1 = "memory";
     state.selectedClasses.p2 = "memory";
     resizeBattlefieldCanvas();
     resetBattlefield();
     state.units.p2.name = "Training AI";
-    state.units.p1.mpHalf = 6; // give 3 MP on Turn 1 so C3 (1.5px diag) is cleanly reachable right away!
+    state.units.p1.mpHalf = 4; // 2 MP on Turn 1 -> exact reach to D3 (3,2)!
     state.log = [
-      "Training Simulation: Welcome! Follow the green How to Play banner above — or press Skip Tutorial anytime."
+      "Basics of Gameplay: Follow the green tutorial prompts above — or press Skip Tutorial anytime."
     ];
     renderLog();
     refreshReachable();
@@ -21091,89 +21593,198 @@
 
   function onTutorialPlayerMoved(row, col) {
     if (!isTutorialMode() || !state.tutorial) return;
-    if (state.tutorial.step === 0 && row === 2 && col === 2) {
-      state.tutorial.step = 1;
-      pushLog("[Tutorial] Nice move! Standing on Reinforced Tile C3 gives +2 Block PRB and +50 Block Power.");
-      renderTutorialBanner();
-      syncUI();
+    if (state.tutorial.part === 4.5) {
+      if (row === 3 && col === 2) {
+        // Player moved to D3!
+        state.tutorial.part = 5;
+        state.tutorial.wrongMovePopup = false;
+        pushLog("[Tutorial] Nice! Moved into D3.");
+        refreshReachable();
+        renderTutorialBanner();
+        syncUI();
+      } else {
+        // Playful wrong-move popup and reset back to D1!
+        state.tutorial.wrongMovePopup = true;
+        renderTutorialBanner();
+        syncUI();
+      }
     }
   }
 
-  function runTutorialAiAttack() {
-    if (!isTutorialMode() || !state.tutorial || state.activeSide !== "p2" || state.winnerId) return;
-    state.tutorial.forceRoll = "p1_success";
+  function tutorialAiQueueDownloads(p2, preferredIds = []) {
+    if (!p2 || p2.deck.length === 0 || p2.hand.length >= HAND_MAX_SIZE) return;
+    const limit = Math.min(p2.dlBudget || 2, HAND_MAX_SIZE - p2.hand.length, p2.deck.length);
+    const chosen = [];
+    preferredIds.forEach((cid) => {
+      for (let i = 0; i < p2.deck.length && chosen.length < limit; i++) {
+        if (p2.deck[i] === cid && !chosen.includes(i)) chosen.push(i);
+      }
+    });
+    for (let i = 0; i < p2.deck.length && chosen.length < limit; i++) {
+      if (!chosen.includes(i)) chosen.push(i);
+    }
+    p2.stagedDownloads = chosen;
+  }
+
+  function runTutorialSparringTurn() {
+    if (!isTutorialMode() || !state.tutorial || state.activeSide !== "p2" || state.winnerId || state.busy || state.pendingAttack) return;
     const p2 = state.units.p2;
     const p1 = state.units.p1;
-    // Give Training AI a Solar Arrow in hand and fire it at Player 1!
-    p2.hand.push("solar_arrow");
-    const idx = p2.hand.length - 1;
-    pushLog("[Tutorial] Training AI fires a Solar Arrow (SHOT) — react to test the 1d8 PRB clash!");
-    fireShotBeam(p2, p1, "#fde047");
-    discardFromHand(p2, idx);
-    openReactionPrompt("p2", "p1", "solar_arrow", { isShot: true });
-    renderTutorialBanner();
-    syncUI();
+    // Queue 2 useful cards for next turn so Training AI stays armed
+    tutorialAiQueueDownloads(p2, ["shadow_star", "hawk_tracer", "solar_fangs", "solar_edge", "vulcan_buster", "shadow_scythe"]);
+
+    const tryAttackOrEnd = () => {
+      if (!isTutorialMode() || state.activeSide !== "p2" || state.winnerId || state.pendingAttack) return;
+      // 1. Try a melee or shot card from Hand first, then Command: Solar Edge
+      const tryCard = (cardId, isCmd, handIdx, copyKind) => {
+        const card = BATTLE_CARDS[cardId];
+        if (!card || (card.kind !== "melee" && card.kind !== "shot")) return false;
+        const info = getEnemyAttackInfo(p2, p1, card, copyKind);
+        if (!info || !info.canHit) return false;
+        if (card.kind === "shot") {
+          if (isCmd) markCommandUsed(p2, cardId);
+          else discardFromHand(p2, handIdx);
+          fireShotBeam(p2, p1, "#f43f5e");
+          pushLog(`[Training AI] Fired ${card.name} (SHOT) at ${p1.name}!`);
+          openReactionPrompt("p2", "p1", cardId, { isShot: true });
+          return true;
+        }
+        // Melee attack (adjacent, lunge, or teleport)
+        if (isCmd) markCommandUsed(p2, cardId);
+        else discardFromHand(p2, handIdx);
+        if (info.isTeleport) {
+          const teleportedFrom = { row: p2.row, col: p2.col };
+          p2.row = p1.row; p2.col = p1.col;
+          pushLog(`[Training AI] Teleported and struck with ${card.name}!`);
+          openReactionPrompt("p2", "p1", cardId, { isShot: false, isTeleport: true, teleportedFrom });
+          return true;
+        }
+        if (info.isLunge && info.path && info.path.length >= 2) {
+          const lungedFrom = { row: p2.row, col: p2.col };
+          animateUnitAlongPath("p2", info.path, 0.22, () => {
+            pushLog(`[Training AI] Lunged with ${card.name}!`);
+            openReactionPrompt("p2", "p1", cardId, { isShot: false, isLunge: true, lungedFrom, lungePath: info.path });
+          });
+          return true;
+        }
+        pushLog(`[Training AI] Struck with ${card.name}!`);
+        openReactionPrompt("p2", "p1", cardId, { isShot: false });
+        return true;
+      };
+
+      for (let i = 0; i < p2.hand.length; i++) {
+        const cid = handCardId(p2.hand[i]);
+        const ck = handCopyKind(p2.hand[i]);
+        if (tryCard(cid, false, i, ck)) return;
+      }
+      if (!isCommandUsed(p2, "solar_edge") && tryCard("solar_edge", true, null, null)) return;
+
+      // Otherwise end turn cleanly
+      scheduleTimeout(() => {
+        if (isTutorialMode() && state.activeSide === "p2" && !state.busy && !state.pendingAttack && !state.winnerId) {
+          endActiveTurn(true);
+        }
+      }, 360);
+    };
+
+    // Move closer to Player 1 if currently > 1px away (avoiding Lava A1!)
+    const curDist = Math.max(Math.abs(p2.row - p1.row), Math.abs(p2.col - p1.col));
+    if (curDist > 1) {
+      const reach = computeReachable("p2");
+      let best = null, bestScore = curDist * 100;
+      reach.forEach((ent) => {
+        if (tileAt(ent.row, ent.col) === "lava" || tileAt(ent.row, ent.col) === "void") return;
+        const d = Math.hypot(ent.row - p1.row, ent.col - p1.col);
+        const sc = d * 100 + ent.costHalf;
+        if (sc < bestScore) { bestScore = sc; best = ent; }
+      });
+      if (best && best.path && best.path.length >= 2) {
+        p2.mpHalf = Math.max(0, p2.mpHalf - best.costHalf);
+        const fromLbl = coordLabel(p2.row, p2.col);
+        const toLbl = coordLabel(best.row, best.col);
+        animateUnitAlongPath("p2", best.path, 0.16, () => {
+          pushLog(`[Training AI] Moved ${fromLbl} → ${toLbl}.`);
+          scheduleTimeout(tryAttackOrEnd, 280);
+        });
+        return;
+      }
+    }
+    tryAttackOrEnd();
   }
 
   function scheduleTutorialAiDefense() {
     if (!isTutorialMode() || !state.tutorial || !state.pendingAttack || state.pendingAttack.defenderId !== "p2") return;
-    state.tutorial.forceRoll = "ai_fail";
-    // Auto-pick Command: Quick Step for Training AI after a short beat so Player 1 watches the scripted 1d8 fail & hit!
+    // During free sparring (Part 21+), Training AI defends fairly using normal 1d8 rolls!
+    state.tutorial.forceRoll = null;
     scheduleTimeout(() => {
       if (!isTutorialMode() || !state.pendingAttack || state.pendingAttack.defenderId !== "p2" || state.pendingAttack.phase !== "choose") return;
       const p2 = state.units.p2;
-      if (p2 && !isCommandUsed(p2, "quick_step")) {
-        startReactionClash("quick_step", null, { kind: "command", commandId: "quick_step" });
+      const pa = state.pendingAttack;
+      const atkCard = BATTLE_CARDS[pa.atkCardId];
+      // Pick best available command reaction (Brace / Quick Step / Solar Edge)
+      const candidates = ["brace_for_impact", "quick_step", "solar_edge"].filter((cid) => {
+        if (isCommandUsed(p2, cid)) return false;
+        const dc = BATTLE_CARDS[cid];
+        return dc && isReactionCardUsableAgainstAttack(dc, pa, null, null);
+      });
+      if (candidates.length > 0 && !(atkCard && atkCard.phasing && candidates[0] === "brace_for_impact" && candidates.length > 1)) {
+        const pick = (atkCard && atkCard.phasing) ? (candidates.find((c) => c !== "brace_for_impact") || candidates[0]) : candidates[0];
+        startReactionClash(pick, null, { kind: "command", commandId: pick });
       } else {
-        resolveTakeHit();
+        resolveReactionSkip();
       }
-    }, 520);
+    }, 480);
   }
 
   function onTutorialTurnChanged() {
     if (!isTutorialMode() || !state.tutorial) return;
+    const tut = state.tutorial;
     if (state.activeSide === "p2") {
-      if (state.tutorial.step <= 1) {
-        state.tutorial.step = 2;
+      if (tut.part === 10) {
+        // Part 10 -> Part 11: atmosphere flips to P2's turn, AI waits for player to read Part 11!
+        tut.part = 11;
         renderTutorialBanner();
         syncUI();
-        scheduleTimeout(() => runTutorialAiAttack(), 650);
-      } else {
-        // Any subsequent AI turn in tutorial simply passes back to Player 1 cleanly
-        scheduleTimeout(() => {
-          if (isTutorialMode() && state.activeSide === "p2" && !state.busy && !state.pendingAttack) {
-            endActiveTurn(true);
-          }
-        }, 450);
+        return;
       }
-    } else if (state.activeSide === "p1" && state.tutorial.step === 2) {
-      state.tutorial.step = 3;
-      state.tutorial.forceRoll = "ai_fail";
-      pushLog("[Tutorial] Your downloaded card arrived in Actions! Open Actions and strike Training AI.");
-      renderTutorialBanner();
-      syncUI();
+      if (tut.part >= 21) {
+        scheduleTimeout(() => runTutorialSparringTurn(), 520);
+      }
+    } else if (state.activeSide === "p1") {
+      if (tut.part === 16.5) {
+        // P2 just downloaded 2 Quick Draws and ended turn -> show Part 17!
+        tut.part = 17;
+        tut.forceRoll = null;
+        renderTutorialBanner();
+        syncUI();
+      }
     }
   }
 
   function onTutorialReactionResolved() {
     if (!isTutorialMode() || !state.tutorial) return false;
-    if (state.tutorial.step === 2 && state.activeSide === "p2") {
-      state.tutorial.forceRoll = null;
-      pushLog("[Tutorial] Reaction succeeded! Training AI ends its turn.");
+    const tut = state.tutorial;
+    if (tut.part === 16.5 && state.activeSide === "p2") {
+      // Player finished Part 16 Brace clash -> Training AI downloads 2 Quick Draws & ends P2's turn!
+      tut.forceRoll = null;
+      const p2 = state.units.p2;
+      tutorialAiQueueDownloads(p2, ["quick_draw", "quick_draw"]);
+      pushLog("[Tutorial] Training AI queued 2 Quick Draws and ended its turn.");
       scheduleTimeout(() => {
         if (isTutorialMode() && state.activeSide === "p2" && !state.busy && !state.pendingAttack) {
           endActiveTurn(true);
         }
-      }, 650);
+      }, state.animate ? 550 : 60);
       syncUI();
       return true;
     }
-    if (state.tutorial.step === 3 && state.activeSide === "p1") {
-      state.tutorial.forceRoll = null;
-      state.tutorial.step = 4;
-      state.tutorial.finished = true;
-      pushLog("[Tutorial] Training complete! All game modes on the Main Menu are unlocked.");
-      renderTutorialBanner();
+    if (tut.part >= 21 && state.activeSide === "p2" && !state.winnerId) {
+      // Free sparring: Training AI finished attacking P1, now end P2's turn cleanly
+      scheduleTimeout(() => {
+        if (isTutorialMode() && state.activeSide === "p2" && !state.busy && !state.pendingAttack && !state.winnerId) {
+          endActiveTurn(true);
+        }
+      }, 420);
       syncUI();
       return true;
     }

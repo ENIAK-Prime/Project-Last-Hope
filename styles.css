@@ -37,6 +37,23 @@
   --screen-glow: rgba(220, 38, 56, 0.18);
 }
 
+.game-screen.theme-green {
+  --screen-bg: #020c06;
+  --hud-bg: rgba(3, 18, 9, 0.86);
+  --hud-card: rgba(6, 30, 16, 0.82);
+  --hud-active-bg: rgba(10, 52, 28, 0.84);
+  --hud-border: rgba(34, 197, 94, 0.30);
+  --hud-border-bright: rgba(74, 222, 128, 0.68);
+  --accent: #22c55e;
+  --accent-soft: #86efac;
+  --accent-dark: #031d0d;
+  --accent-btn-top: #22c55e;
+  --accent-btn-bot: #15803d;
+  --text-main: #e6fff0;
+  --text-muted: #7bc496;
+  --screen-glow: rgba(34, 197, 94, 0.18);
+}
+
 * {
   box-sizing: border-box;
   margin: 0;
@@ -5170,15 +5187,17 @@ body {
   filter: brightness(1.1);
 }
 
-/* Dock the Tutorial banner directly atop Reaction / Deck overlays so it is never blotted out */
+/* Dock the Tutorial banner directly atop Reaction / Deck / Victory overlays so it is never blotted out */
 #react-overlay.has-tutorial-banner,
-#deck-overlay.has-tutorial-banner {
+#deck-overlay.has-tutorial-banner,
+#victory-overlay.has-tutorial-banner {
   flex-direction: column;
   gap: 10px;
   padding: 12px 16px;
 }
 #react-overlay.has-tutorial-banner > .tutorial-banner,
-#deck-overlay.has-tutorial-banner > .tutorial-banner {
+#deck-overlay.has-tutorial-banner > .tutorial-banner,
+#victory-overlay.has-tutorial-banner > .tutorial-banner {
   width: min(100%, 590px);
   margin: 0;
   flex-shrink: 0;
@@ -5187,6 +5206,79 @@ body {
 #deck-overlay.has-tutorial-banner > .deck-modal {
   max-height: calc(100% - 108px);
   min-height: 0;
+}
+
+/* Compact "Move to D3!" note & wrong-move warning banner */
+.tutorial-banner.tut-compact {
+  width: auto;
+  min-width: 240px;
+  padding: 6px 14px;
+}
+.tutorial-banner.tut-warn {
+  border-color: rgba(251, 191, 36, 0.85);
+  background: rgba(38, 24, 6, 0.96);
+  color: #fef3c7;
+}
+.tutorial-banner.tut-warn .tut-step-badge {
+  color: #fbbf24;
+}
+
+/* Interactive Tutorial Spotlight Highlights */
+.tut-highlight {
+  position: relative;
+  outline: 2.5px solid #4ade80 !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 18px rgba(74, 222, 128, 0.72), inset 0 0 10px rgba(74, 222, 128, 0.25) !important;
+  z-index: 25 !important;
+  animation: tutPulseGlow 1.15s ease-in-out infinite alternate;
+}
+.tut-highlight-locked {
+  position: relative;
+  outline: 2.5px solid #f59e0b !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 18px rgba(245, 158, 11, 0.72) !important;
+  z-index: 25 !important;
+}
+.tut-highlight-locked::after {
+  content: "Locked!";
+  position: absolute;
+  top: -11px;
+  right: 8px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #f59e0b;
+  color: #111827;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+}
+.tut-section-highlight {
+  outline: 2.5px solid #4ade80 !important;
+  outline-offset: 3px;
+  border-radius: 9px;
+  box-shadow: 0 0 22px rgba(74, 222, 128, 0.55) !important;
+  background: rgba(12, 46, 26, 0.28);
+}
+.tut-prb-highlight {
+  outline: 2px solid #4ade80 !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 14px rgba(74, 222, 128, 0.85) !important;
+}
+.tut-react-locked {
+  opacity: 0.45 !important;
+  pointer-events: none !important;
+  filter: saturate(0.5);
+}
+.battle-card.tut-react-locked:has(.tut-prb-highlight) {
+  opacity: 0.94 !important;
+  filter: none;
+}
+@keyframes tutPulseGlow {
+  from { box-shadow: 0 0 10px rgba(74, 222, 128, 0.48), inset 0 0 6px rgba(74, 222, 128, 0.16); }
+  to   { box-shadow: 0 0 22px rgba(74, 222, 128, 0.88), inset 0 0 12px rgba(74, 222, 128, 0.34); }
 }
 
 /* Sandbox Admin Tour Callout (shares green cyber-scanner aesthetic!) */
