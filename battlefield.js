@@ -1716,7 +1716,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v122";
+  const BUILD_VERSION = "v123";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
   const TUTORIAL_VISITED_KEY = "plh_tutorial_visited_v1";
   const SANDBOX_TOUR_SEEN_KEY = "plh_sandbox_tour_seen_v1";
@@ -16337,11 +16337,16 @@
     }
 
     // Coordinate labels along outer 3D edges (pinned to canvas top/left in Side view when scrolled on larger boards)
+    const activePal3D = getActivePaletteKey();
+    const palSoftHex = activePal3D === "red" ? "#ffa8b2"
+      : activePal3D === "green" ? "#86efac"
+      : activePal3D === "purple" ? "#e9d5ff"
+      : "#93e1ff";
     if (state.showCoords) {
       ctx.save();
       ctx.font = "bold 12px ui-monospace, SFMono-Regular, Consolas, monospace";
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillStyle = isP2 ? "#ffa8b2" : "#93e1ff";
+      ctx.fillStyle = palSoftHex;
       ctx.shadowColor = "rgba(0,0,0,0.9)"; ctx.shadowBlur = 4;
       for (let c = 0; c < GRID_SIZE; c++) {
         const p = proj.project(tileWx(c), -B - 19, 15.75);
@@ -16364,6 +16369,119 @@
           ctx.fillText(`SE (${ROWS[GRID_SIZE - 1]}${COLS[GRID_SIZE - 1]})`, peLast.x, Math.min(ch - 10, peLast.y + 8));
         }
       }
+      ctx.restore();
+    }
+
+    // Minimalist Holographic North Indicator (arrow + "N") along the top-right edge in SE Corner view
+    if (proj.isSE) {
+      const holoAccent = activePal3D === "red" ? "#ff4558"
+        : activePal3D === "green" ? "#22c55e"
+        : activePal3D === "purple" ? "#c048ff"
+        : "#38bdf8";
+      const holoRgb = activePal3D === "red" ? "255, 69, 88"
+        : activePal3D === "green" ? "34, 197, 94"
+        : activePal3D === "purple" ? "192, 72, 255"
+        : "56, 189, 248";
+      const holoSoftRgb = activePal3D === "red" ? "255, 163, 173"
+        : activePal3D === "green" ? "134, 239, 172"
+        : activePal3D === "purple" ? "233, 213, 255"
+        : "147, 225, 255";
+
+      const edgeOffset = state.showCoords ? 50 : 38;
+      const anchorWx = panWx;
+      const anchorWy = -B - edgeOffset;
+      const anchorWz = 15.75;
+      const pBase = proj.project(anchorWx, anchorWy, anchorWz);
+      const pNorthRef = proj.project(anchorWx, anchorWy - 26, anchorWz);
+      const pEastRef = proj.project(anchorWx + 26, anchorWy, anchorWz);
+
+      // Compute projected screen-space North (-wy) and East (+wx) unit vectors
+      let nvx = pNorthRef.x - pBase.x, nvy = pNorthRef.y - pBase.y;
+      const nLen = Math.hypot(nvx, nvy) || 1;
+      nvx /= nLen; nvy /= nLen;
+      let evx = pEastRef.x - pBase.x, evy = pEastRef.y - pBase.y;
+      const eLen = Math.hypot(evx, evy) || 1;
+      evx /= eLen; evy /= eLen;
+
+      // Keep indicator cleanly inside the top-right viewport when scrolled on 7x7 / 9x9 boards
+      const cxN = Math.min(cw - 44, Math.max(44, pBase.x));
+      const cyN = Math.max(42, Math.min(ch - 44, pBase.y));
+      const sz = Math.max(0.82, Math.min(1.18, proj.scale * (GRID_SIZE === 3 ? 0.62 : 0.72)));
+
+      const tSec = state.tick * 0.05;
+      const pulse = state.animate ? (0.86 + 0.14 * Math.sin(tSec * 1.4)) : 0.94;
+      const flicker = state.animate ? (0.93 + 0.07 * Math.sin(tSec * 9.5)) : 1.0;
+      const bob = state.animate ? Math.sin(tSec * 1.3) * 1.8 : 0;
+
+      // Isometric holographic compass dart pointing strictly along the projected North vector
+      const tipLen = 22 * sz;
+      const tailLen = 9 * sz;
+      const wingBack = 4 * sz;
+      const wingHalf = 10.5 * sz;
+
+      const ptTip   = { x: cxN + nvx * tipLen, y: cyN + nvy * tipLen };
+      const ptTail  = { x: cxN - nvx * tailLen, y: cyN - nvy * tailLen };
+      const ptLeft  = { x: cxN - nvx * wingBack - evx * wingHalf, y: cyN - nvy * wingBack - evy * wingHalf };
+      const ptRight = { x: cxN - nvx * wingBack + evx * wingHalf, y: cyN - nvy * wingBack + evy * wingHalf };
+
+      ctx.save();
+      // Subtle holographic ambient glow under arrow
+      const haloR = 26 * sz;
+      const halo = ctx.createRadialGradient(cxN, cyN, 2, cxN, cyN, haloR);
+      halo.addColorStop(0, `rgba(${holoRgb}, ${(0.24 * pulse).toFixed(2)})`);
+      halo.addColorStop(1, `rgba(${holoRgb}, 0)`);
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.ellipse(cxN, cyN, haloR, haloR * 0.62, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.shadowColor = holoAccent;
+      ctx.shadowBlur = 11;
+
+      // Faceted two-tone holographic arrow (brighter upper facet + translucent lower facet)
+      ctx.fillStyle = `rgba(${holoSoftRgb}, ${(0.88 * flicker).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.moveTo(ptTip.x, ptTip.y);
+      ctx.lineTo(ptLeft.x, ptLeft.y);
+      ctx.lineTo(ptTail.x, ptTail.y);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = `rgba(${holoRgb}, ${(0.52 * flicker).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.moveTo(ptTip.x, ptTip.y);
+      ctx.lineTo(ptRight.x, ptRight.y);
+      ctx.lineTo(ptTail.x, ptTail.y);
+      ctx.closePath();
+      ctx.fill();
+
+      // Crisp holographic rim outline around the dart
+      ctx.strokeStyle = `rgba(${holoSoftRgb}, ${(0.95 * pulse).toFixed(2)})`;
+      ctx.lineWidth = 1.4;
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      ctx.moveTo(ptTip.x, ptTip.y);
+      ctx.lineTo(ptRight.x, ptRight.y);
+      ctx.lineTo(ptTail.x, ptTail.y);
+      ctx.lineTo(ptLeft.x, ptLeft.y);
+      ctx.closePath();
+      ctx.stroke();
+
+      // Floating glowing "N" hovered cleanly above the compass dart
+      const nX = cxN - nvx * (4 * sz);
+      const nY = cyN - 17 * sz + bob;
+      ctx.font = `800 ${Math.round(14 * sz)}px "Segoe UI", system-ui, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.shadowColor = holoAccent;
+      ctx.shadowBlur = 10;
+      ctx.fillStyle = `rgba(255, 255, 255, ${(0.96 * flicker).toFixed(2)})`;
+      ctx.fillText("N", nX, nY);
+      ctx.shadowBlur = 4;
+      ctx.strokeStyle = `rgba(${holoRgb}, 0.55)`;
+      ctx.lineWidth = 0.7;
+      ctx.strokeText("N", nX, nY);
+
       ctx.restore();
     }
 
