@@ -227,8 +227,9 @@
       kind: "melee",
       lungeHalf: 0,      // No lunge: strikes same-space or PULLs (REELs) within 2px
       pullRangeHalf: 4,  // Can PULL/REEL targets within 2px into user's space
+      pushDistHalf: 6,   // Push range: 3px (5px in Siege Mode)
       canPull: true,
-      canPush: true, // On hit (attack or reaction), option to shove target to any space within 2px
+      canPush: true, // On hit (attack or reaction), option to shove target to any space within 3px
       reactionKind: "COUNTER",
       counterStyle: "CATCH",
       statKey: "tgh",
@@ -1709,7 +1710,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v115";
+  const BUILD_VERSION = "v116";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
   const TUTORIAL_VISITED_KEY = "plh_tutorial_visited_v1";
   const SANDBOX_TOUR_SEEN_KEY = "plh_sandbox_tour_seen_v1";
@@ -1718,8 +1719,8 @@
   const GAUNTLET_RECORDS_KEY = "plh_gauntlet_records_v1";
   const GAUNTLET_CLASSES = ["memory", "secure", "breach", "detect"];
   const GAUNTLET_WAVE_HEAL = 100;
-  const PALETTE_CYCLE = ["cyan", "red", "green"];
-  const PALETTE_LABELS = { cyan: "Blue", red: "Red", green: "Green" };
+  const PALETTE_CYCLE = ["cyan", "red", "green", "purple"];
+  const PALETTE_LABELS = { cyan: "Blue", red: "Red", green: "Green", purple: "Purple" };
 
   const HUB_MODES = {
     "1,0": {
@@ -2104,25 +2105,27 @@
   function getPaletteAccentRgba(palKey, a) {
     if (palKey === "red") return `rgba(255, 68, 88, ${a})`;
     if (palKey === "green") return `rgba(34, 197, 94, ${a})`;
+    if (palKey === "purple") return `rgba(192, 72, 255, ${a})`;
     return `rgba(56, 189, 248, ${a})`;
   }
   function getPaletteStrokeRgba(palKey, a) {
     if (palKey === "red") return `rgba(255, 100, 118, ${a})`;
     if (palKey === "green") return `rgba(74, 222, 128, ${a})`;
+    if (palKey === "purple") return `rgba(216, 130, 255, ${a})`;
     return `rgba(96, 205, 255, ${a})`;
   }
 
   function renderMatrix(stepMotion) {
     const pal = getActivePaletteKey();
-    mctx.fillStyle = pal === "red" ? "#0c0203" : pal === "green" ? "#020c06" : "#020710";
+    mctx.fillStyle = pal === "red" ? "#0c0203" : pal === "green" ? "#020c06" : pal === "purple" ? "#090212" : "#020710";
     mctx.fillRect(0, 0, matrixW, matrixH);
 
     const grad = mctx.createRadialGradient(
       matrixW * 0.65, matrixH * 0.5, 20,
       matrixW * 0.65, matrixH * 0.5, Math.max(matrixW, matrixH) * 0.62
     );
-    grad.addColorStop(0, pal === "red" ? "rgba(64, 10, 16, 0.42)" : pal === "green" ? "rgba(10, 66, 30, 0.42)" : "rgba(10, 42, 78, 0.42)");
-    grad.addColorStop(1, pal === "red" ? "rgba(10, 2, 3, 0)" : pal === "green" ? "rgba(2, 12, 6, 0)" : "rgba(2, 7, 16, 0)");
+    grad.addColorStop(0, pal === "red" ? "rgba(64, 10, 16, 0.42)" : pal === "green" ? "rgba(10, 66, 30, 0.42)" : pal === "purple" ? "rgba(62, 16, 98, 0.44)" : "rgba(10, 42, 78, 0.42)");
+    grad.addColorStop(1, pal === "red" ? "rgba(10, 2, 3, 0)" : pal === "green" ? "rgba(2, 12, 6, 0)" : pal === "purple" ? "rgba(9, 2, 18, 0)" : "rgba(2, 7, 16, 0)");
     mctx.fillStyle = grad;
     mctx.fillRect(0, 0, matrixW, matrixH);
 
@@ -2159,6 +2162,10 @@
           if (j === 0) mctx.fillStyle = `rgba(200, 255, 218, ${(0.78 * col.depth).toFixed(2)})`;
           else if (j < 3) mctx.fillStyle = `rgba(52, 224, 118, ${(0.62 * fade).toFixed(2)})`;
           else mctx.fillStyle = `rgba(16, 158, 72, ${(0.46 * fade).toFixed(2)})`;
+        } else if (pal === "purple") {
+          if (j === 0) mctx.fillStyle = `rgba(243, 212, 255, ${(0.78 * col.depth).toFixed(2)})`;
+          else if (j < 3) mctx.fillStyle = `rgba(192, 72, 255, ${(0.64 * fade).toFixed(2)})`;
+          else mctx.fillStyle = `rgba(134, 34, 204, ${(0.48 * fade).toFixed(2)})`;
         } else {
           if (j === 0) mctx.fillStyle = `rgba(196, 238, 255, ${(0.78 * col.depth).toFixed(2)})`;
           else if (j < 3) mctx.fillStyle = `rgba(56, 189, 248, ${(0.62 * fade).toFixed(2)})`;
@@ -2485,8 +2492,8 @@
   function getTileStonePushOptions(obj, pusher = null) {
     const out = [];
     if (pusher) {
-      const maxPushHalf = 4 + siegeRangeBonusHalf(pusher);
-      // Push range centered on the player (2px normally, 4px in Siege Mode)
+      const maxPushHalf = 6 + siegeRangeBonusHalf(pusher);
+      // Push range centered on the player (3px normally, 5px in Siege Mode)
       for (let r = 0; r < GRID_SIZE; r++) {
         for (let c = 0; c < GRID_SIZE; c++) {
           if (r === obj.row && c === obj.col) continue;
@@ -2501,8 +2508,8 @@
       return out;
     }
     const dirs = [
-      [-1, 0, 2], [1, 0, 2], [0, -1, 2], [0, 1, 2],
-      [-1, -1, 1], [-1, 1, 1], [1, -1, 1], [1, 1, 1]
+      [-1, 0, 3], [1, 0, 3], [0, -1, 3], [0, 1, 3],
+      [-1, -1, 2], [-1, 1, 2], [1, -1, 2], [1, 1, 2]
     ];
     for (let i = 0; i < dirs.length; i++) {
       const [dr, dc, maxSteps] = dirs[i];
@@ -3549,6 +3556,12 @@
       2: hexToRgb("#462531"), 3: hexToRgb("#693949"), 4: hexToRgb("#965b6e"),
       d: hexToRgb("#63101e"), n: hexToRgb("#ff2846"), h: hexToRgb("#ff7d90"), w: hexToRgb("#ffe8ec"),
       glowCss: "rgba(255, 40, 70, 0.24)", sparkCss: "#ff7d90"
+    },
+    purple: {
+      k: hexToRgb("#0a0410"), 0: hexToRgb("#160c24"), 1: hexToRgb("#26163b"),
+      2: hexToRgb("#3b235c"), 3: hexToRgb("#5b388a"), 4: hexToRgb("#865dc2"),
+      d: hexToRgb("#4c1278"), n: hexToRgb("#c048ff"), h: hexToRgb("#e39eff"), w: hexToRgb("#fbf0ff"),
+      glowCss: "rgba(192, 72, 255, 0.25)", sparkCss: "#e39eff"
     }
   };
   let P1_PAL_KEY = hasUnlockedPaletteSwap() ? loadSavedP1Palette() : "cyan";
@@ -5974,7 +5987,7 @@
       row: state.units.p1.row,
       col: state.units.p1.col,
       text: `${p1Lbl.toUpperCase()} / ${p2Lbl.toUpperCase()}!`,
-      fxType: P1_PAL_KEY === "green" ? "counter" : P1_PAL_KEY === "red" ? "lava" : "dodge",
+      fxType: P1_PAL_KEY === "purple" ? "abyss" : P1_PAL_KEY === "green" ? "counter" : P1_PAL_KEY === "red" ? "lava" : "dodge",
       framesLeft: 46,
       maxFrames: 46
     };
@@ -7357,7 +7370,7 @@
     const siegeActive = Boolean(fromSiege || (pusher && pusher.siegeState === "active"));
     // Siege Mode bonus: Vulcan Sledge gains the option to skip its forced push, and all pushes gain +2px range!
     const forced = Boolean(card && card.forcedPush && !siegeActive);
-    const baseDistHalf = (card && card.pushDistHalf) || 4;
+    const baseDistHalf = (card && card.pushDistHalf) || 6;
     const distHalf = baseDistHalf + (siegeActive ? 4 : 0);
     const options = (card && card.forcedPush)
       ? getForcedPushTilesForTarget(targetUnit, distHalf)
@@ -17297,11 +17310,12 @@
     const activeUnit = state.units[state.activeSide];
     const shared = areSharingSpace();
 
-    // Dynamic Blue / Red / Green UI theme based on active player's palette
+    // Dynamic Blue / Red / Green / Purple UI theme based on active player's palette
     const activePalKey = getActivePaletteKey();
     gameScreenEl.classList.toggle("theme-p1", activePalKey === "cyan");
     gameScreenEl.classList.toggle("theme-p2", activePalKey === "red");
     gameScreenEl.classList.toggle("theme-green", activePalKey === "green");
+    gameScreenEl.classList.toggle("theme-purple", activePalKey === "purple");
 
     // Sync Admin Tile Painter, Object Placer & Entity Placer UI
     const mapEdBtn = document.getElementById("btn-map-editor");
@@ -17723,7 +17737,7 @@
         hint.innerHTML = isLocalPlayerSide(state.pushChoice.pusherId)
           ? (state.pushChoice.forced
               ? `<strong>${pName} — Push Tile Stone!</strong> Click a highlighted direction to shove the stone (deals up to <strong>${slamCapDmg} DMG</strong> to non-HEAVY targets) and relocate into its space!`
-              : `<strong>Solar Palm PUSH (Tile Stone)!</strong> Click any highlighted space within 2px of <strong>${pusher.name}</strong> to shove the stone (deals up to <strong>${slamCapDmg} DMG</strong> to non-HEAVY targets), or press <strong>Skip Push</strong>.`)
+              : `<strong>Solar Palm PUSH (Tile Stone)!</strong> Click any highlighted space within 3px of <strong>${pusher.name}</strong> to shove the stone (deals up to <strong>${slamCapDmg} DMG</strong> to non-HEAVY targets), or press <strong>Skip Push</strong>.`)
           : `<strong>${pName} PUSH!</strong> Waiting for <strong>${pusher.name}</strong> to shove the Tile Stone…`;
       } else {
         const pushedTarget = getCombatUnitById(state.pushChoice.targetId);
@@ -17731,7 +17745,7 @@
         hint.innerHTML = isLocalPlayerSide(state.pushChoice.pusherId)
           ? (state.pushChoice.forced
               ? `<strong>${pCardName} FORCED PUSH (3px / Edge)!</strong> Click a highlighted space to knock back <strong>${pushedTarget ? pushedTarget.name : "target"}</strong> (cannot skip).`
-              : `<strong>${pCardName} PUSH!</strong> Click any highlighted space within 2px to shove <strong>${pushedTarget ? pushedTarget.name : "target"}</strong>, or press <strong>Skip Push</strong>.`)
+              : `<strong>${pCardName} PUSH!</strong> Click any highlighted space within 3px to shove <strong>${pushedTarget ? pushedTarget.name : "target"}</strong>, or press <strong>Skip Push</strong>.`)
           : `<strong>${pCardName} PUSH!</strong> Waiting for <strong>${pusher.name}</strong> to choose a shove destination…`;
       }
     } else if (state.attackTargetSelect) {

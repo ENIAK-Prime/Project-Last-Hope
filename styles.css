@@ -54,6 +54,23 @@
   --screen-glow: rgba(34, 197, 94, 0.18);
 }
 
+.game-screen.theme-purple {
+  --screen-bg: #090212;
+  --hud-bg: rgba(16, 5, 28, 0.86);
+  --hud-card: rgba(26, 10, 44, 0.82);
+  --hud-active-bg: rgba(48, 18, 80, 0.84);
+  --hud-border: rgba(192, 72, 255, 0.32);
+  --hud-border-bright: rgba(216, 130, 255, 0.68);
+  --accent: #c048ff;
+  --accent-soft: #e9d5ff;
+  --accent-dark: #19052b;
+  --accent-btn-top: #a855f7;
+  --accent-btn-bot: #6b21a8;
+  --text-main: #f7ebff;
+  --text-muted: #b68fd4;
+  --screen-glow: rgba(168, 85, 247, 0.22);
+}
+
 * {
   box-sizing: border-box;
   margin: 0;
@@ -1500,8 +1517,8 @@ body {
 
 /* Class Type (Bottom-Right Diagonal) */
 .deck-name-item.class-memory {
-  --class-bg: rgba(14, 165, 233, 0.56);
-  --class-bdr: #38bdf8;
+  --class-bg: rgba(16, 214, 96, 0.56);
+  --class-bdr: #39ff88;
 }
 
 .deck-name-item.class-secure {
@@ -1698,9 +1715,9 @@ body {
 
 /* Class Tags */
 .card-tag-pill.tag-class-memory {
-  background: rgba(56, 189, 248, 0.26);
-  color: #bae6fd;
-  border-color: #38bdf8;
+  background: rgba(34, 224, 112, 0.24);
+  color: #b6ffce;
+  border-color: #39ff88;
 }
 
 .card-tag-pill.tag-class-secure {
@@ -5380,7 +5397,7 @@ body {
   border-color: #fb923c;
   box-shadow: 0 6px 18px rgba(249, 115, 22, 0.22);
 }
-.gauntlet-class-card.cls-memory { border-color: rgba(56, 189, 248, 0.55); }
+.gauntlet-class-card.cls-memory { border-color: rgba(57, 255, 136, 0.62); }
 .gauntlet-class-card.cls-secure { border-color: rgba(168, 85, 247, 0.60); }
 .gauntlet-class-card.cls-breach { border-color: rgba(244, 63, 94, 0.60); }
 .gauntlet-class-card.cls-detect { border-color: rgba(96, 165, 250, 0.58); }
