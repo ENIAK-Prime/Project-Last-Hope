@@ -1684,9 +1684,13 @@
     showCoords: false,
     showReachable: true,
     animate: true,
-    viewMode: "2d",   // "2d" | "side" | "se"
+    viewMode: "se",   // "2d" | "side" | "se" (default: SE Corner Ortho!)
     projMode: "ortho", // "ortho" | "persp"
-    camRow: 2,        // current smooth camera center row (locked to 2 on 5×5; pans [2..GRID_SIZE-3] on 7×7/9×9)
+    appMode: "menu",   // "menu" | "sandbox" | "online" | "tutorial"
+    modeConfirm: null, // null | "gauntlet" | "sandbox" | "online" | "tutorial"
+    tutorial: null,    // null | { step, forceRoll, aiBusy, finished }
+    sandboxTour: null, // null | { step }
+    camRow: 2,        // current smooth camera center row (locked to 2 on 5×5; 1 on 3×3 hub; pans on 7×7/9×9)
     camCol: 2,        // current smooth camera center col
     camTargetRow: 2,
     camTargetCol: 2,
@@ -1704,8 +1708,96 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v108";
+  const BUILD_VERSION = "v111";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
+  const TUTORIAL_VISITED_KEY = "plh_tutorial_visited_v1";
+  const SANDBOX_TOUR_SEEN_KEY = "plh_sandbox_tour_seen_v1";
+
+  const HUB_MODES = {
+    "1,0": {
+      key: "gauntlet",
+      row: 1,
+      col: 0,
+      coord: "B1",
+      tile: "coal",
+      title: "Gauntlet Mode",
+      shortLabel: "GAUNTLET",
+      subtitle: "Endless PvE Survival vs. Phantasms",
+      question: "Challenge the Gauntlet?",
+      desc: "Face escalating waves of randomized battlefields and Phantasm encounters! Your Deck refreshes between waves, your HP carries over (+100 HP heal per cleared wave), and each Class tracks its own Best Wave & Time.",
+      detail: "Coming in the next update! Complete How to Play and practice in Sandbox Mode to prepare your classes.",
+      cta: "Coming Next Update",
+      comingSoon: true
+    },
+    "0,1": {
+      key: "sandbox",
+      row: 0,
+      col: 1,
+      coord: "A2",
+      tile: "sand",
+      title: "Sandbox Mode",
+      shortLabel: "SANDBOX",
+      subtitle: "Full Battlefield & Admin Testing Suite",
+      question: "Enter Sandbox Mode?",
+      desc: "Experiment freely with all 21 tile types, Tile Stones, Phantasms, 5×5 / 7×7 / 9×9 arenas, PvE AI testing, and custom TESTER stats & decks using the Admin Console.",
+      detail: "Includes a quick guided tour of the Admin Console tools and a button to return to the Main Menu anytime.",
+      cta: "Enter Sandbox",
+      comingSoon: false
+    },
+    "1,2": {
+      key: "online",
+      row: 1,
+      col: 2,
+      coord: "B3",
+      tile: "dark",
+      title: "Online Duel",
+      shortLabel: "ONLINE DUEL",
+      subtitle: "Peer-to-Peer 1v1 Match vs. a Friend",
+      question: "Start an Online Duel?",
+      desc: "Host a room or join a friend's room code for a live 1v1 tactical duel with pre-battle Class selection, selectable battlefield sizes, live chat, and mutual rematch/restart.",
+      detail: "Opens the Online Match lobby immediately. You can return to the Main Menu anytime.",
+      cta: "Open Online Lobby",
+      comingSoon: false
+    },
+    "2,1": {
+      key: "tutorial",
+      row: 2,
+      col: 1,
+      coord: "C2",
+      tile: "training_mat",
+      title: "How to Play",
+      shortLabel: "HOW TO PLAY",
+      subtitle: "Interactive Guided Battle Tutorial",
+      question: "Enter How to Play?",
+      desc: "Play a quick, scripted match against a Training AI covering Space Inspection, Movement Points, Downloading Cards, Commands vs. Hand Cards, and 1d8 Clash Reactions.",
+      detail: "Includes a Skip Tutorial button anytime. Visiting How to Play unlocks all other game modes on the Main Menu!",
+      cta: "Start Tutorial",
+      comingSoon: false
+    }
+  };
+
+  function hasVisitedTutorial() {
+    try { return localStorage.getItem(TUTORIAL_VISITED_KEY) === "1"; } catch (_) { return false; }
+  }
+  function markTutorialVisited() {
+    try { localStorage.setItem(TUTORIAL_VISITED_KEY, "1"); } catch (_) {}
+  }
+  function hasSeenSandboxTour() {
+    try { return localStorage.getItem(SANDBOX_TOUR_SEEN_KEY) === "1"; } catch (_) { return false; }
+  }
+  function markSandboxTourSeen() {
+    try { localStorage.setItem(SANDBOX_TOUR_SEEN_KEY, "1"); } catch (_) {}
+  }
+  const isMenuMode = () => state.appMode === "menu";
+  const isSandboxMode = () => state.appMode === "sandbox";
+  const isTutorialMode = () => state.appMode === "tutorial";
+  const isOnlineAppMode = () => state.appMode === "online";
+  function getHubModeAt(row, col) {
+    return HUB_MODES[tileKey(row, col)] || null;
+  }
+  function isHubModeLocked(modeObj) {
+    return Boolean(modeObj && modeObj.key !== "tutorial" && !hasVisitedTutorial());
+  }
 
   function loadSavedPlayerName() {
     try { return (localStorage.getItem(PLAYER_NAME_KEY) || "").trim().slice(0, 18); } catch (_) { return ""; }
@@ -1762,7 +1854,11 @@
   const isViewerTurn = () => net.mode === "local" || (net.status === "connected" && net.localSide === state.activeSide);
   const canControlSide = (side) => net.mode === "local" || (net.status === "connected" && (net.actingAsSide || net.localSide) === side);
   const isMyTurn = () => net.mode === "local" || (net.status === "connected" && (net.actingAsSide || net.localSide) === state.activeSide);
-  const canUseAdminTools = () => net.mode === "local" || (net.mode === "host" && !net.matchStarted);
+  const canUseAdminTools = () => {
+    if (isMenuMode() || isTutorialMode()) return false;
+    if (isOnlineAppMode() && !isOnline()) return false;
+    return net.mode === "local" || (net.mode === "host" && !net.matchStarted);
+  };
 
   function markMatchStarted() {
     if (!isOnline() || net.matchStarted) return;
@@ -1888,7 +1984,7 @@
   let lastPointerType = "mouse";
   let touchNoteTimer = null;
   const isRestartModalOpen = () => Boolean(restartOverlayEl && restartOverlayEl.classList.contains("open"));
-  const isAnyModalOpen = () => isCardModalOpen() || state.statsEditorUnitId !== null || net.modalOpen || net.chatOpen || net.namePromptOpen || net.classPromptOpen || isRestartModalOpen();
+  const isAnyModalOpen = () => isCardModalOpen() || state.statsEditorUnitId !== null || state.modeConfirm !== null || net.modalOpen || net.chatOpen || net.namePromptOpen || net.classPromptOpen || isRestartModalOpen();
 
   const CODE_GLYPHS = "01{}[]()<>/=;:+*#&$@%0123456789ABCDEFabcdef_|-~^";
   const MATRIX_FONT_SIZE = 13;
@@ -2422,7 +2518,7 @@
 
   function computeReachable(moverId) {
     const mover = state.units[moverId];
-    const maxCost = moverId === state.activeSide ? remainingTurnMpHalf(mover) : mover.mpHalf;
+    const maxCost = isMenuMode() ? 18 : (moverId === state.activeSide ? remainingTurnMpHalf(mover) : mover.mpHalf);
 
     const dist = new Map();
     const prev = new Map();
@@ -2444,6 +2540,10 @@
 
         if (nr < 0 || nr >= GRID_SIZE || nc < 0 || nc >= GRID_SIZE) continue;
         if (isMassiveAt(nr, nc)) continue;
+        if (isMenuMode()) {
+          const hm = getHubModeAt(nr, nc);
+          if (hm && isHubModeLocked(hm)) continue;
+        }
 
         const nextCost = cur.cost + stepCost;
         if (nextCost > maxCost) continue;
@@ -5776,8 +5876,33 @@
   // Turn, Movement, Magnet Pull & Battle Card Combat
   // ---------------------------------------------------------------------------
   function animateUnitAlongPath(unitId, path, speed, onDone) {
-    state.busy = true;
     hideEntityTooltip();
+    if (!state.animate && path && path.length >= 2) {
+      const u = state.units[unitId];
+      for (let i = 1; i < path.length; i++) {
+        const prev = path[i - 1], arrived = path[i];
+        const dr = Math.sign(arrived.row - prev.row), dc = Math.sign(arrived.col - prev.col);
+        if (dr !== 0 || dc !== 0) u.lastMoveDir = { dr, dc };
+        u.row = arrived.row;
+        u.col = arrived.col;
+        if (tileAt(arrived.row, arrived.col) === "lava") {
+          const died = applyLavaDamage(u, "stepped onto");
+          if (died) {
+            state.activePathAnim = null;
+            state.magnetBeam = null;
+            state.busy = false;
+            refreshReachable();
+            syncUI();
+            return;
+          }
+        }
+      }
+      state.activePathAnim = null;
+      state.busy = false;
+      if (onDone) onDone();
+      return;
+    }
+    state.busy = true;
     state.activePathAnim = { unitId, path, segIdx: 0, progress: 0, speed, onDone };
     refreshReachable();
     syncUI();
@@ -6070,15 +6195,28 @@
     cancelSiegeModeOnMove(mover, "moved");
     const fromLabel = coordLabel(mover.row, mover.col);
     const toLabel = coordLabel(row, col);
-    mover.mpHalf -= entry.costHalf;
-    state.mpSpentThisTurnHalf += entry.costHalf;
+    if (!isMenuMode()) {
+      mover.mpHalf -= entry.costHalf;
+      state.mpSpentThisTurnHalf += entry.costHalf;
+    }
 
     animateUnitAlongPath(mover.id, entry.path, 0.11, () => {
+      if (isMenuMode()) {
+        mover.mpHalf = MAX_MP_HALF;
+        state.mpSpentThisTurnHalf = 0;
+        state.inspectedTile = { row, col };
+        refreshReachable();
+        syncUI();
+        const hubMode = getHubModeAt(row, col);
+        if (hubMode) openModeConfirmModal(hubMode.key);
+        return;
+      }
       pushLog(`${mover.name} moved ${fromLabel} → ${toLabel} (${formatMp(entry.costHalf)} MP).`);
       state.inspectedTile = { row, col };
       syncDroneHuntLocks();
       refreshReachable();
       syncUI();
+      if (isTutorialMode()) onTutorialPlayerMoved(row, col);
     });
   }
 
@@ -6364,6 +6502,7 @@
         state.busy = false;
         refreshReachable();
         syncUI();
+        if (isTutorialMode()) onTutorialTurnChanged();
       });
     });
   }
@@ -9183,6 +9322,9 @@
     renderPendingAttackModal();
     refreshReachable();
     syncUI();
+    if (isTutorialMode() && defenderId === "p2") {
+      scheduleTutorialAiDefense();
+    }
   }
 
   function finalizeTileStoneSlam(pa, outcome, opts = {}) {
@@ -10544,7 +10686,14 @@
     const rolls = [];
     let rerollCount = 0;
     let succeeded = false;
-    if (calc.prbMode === "auto_fail") {
+    const tutForce = (isTutorialMode() && state.tutorial) ? state.tutorial.forceRoll : null;
+    if (tutForce === "p1_success" && pa.defenderId === "p1") {
+      rolls.push({ val: 8, kind: "safe" });
+      succeeded = true;
+    } else if (tutForce === "ai_fail" && pa.defenderId === "p2") {
+      rolls.push({ val: 1, kind: "fail" });
+      succeeded = false;
+    } else if (calc.prbMode === "auto_fail") {
       const rolled = 1 + Math.floor(Math.random() * 8);
       rolls.push({ val: rolled, kind: "fail" });
       succeeded = false;
@@ -10743,6 +10892,7 @@
         return;
       }
       if (resumePveAiQueueIfPending()) return;
+      if (onTutorialReactionResolved()) return;
       refreshReachable();
       syncUI();
     });
@@ -11346,6 +11496,7 @@
       pushLog(`${defender.name} negated all damage from ${atkCard.name}!`);
     }
     if (resumePveAiQueueIfPending()) return;
+    if (onTutorialReactionResolved()) return;
     syncUI();
   }
 
@@ -11495,6 +11646,7 @@
     }
 
     if (resumePveAiQueueIfPending()) return;
+    if (onTutorialReactionResolved()) return;
     syncUI();
   }
 
@@ -13907,11 +14059,11 @@
   }
 
   function camMinBound() {
-    return 2;
+    return GRID_SIZE < VIEW_GRID_SIZE ? (GRID_SIZE - 1) / 2 : 2;
   }
 
   function camMaxBound() {
-    return Math.max(2, GRID_SIZE - 3);
+    return GRID_SIZE < VIEW_GRID_SIZE ? (GRID_SIZE - 1) / 2 : Math.max(2, GRID_SIZE - 3);
   }
 
   function clampCamVal(v) {
@@ -14310,9 +14462,10 @@
   function makeProjector3D(viewMode, projMode, cw, ch, panWx = 0, panWy = 0) {
     const isSE = viewMode === "se";
     const isPersp = projMode === "persp";
+    const isSmall = GRID_SIZE === 3;
     const camDist = isSE ? 645 : 585;
-    const spanW = isSE ? (isPersp ? 378 : 374) : 309;
-    const spanH = isSE ? (isPersp ? 290 : 270) : 246;
+    const spanW = (isSE ? (isPersp ? 378 : 374) : 309) * (isSmall ? 0.68 : 1);
+    const spanH = (isSE ? (isPersp ? 290 : 270) : 246) * (isSmall ? 0.68 : 1);
     const padX = isSE ? 12 : 44;
     const padY = isSE ? 14 : 44;
     const scale = Math.min((cw - padX) / spanW, (ch - padY) / spanH);
@@ -14696,6 +14849,21 @@
         } else if (!state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pendingAttack && !state.quickStepActive && !state.tileStonePlaceActive && !state.dronePlaceActive && !state.droneRepositionActive && !state.attackTargetSelect && !state.magnetChoice && !state.pushChoice) {
           if (state.showReachable && state.reachable.has(k)) {
             fillPoly3D(hPts, isP2 ? "rgba(255, 68, 88, 0.18)" : "rgba(56, 189, 248, 0.18)", isP2 ? "rgba(255, 96, 114, 0.78)" : "rgba(96, 205, 255, 0.78)", 1.3);
+          }
+          if (isMenuMode()) {
+            const hm = getHubModeAt(it.r, it.c);
+            if (hm) {
+              const lockedMode = isHubModeLocked(hm);
+              if (lockedMode) {
+                fillPoly3D(hPts, "rgba(6, 10, 18, 0.56)", "rgba(148, 163, 184, 0.35)", 1.2);
+              } else if (hm.key === "tutorial" && !hasVisitedTutorial()) {
+                const bPulse = 0.55 + 0.45 * Math.sin(state.tick * 0.16);
+                fillPoly3D(hPts, `rgba(74, 222, 128, ${(0.22 * bPulse).toFixed(2)})`, "#4ade80", 2.2);
+              }
+            }
+          } else if (isTutorialMode() && state.tutorial && state.tutorial.step === 0 && it.r === 2 && it.c === 2) {
+            const bPulse = 0.55 + 0.45 * Math.sin(state.tick * 0.18);
+            fillPoly3D(hPts, `rgba(74, 222, 128, ${(0.26 * bPulse).toFixed(2)})`, "#4ade80", 2.4);
           }
           if (state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c) {
             if (state.reachable.has(k)) {
@@ -15388,7 +15556,7 @@
       ? Math.max(0.75, rawK * 0.90)
       : Math.max(1, Math.round(rawK * 0.90 * dpr)) / dpr;
     const snapDev = (v) => Math.round(v * dpr) / dpr;
-    const shared = areSharingSpace() && !state.activePathAnim;
+    const shared = !isMenuMode() && areSharingSpace() && !state.activePathAnim;
     const pveClashPhantasms = (isPveMode() && !state.activePathAnim)
       ? getLivingPhantasms().filter((ph) =>
           ph.row === state.units.p1.row &&
@@ -15670,6 +15838,32 @@
 
         lastUnitScreen[ur.uid] = { x: ground.x, y: fy - 19 * pxScale, r: 14.5 * pxScale };
       }
+    }
+
+    if (isMenuMode()) {
+      // Crisp floating Hub Mode labels & lock pills above the 4 mode tiles!
+      Object.values(HUB_MODES).forEach((hm) => {
+        const lockedMode = isHubModeLocked(hm);
+        const topZ = tileHeight3D(tileAt(hm.row, hm.col)) + (hm.key === "gauntlet" || hm.key === "online" ? 44 : 16);
+        const lp = proj.project(tileWx(hm.col), tileWy(hm.row), topZ);
+        const txt = lockedMode ? `🔒 ${hm.shortLabel}` : hm.shortLabel;
+        ctx.save();
+        ctx.font = "bold 10.5px ui-monospace, SFMono-Regular, Consolas, monospace";
+        const tw = ctx.measureText(txt).width + 12;
+        const bx = Math.round(lp.x - tw * 0.5), by = Math.round(lp.y - 10);
+        ctx.fillStyle = lockedMode ? "rgba(10, 14, 22, 0.88)" : (hm.key === "tutorial" && !hasVisitedTutorial()) ? "rgba(6, 38, 22, 0.94)" : "rgba(8, 22, 36, 0.9)";
+        ctx.strokeStyle = lockedMode ? "rgba(148, 163, 184, 0.45)" : (hm.key === "tutorial" && !hasVisitedTutorial()) ? "#4ade80" : "rgba(56, 189, 248, 0.72)";
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, tw, 18, 5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = lockedMode ? "#94a3b8" : (hm.key === "tutorial" && !hasVisitedTutorial()) ? "#bbf7d0" : "#e0f2fe";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(txt, lp.x, by + 9.5);
+        ctx.restore();
+      });
     }
 
     // Floating hit / damage / slide / lava / abyss VFX
@@ -16206,6 +16400,43 @@
       });
     }
 
+    // Main Menu Hub locked-tile shading & Tutorial C3 pulse (2D view parity)
+    if (!state.busy && !state.winnerId && !isAnyModalOpen()) {
+      if (isMenuMode()) {
+        Object.values(HUB_MODES).forEach((hm) => {
+          const cx = ORIGIN_X + hm.col * CELL + CELL / 2;
+          const cy = ORIGIN_Y + hm.row * CELL + CELL / 2;
+          const lockedMode = isHubModeLocked(hm);
+          if (lockedMode) {
+            drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.5, OCT_CUT - 0.4);
+            ctx.fillStyle = "rgba(6, 10, 18, 0.56)";
+            ctx.fill();
+            ctx.lineWidth = 1.4;
+            ctx.strokeStyle = "rgba(148, 163, 184, 0.4)";
+            ctx.stroke();
+          } else if (hm.key === "tutorial" && !hasVisitedTutorial()) {
+            const bPulse = 0.55 + 0.45 * Math.sin(state.tick * 0.16);
+            drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.5, OCT_CUT - 0.4);
+            ctx.fillStyle = `rgba(74, 222, 128, ${(0.22 * bPulse).toFixed(2)})`;
+            ctx.fill();
+            ctx.lineWidth = 2.4;
+            ctx.strokeStyle = "#4ade80";
+            ctx.stroke();
+          }
+        });
+      } else if (isTutorialMode() && state.tutorial && state.tutorial.step === 0) {
+        const cx = ORIGIN_X + 2 * CELL + CELL / 2;
+        const cy = ORIGIN_Y + 2 * CELL + CELL / 2;
+        const bPulse = 0.55 + 0.45 * Math.sin(state.tick * 0.18);
+        drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.5, OCT_CUT - 0.4);
+        ctx.fillStyle = `rgba(74, 222, 128, ${(0.26 * bPulse).toFixed(2)})`;
+        ctx.fill();
+        ctx.lineWidth = 2.4;
+        ctx.strokeStyle = "#4ade80";
+        ctx.stroke();
+      }
+    }
+
     // Hover / pending-move path preview (normal gameplay mode only)
     const previewTile2D = state.touchPendingMove || state.hoveredTile;
     if (!state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pushChoice && !state.attackTargetSelect && !state.quickStepActive && !state.tileStonePlaceActive && !state.dronePlaceActive && !state.droneRepositionActive && previewTile2D) {
@@ -16551,6 +16782,31 @@
       const sp = dFrames[dIdx];
       ctx.drawImage(sp, Math.round(cx - 14), Math.round(dY - 14), 28, 28);
     });
+
+    if (isMenuMode()) {
+      Object.values(HUB_MODES).forEach((hm) => {
+        const lockedMode = isHubModeLocked(hm);
+        const cx = ORIGIN_X + hm.col * CELL + CELL / 2;
+        const cy = ORIGIN_Y + hm.row * CELL + CELL - 6;
+        const txt = lockedMode ? `🔒 ${hm.shortLabel}` : hm.shortLabel;
+        ctx.save();
+        ctx.font = "bold 7.5px ui-monospace, SFMono-Regular, Consolas, monospace";
+        const tw = ctx.measureText(txt).width + 8;
+        const bx = Math.round(cx - tw * 0.5), by = Math.round(cy - 6);
+        ctx.fillStyle = lockedMode ? "rgba(10, 14, 22, 0.9)" : (hm.key === "tutorial" && !hasVisitedTutorial()) ? "rgba(6, 38, 22, 0.94)" : "rgba(8, 22, 36, 0.92)";
+        ctx.strokeStyle = lockedMode ? "rgba(148, 163, 184, 0.45)" : (hm.key === "tutorial" && !hasVisitedTutorial()) ? "#4ade80" : "rgba(56, 189, 248, 0.75)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, tw, 12, 3);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = lockedMode ? "#94a3b8" : (hm.key === "tutorial" && !hasVisitedTutorial()) ? "#bbf7d0" : "#e0f2fe";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(txt, cx, by + 6.3);
+        ctx.restore();
+      });
+    }
 
     // Strike / Counter / Dodge / Block VFX
     if (state.hitFx) {
@@ -16899,14 +17155,44 @@
     if (roundEl) roundEl.textContent = `ROUNDS ${state.roundCount}`;
     document.getElementById("turn-num").textContent = `TURN ${String(state.turnNumber).padStart(2, "0")}`;
 
+    // Sync App Mode layout classes & top controls (Menu Hub / Sandbox / Online Duel / How to Play Tutorial)
+    if (gameScreenEl) {
+      gameScreenEl.classList.toggle("mode-menu", isMenuMode());
+      gameScreenEl.classList.toggle("mode-sandbox", isSandboxMode());
+      gameScreenEl.classList.toggle("mode-online", isOnlineAppMode());
+      gameScreenEl.classList.toggle("mode-tutorial", isTutorialMode());
+    }
+    const hubHeaderEl = document.getElementById("hub-header");
+    const hubLockPillEl = document.getElementById("hub-lock-pill");
+    if (hubHeaderEl) hubHeaderEl.classList.toggle("hidden", !isMenuMode());
+    if (hubLockPillEl) hubLockPillEl.classList.toggle("hidden", !isMenuMode() || hasVisitedTutorial());
+    const tutBannerEl = document.getElementById("tutorial-banner");
+    if (tutBannerEl) tutBannerEl.classList.toggle("hidden", !isTutorialMode());
+    const btnMainMenuEl = document.getElementById("btn-main-menu");
+    const btnSkipTutEl = document.getElementById("btn-skip-tutorial");
+    const btnAdminTourEl = document.getElementById("btn-admin-tour");
+    const btnAdminPveEl = document.getElementById("btn-admin-pve");
+    const adminPveStateEl = document.getElementById("admin-pve-state");
+    if (btnMainMenuEl) btnMainMenuEl.classList.toggle("hidden", isMenuMode());
+    if (btnSkipTutEl) btnSkipTutEl.classList.toggle("hidden", !isTutorialMode());
+    if (btnAdminTourEl) btnAdminTourEl.classList.toggle("hidden", !isSandboxMode());
+    if (btnAdminPveEl) btnAdminPveEl.classList.toggle("active", isPveMode());
+    if (adminPveStateEl) adminPveStateEl.textContent = isPveMode() ? "ON" : "OFF";
+
     // Sync Online Multiplayer header bar, PvE Mode toggle, Chat button & Host pre-match controls
     const netPillEl = document.getElementById("net-status-pill");
     const netBtnEl = document.getElementById("btn-online-lobby");
     const firstTurnBtnEl = document.getElementById("btn-first-turn");
     if (netPillEl) {
-      if (!isOnline()) {
+      if (isSandboxMode()) {
         netPillEl.className = isPveMode() ? "net-pill pve" : "net-pill local";
-        netPillEl.textContent = isPveMode() ? "PVE · PHANTASMS" : "LOCAL";
+        netPillEl.textContent = isPveMode() ? "SANDBOX · PVE" : "SANDBOX";
+      } else if (isTutorialMode()) {
+        netPillEl.className = "net-pill local";
+        netPillEl.textContent = "HOW TO PLAY";
+      } else if (!isOnline()) {
+        netPillEl.className = isPveMode() ? "net-pill pve" : "net-pill local";
+        netPillEl.textContent = isPveMode() ? "PVE · PHANTASMS" : "ONLINE DUEL";
       } else if (net.status === "connected") {
         netPillEl.className = "net-pill " + (isHost() ? "host" : "guest");
         netPillEl.textContent = isHost() ? "ONLINE · P1" : "ONLINE · P2";
@@ -16919,13 +17205,11 @@
       }
     }
     if (btnPveModeEl) {
-      btnPveModeEl.classList.toggle("hidden", isOnline());
-      btnPveModeEl.classList.toggle("active", isPveMode());
-      btnPveModeEl.textContent = isPveMode() ? "PvE: ON" : "PvE: OFF";
+      // Hide top PvE button in Sandbox (moved into Admin Console), Tutorial, Menu & Online!
+      btnPveModeEl.classList.add("hidden");
     }
     if (btnChatEl) {
-      // Keep Chat button visible in Local Mode too for testing, right above the battlefield!
-      btnChatEl.classList.remove("hidden");
+      btnChatEl.classList.toggle("hidden", isMenuMode() || isTutorialMode());
       const hasUnread = net.unreadChat > 0 && !net.chatOpen;
       btnChatEl.classList.toggle("has-unread", hasUnread);
       if (chatUnreadBadgeEl) {
@@ -16934,6 +17218,7 @@
       }
     }
     if (netBtnEl) {
+      netBtnEl.classList.toggle("hidden", !isOnlineAppMode());
       netBtnEl.textContent = isOnline() && net.roomCode ? `Room: ${net.roomCode}` : "Online Match";
     }
     if (btnRestartMatchEl) {
@@ -17075,7 +17360,12 @@
     }
 
     const hint = document.getElementById("stage-hint");
-    if (state.objectPusherOpen) {
+    if (isMenuMode()) {
+      const verb = lastPointerType === "touch" ? "Tap" : "Click";
+      hint.innerHTML = hasVisitedTutorial()
+        ? `<strong>Main Menu:</strong> ${verb} any tile to inspect a mode, or ${verb.toLowerCase()} a space twice to walk onto it and select.`
+        : `<strong>Main Menu:</strong> Walk onto <strong>C2 (How to Play)</strong> to begin the tutorial and unlock all modes — or ${verb.toLowerCase()} any tile to inspect!`;
+    } else if (state.objectPusherOpen) {
       const curPush = getObjectPusherTargetEntity();
       if (curPush) {
         hint.innerHTML = `<strong>Object Pusher (${curPush.label}):</strong> Click any highlighted orange space to simulate Solar Palm Push/Pull (unlimited range, 0 DMG, spawn unchanged) — click ${coordLabel(curPush.row, curPush.col)} to deselect.`;
@@ -17593,6 +17883,41 @@
   }
 
   function buildMobileSpaceReadoutHtml(row, col) {
+    if (isMenuMode()) {
+      const hm = getHubModeAt(row, col);
+      const tType = tileAt(row, col);
+      const tMeta = TILE_META[tType] || TILE_META.concrete;
+      if (!hm) {
+        return `
+          <button type="button" id="btn-close-space-popup" class="msp-close" aria-label="Close space readout">✕</button>
+          <div class="msp-head msp-reveal">
+            <div class="msp-title-row">
+              <span class="msp-title">${tMeta.label}</span>
+              <span class="msp-coord">${coordLabel(row, col)}</span>
+            </div>
+            <div class="msp-tile-desc">There's nothing hidden here. Stop looking...</div>
+          </div>
+        `;
+      }
+      const lockedMode = isHubModeLocked(hm);
+      const moveActionLabel = lockedMode
+        ? "🔒 Visit How to Play (C2) first to unlock"
+        : `▶ Move to ${hm.coord} (${hm.title})`;
+      return `
+        <button type="button" id="btn-close-space-popup" class="msp-close" aria-label="Close space readout">✕</button>
+        <div class="msp-head msp-reveal">
+          <div class="msp-title-row">
+            <span class="msp-title">${hm.title}</span>
+            <span class="msp-coord">${hm.coord} · ${tMeta.label}</span>
+          </div>
+          <div class="msp-tile-desc">${hm.desc}</div>
+        </div>
+        <div class="msp-reveal">
+          ${lockedMode ? `<div class="msp-badges"><span class="msp-badge warn">LOCKED — Visit How to Play (C2) at least once to unlock!</span></div>` : ""}
+          <button type="button" id="btn-hub-move-here" class="msp-hub-cta" data-row="${row}" data-col="${col}"${lockedMode ? " disabled" : ""}>${moveActionLabel}</button>
+        </div>
+      `;
+    }
     const k = tileKey(row, col);
     const tType = tileAt(row, col);
     const tMeta = TILE_META[tType] || TILE_META.concrete;
@@ -17745,6 +18070,21 @@
         ev.stopPropagation();
         hideMobileSpacePopup(true);
         syncUI();
+      });
+    }
+    const hubMoveBtn = mobileSpacePopupEl && mobileSpacePopupEl.querySelector("#btn-hub-move-here");
+    if (hubMoveBtn && !hubMoveBtn.disabled) {
+      hubMoveBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const r = Number(hubMoveBtn.dataset.row);
+        const c = Number(hubMoveBtn.dataset.col);
+        hideMobileSpacePopup(true);
+        if (state.units.p1.row === r && state.units.p1.col === c) {
+          const hm = getHubModeAt(r, c);
+          if (hm) openModeConfirmModal(hm.key);
+        } else {
+          moveActiveUnitTo(r, c);
+        }
       });
     }
   }
@@ -20289,14 +20629,562 @@
     requestAnimationFrame(loop);
   }
 
+  // ---------------------------------------------------------------------------
+  // 3x3 Playable Main Menu Hub, Sandbox Admin Tour & How-To-Play Tutorial Engine
+  // ---------------------------------------------------------------------------
+  const modeConfirmOverlayEl = document.getElementById("mode-confirm-overlay");
+  const modeConfirmTitleEl = document.getElementById("mode-confirm-title");
+  const modeConfirmSubEl = document.getElementById("mode-confirm-sub");
+  const modeConfirmBodyEl = document.getElementById("mode-confirm-body");
+  const tourSvgEl = document.getElementById("tour-svg");
+  const tourPopupEl = document.getElementById("tour-popup");
+  let tourHighlightEl = null;
+  let tourTimers = [];
+
+  function clearTourTimers() {
+    tourTimers.forEach((id) => clearTimeout(id));
+    tourTimers = [];
+  }
+
+  function closeSandboxTour(markSeen = true) {
+    clearTourTimers();
+    state.sandboxTour = null;
+    if (markSeen) markSandboxTourSeen();
+    if (tourHighlightEl) {
+      tourHighlightEl.classList.remove("tour-target-highlight");
+      tourHighlightEl = null;
+    }
+    if (tourSvgEl) {
+      tourSvgEl.classList.remove("visible");
+      tourSvgEl.setAttribute("aria-hidden", "true");
+      tourSvgEl.innerHTML = "";
+    }
+    if (tourPopupEl) {
+      tourPopupEl.classList.remove("visible");
+      tourPopupEl.setAttribute("aria-hidden", "true");
+      tourPopupEl.innerHTML = "";
+    }
+  }
+
+  const SANDBOX_TOUR_STEPS = [
+    {
+      selector: "#btn-map-editor",
+      mobileAdmin: true,
+      title: "Admin Console · Map Editor",
+      body: "Resize the battlefield (5×5, 7×7, 9×9), paint any of the 21 tile types with <strong>Tile Painter</strong>, place Tile Stones with <strong>Object Placer</strong>, move Players or spawn Phantasms with <strong>Entity Placer</strong>, or shove anything with <strong>Object Pusher</strong>."
+    },
+    {
+      selector: "#btn-stats-p1",
+      mobileAdmin: true,
+      title: "Character Stat Sheets & Classes",
+      body: "Switch Player 1 or Player 2 between <strong>MEMORY</strong>, <strong>SECURE</strong>, <strong>DETECT</strong>, <strong>BREACH</strong>, and <strong>TESTER</strong>. Pick <strong>TESTER</strong> to freely edit STR / MBL / TAC ranks and try any Starter Deck (including the all-cards TEST Deck)!"
+    },
+    {
+      selector: "#btn-admin-pve",
+      mobileAdmin: true,
+      title: "PvE AI Sandbox & Reset",
+      body: "Toggle <strong>PvE AI Sandbox</strong> to battle AI-controlled Phantasms on your custom map, or press <strong>Reset Battlefield</strong> anytime to restore your saved terrain, Tile Stones, and spawn points."
+    },
+    {
+      selector: "#btn-main-menu",
+      mobileAdmin: false,
+      title: "Return to Main Menu & How to Play",
+      body: "Click <strong>← Main Menu</strong> up here whenever you want to return to the 3×3 Mode Hub. Need a refresher on rules, PRB clashes, or cards? <strong>How to Play (C2)</strong> is always available back in the Main Menu!"
+    }
+  ];
+
+  function renderSandboxTourStep() {
+    if (!state.sandboxTour || !tourPopupEl || !tourSvgEl) return;
+    const idx = state.sandboxTour.step;
+    const stepDef = SANDBOX_TOUR_STEPS[idx];
+    if (!stepDef) { closeSandboxTour(true); return; }
+
+    if (tourHighlightEl) {
+      tourHighlightEl.classList.remove("tour-target-highlight");
+      tourHighlightEl = null;
+    }
+
+    // On mobile, smoothly open/close the Admin Console drawer so the target button is visible!
+    if (isMobileViewport() && adminConsoleEl) {
+      const wantOpen = !!stepDef.mobileAdmin;
+      adminConsoleEl.classList.toggle("mobile-collapsed", !wantOpen);
+      if (mobileAdminToggleEl) {
+        mobileAdminToggleEl.setAttribute("aria-expanded", wantOpen ? "true" : "false");
+        mobileAdminToggleEl.textContent = wantOpen ? "Hide ▴" : "Show ▾";
+      }
+    }
+
+    const targetEl = document.querySelector(stepDef.selector);
+    if (targetEl) {
+      targetEl.classList.add("tour-target-highlight");
+      tourHighlightEl = targetEl;
+      if (typeof targetEl.scrollIntoView === "function") {
+        try { targetEl.scrollIntoView({ block: "nearest", behavior: "smooth" }); } catch (_) {}
+      }
+    }
+
+    const isLast = idx >= SANDBOX_TOUR_STEPS.length - 1;
+    tourPopupEl.innerHTML = `
+      <button type="button" id="btn-tour-close" class="msp-close" aria-label="Close Sandbox tour">✕</button>
+      <div class="msp-head">
+        <div class="msp-title-row">
+          <span class="msp-title">${stepDef.title}</span>
+          <span class="msp-coord">TOUR ${idx + 1}/${SANDBOX_TOUR_STEPS.length}</span>
+        </div>
+        <div class="msp-tile-desc">${stepDef.body}</div>
+      </div>
+      <div class="tour-actions">
+        <span class="tour-step-count">&gt; ADMIN_SCANNER</span>
+        <div class="tour-btn-row">
+          <button type="button" id="btn-tour-skip" class="tour-btn">Skip Tour</button>
+          <button type="button" id="btn-tour-next" class="tour-btn primary">${isLast ? "✓ Got It!" : "Next →"}</button>
+        </div>
+      </div>
+    `;
+    tourPopupEl.style.top = "14px";
+    tourPopupEl.style.bottom = "auto";
+    tourPopupEl.style.left = "50%";
+    tourPopupEl.style.transform = "translateX(-50%)";
+    tourPopupEl.classList.add("visible");
+    tourPopupEl.setAttribute("aria-hidden", "false");
+
+    const closeBtn = document.getElementById("btn-tour-close");
+    const skipBtn = document.getElementById("btn-tour-skip");
+    const nextBtn = document.getElementById("btn-tour-next");
+    if (closeBtn) closeBtn.addEventListener("click", () => closeSandboxTour(true));
+    if (skipBtn) skipBtn.addEventListener("click", () => closeSandboxTour(true));
+    if (nextBtn) {
+      nextBtn.addEventListener("click", () => {
+        if (isLast) {
+          closeSandboxTour(true);
+        } else {
+          state.sandboxTour.step++;
+          renderSandboxTourStep();
+        }
+      });
+    }
+
+    // Draw the green glowing scanner beam from the highlighted element to the callout popup!
+    requestAnimationFrame(() => {
+      if (!state.sandboxTour || !targetEl || !tourSvgEl || !tourPopupEl) return;
+      const tr = targetEl.getBoundingClientRect();
+      const pr = tourPopupEl.getBoundingClientRect();
+      if (tr.width <= 0 || pr.width <= 0) {
+        tourSvgEl.innerHTML = "";
+        return;
+      }
+      const sx = Math.round((tr.left + tr.width * 0.5) * 10) / 10;
+      const sy = Math.round((tr.top + tr.height * 0.5) * 10) / 10;
+      const ex = Math.round(Math.max(pr.left + 24, Math.min(pr.right - 24, sx)) * 10) / 10;
+      const ey = Math.round((sy >= pr.bottom ? pr.bottom : pr.top) * 10) / 10;
+      const bendX = Math.round((sx + ex) * 0.5 * 10) / 10;
+      const pathD = Math.abs(sx - ex) > 12
+        ? `M ${sx} ${sy} L ${bendX} ${sy} L ${bendX} ${ey} L ${ex} ${ey}`
+        : `M ${sx} ${sy} L ${ex} ${ey}`;
+      tourSvgEl.innerHTML = `
+        <circle cx="${sx}" cy="${sy}" r="7" fill="rgba(74, 222, 128, 0.2)" stroke="#4ade80" stroke-width="1.6" />
+        <circle cx="${sx}" cy="${sy}" r="3" fill="#86efac" />
+        <path d="${pathD}" fill="none" stroke="rgba(34, 197, 94, 0.34)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="${pathD}" fill="none" stroke="#4ade80" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" />
+        <circle cx="${ex}" cy="${ey}" r="3.2" fill="#4ade80" />
+      `;
+      tourSvgEl.classList.add("visible");
+      tourSvgEl.setAttribute("aria-hidden", "false");
+    });
+  }
+
+  function startSandboxAdminTour() {
+    if (!isSandboxMode()) return;
+    hideMobileSpacePopup(false);
+    closeCardModal();
+    closeStatsModal();
+    state.sandboxTour = { step: 0 };
+    renderSandboxTourStep();
+  }
+
+  function closeModeConfirmModal(returnToCenter = false) {
+    state.modeConfirm = null;
+    if (modeConfirmOverlayEl) {
+      modeConfirmOverlayEl.classList.remove("open");
+      modeConfirmOverlayEl.setAttribute("aria-hidden", "true");
+    }
+    if (returnToCenter && isMenuMode() && state.units.p1 && (state.units.p1.row !== 1 || state.units.p1.col !== 1)) {
+      state.units.p1.row = 1;
+      state.units.p1.col = 1;
+      state.units.p1.lastMoveDir = null;
+      refreshReachable();
+    }
+    syncUI();
+  }
+
+  function openModeConfirmModal(modeKey) {
+    const modeObj = Object.values(HUB_MODES).find((m) => m.key === modeKey);
+    if (!modeObj || !modeConfirmOverlayEl) return;
+    state.modeConfirm = modeKey;
+    hideMobileSpacePopup(false);
+    if (modeConfirmTitleEl) modeConfirmTitleEl.textContent = modeObj.question;
+    if (modeConfirmSubEl) modeConfirmSubEl.textContent = `${modeObj.title} · ${modeObj.subtitle}`;
+    if (modeConfirmBodyEl) {
+      const isLocked = isHubModeLocked(modeObj);
+      modeConfirmBodyEl.innerHTML = `
+        <div class="mc-desc">${modeObj.desc}</div>
+        <div class="mc-meta${modeObj.comingSoon || isLocked ? " warn" : ""}">${isLocked ? "🔒 Visit How to Play (C2) at least once to unlock this mode." : modeObj.detail}</div>
+        <div class="mc-actions">
+          <button type="button" id="btn-mc-cancel" class="mc-btn">← Back to Hub</button>
+          <button type="button" id="btn-mc-enter" class="mc-btn primary"${modeObj.comingSoon || isLocked ? " disabled" : ""}>${modeObj.cta}</button>
+        </div>
+      `;
+      const cancelBtn = document.getElementById("btn-mc-cancel");
+      const enterBtn = document.getElementById("btn-mc-enter");
+      if (cancelBtn) cancelBtn.addEventListener("click", () => closeModeConfirmModal(true));
+      if (enterBtn && !enterBtn.disabled) {
+        enterBtn.addEventListener("click", () => {
+          const chosen = modeKey;
+          closeModeConfirmModal(false);
+          if (chosen === "sandbox") enterSandboxMode();
+          else if (chosen === "online") enterOnlineDuelMode(false);
+          else if (chosen === "tutorial") enterTutorialMode();
+        });
+      }
+    }
+    modeConfirmOverlayEl.classList.add("open");
+    modeConfirmOverlayEl.setAttribute("aria-hidden", "false");
+    syncUI();
+  }
+
+  function enterMainMenu() {
+    closeSandboxTour(false);
+    closeModeConfirmModal(false);
+    clearScheduledTimeouts();
+    if (isOnline()) leaveOnlineMatch();
+    closeMpModal();
+    closeChatModal();
+    closeCardModal();
+    closeStatsModal();
+    closeReactionOverlay();
+    hideEntityTooltip();
+    hideCursorTooltip();
+    hideMobileSpacePopup(true);
+    exitAdminBoardModes();
+
+    state.appMode = "menu";
+    state.pveMode = false;
+    state.tutorial = null;
+    GRID_SIZE = 3;
+    lastProj3D = null;
+    getBoardFrameSprite(GRID_SIZE);
+
+    state.battlefieldName = "Main Menu Hub";
+    // Rows = A (0), B (1), C (2); Cols = 1 (0), 2 (1), 3 (2)
+    // A2 = Sand (Sandbox), B1 = Coal + Lesser Husk (Gauntlet), B2 = Concrete (P1), B3 = Dark + P2 (Online), C2 = Training Mat (How to Play)
+    state.baseGrid = [
+      ["concrete", "sand",         "concrete"],
+      ["coal",     "concrete",     "dark"],
+      ["concrete", "training_mat", "concrete"]
+    ];
+    state.grid = state.baseGrid.map((r) => [...r]);
+    state.crumbleTimers.clear();
+    state.baseObjects = [];
+    state.objects = [
+      {
+        id: `obj_${++state.objSeq}`,
+        kind: "phantasm",
+        phantasmType: "lesser_husk",
+        name: "Gauntlet Sentinel",
+        ownerId: "phantasms",
+        row: 1,
+        col: 0,
+        hp: 180,
+        maxHp: 180,
+        massive: false,
+        hubDummy: true
+      }
+    ];
+    state.spawns = { p1: { row: 1, col: 1 }, p2: { row: 1, col: 2 } };
+    state.units.p1 = makeEntity("p1", "Player 1", "P1", 1, 1, { tgh: 3, mbl: 3, tac: 3 }, "memory", "standard");
+    state.units.p2 = makeEntity("p2", "Online Duelist", "P2", 1, 2, { tgh: 3, mbl: 3, tac: 3 }, "memory", "standard");
+    state.units.p1.mpHalf = MAX_MP_HALF;
+    state.activeSide = "p1";
+    state.winnerId = null;
+    state.busy = false;
+    state.mpSpentThisTurnHalf = 0;
+    state.activePathAnim = null;
+    state.objectAnim = null;
+    state.shotBeam = null;
+    state.hitFx = null;
+    state.pendingAttack = null;
+    state.pushChoice = null;
+    state.magnetChoice = null;
+    state.attackTargetSelect = null;
+    state.inspectedTile = { row: 1, col: 1 };
+    centerCameraOnTile(1, 1, true);
+    resizeBattlefieldCanvas();
+    initUnitSwatches();
+    refreshReachable();
+    syncUI();
+  }
+
+  function enterSandboxMode() {
+    closeModeConfirmModal(false);
+    clearScheduledTimeouts();
+    if (isOnline()) leaveOnlineMatch();
+    closeMpModal();
+    hideMobileSpacePopup(true);
+    state.appMode = "sandbox";
+    state.tutorial = null;
+    state.pveMode = false;
+    GRID_SIZE = 5;
+    lastProj3D = null;
+    getBoardFrameSprite(GRID_SIZE);
+    const saved = loadPersistedBattlefield(GRID_SIZE);
+    state.battlefieldName = "The Battlefield";
+    state.baseGrid = saved.grid.map((r) => [...r]);
+    state.baseObjects = Array.isArray(saved.baseObjects) ? saved.baseObjects.map((o) => ({ ...o })) : [];
+    state.spawns = { p1: { ...saved.spawns.p1 }, p2: { ...saved.spawns.p2 } };
+    resizeBattlefieldCanvas();
+    resetBattlefield();
+    if (!hasSeenSandboxTour()) {
+      tourTimers.push(setTimeout(() => {
+        if (isSandboxMode()) startSandboxAdminTour();
+      }, 360));
+    }
+  }
+
+  function enterOnlineDuelMode(fromInviteLink = false) {
+    closeSandboxTour(false);
+    closeModeConfirmModal(false);
+    clearScheduledTimeouts();
+    hideMobileSpacePopup(true);
+    state.appMode = "online";
+    state.tutorial = null;
+    state.pveMode = false;
+    GRID_SIZE = 5;
+    lastProj3D = null;
+    getBoardFrameSprite(GRID_SIZE);
+    const saved = loadPersistedBattlefield(GRID_SIZE);
+    state.battlefieldName = "Online Arena";
+    state.baseGrid = saved.grid.map((r) => [...r]);
+    state.baseObjects = Array.isArray(saved.baseObjects) ? saved.baseObjects.map((o) => ({ ...o })) : [];
+    state.spawns = { p1: { ...saved.spawns.p1 }, p2: { ...saved.spawns.p2 } };
+    resizeBattlefieldCanvas();
+    resetBattlefield();
+    if (!fromInviteLink) {
+      openMpModal("");
+    }
+  }
+
+  // --- How to Play Scripted Interactive Tutorial ---
+  function renderTutorialBanner() {
+    if (!isTutorialMode() || !state.tutorial) return;
+    const badgeEl = document.getElementById("tut-step-badge");
+    const bodyEl = document.getElementById("tut-body");
+    const actEl = document.getElementById("tut-actions");
+    if (!badgeEl || !bodyEl || !actEl) return;
+    const st = state.tutorial.step;
+    const steps = [
+      {
+        badge: "HOW TO PLAY · STEP 1/5 — MOVEMENT & SCANNING",
+        body: "Click (or tap) the glowing <strong>C3 Reinforced Tile</strong> to scan it, then click it again to move there using <strong>Movement Points</strong> (1 MP cardinal · 1.5 MP diagonal). Reinforced Tiles boost your Block PRB (+2) and Block Power (+50)!",
+        actions: ""
+      },
+      {
+        badge: "HOW TO PLAY · STEP 2/5 — DOWNLOADING CARDS",
+        body: "Great! Now open <strong>Deck</strong> on the left Player Console, click <strong>Solar Edge</strong> or <strong>Shadow Star</strong> (or any card) to queue a download, close Deck, and press <strong>End Turn</strong>. Queued cards arrive in your Hand on your next turn!",
+        actions: ""
+      },
+      {
+        badge: "HOW TO PLAY · STEP 3/5 — REACTIONS & 1d8 CLASH",
+        body: "Incoming attack from <strong>Training AI</strong>! When attacked, you can react with <strong>Commands</strong> (permanent, usable once per cycle) or Hand cards using a <strong>1d8 PRB roll</strong>. Pick <strong>Brace for Impact</strong> or <strong>Quick Step</strong> — this tutorial roll is guaranteed to succeed!",
+        actions: ""
+      },
+      {
+        badge: "HOW TO PLAY · STEP 4/5 — ACTIONS & STRIKING BACK",
+        body: "Your turn! Notice the Command you reacted with is on cooldown this turn, while your downloaded card arrived in <strong>Actions</strong>. Open <strong>Actions</strong> and attack <strong>Training AI</strong> — their defense roll is scripted to miss so you can see a direct hit!",
+        actions: ""
+      },
+      {
+        badge: "HOW TO PLAY · STEP 5/5 — READY FOR BATTLE!",
+        body: "Direct hit! You've learned the core loop: <strong>Move → Download → Action → React</strong>. Remember: <strong>Tile Stones</strong> block Line of Sight (and can be pushed/pulled with Solar Palm), terrain tiles add hazards &amp; buffs, and each Class has its own stats, Commands, and Deck. All Main Menu modes are now unlocked!",
+        actions: `<button type="button" id="btn-tut-finish" class="tut-action-btn">✓ Finish &amp; Return to Main Menu</button>`
+      }
+    ];
+    const cur = steps[Math.min(st, steps.length - 1)];
+    badgeEl.textContent = cur.badge;
+    bodyEl.innerHTML = cur.body;
+    if (cur.actions) {
+      actEl.innerHTML = cur.actions;
+      actEl.classList.remove("hidden");
+      const finBtn = document.getElementById("btn-tut-finish");
+      if (finBtn) finBtn.addEventListener("click", () => { markTutorialVisited(); enterMainMenu(); });
+    } else {
+      actEl.innerHTML = "";
+      actEl.classList.add("hidden");
+    }
+  }
+
+  function enterTutorialMode() {
+    closeSandboxTour(false);
+    closeModeConfirmModal(false);
+    clearScheduledTimeouts();
+    if (isOnline()) leaveOnlineMatch();
+    closeMpModal();
+    hideMobileSpacePopup(true);
+    markTutorialVisited();
+
+    state.appMode = "tutorial";
+    state.pveMode = false;
+    state.tutorial = { step: 0, forceRoll: null, aiBusy: false, finished: false };
+    GRID_SIZE = 5;
+    lastProj3D = null;
+    getBoardFrameSprite(GRID_SIZE);
+
+    state.battlefieldName = "Training Simulation";
+    state.baseGrid = [
+      ["concrete", "concrete", "concrete", "concrete", "lava"],
+      ["concrete", "concrete", "concrete", "concrete", "concrete"],
+      ["concrete", "concrete", "metal",    "concrete", "concrete"],
+      ["concrete", "concrete", "concrete", "concrete", "concrete"],
+      ["concrete", "concrete", "concrete", "concrete", "concrete"]
+    ];
+    state.baseObjects = [
+      { kind: "tile_stone", row: 2, col: 1, mimicTile: "concrete", reinforcedBonus: false }
+    ];
+    state.spawns = { p1: { row: 3, col: 1 }, p2: { row: 2, col: 3 } };
+    state.selectedClasses.p1 = "memory";
+    state.selectedClasses.p2 = "memory";
+    resizeBattlefieldCanvas();
+    resetBattlefield();
+    state.units.p2.name = "Training AI";
+    state.units.p1.mpHalf = 6; // give 3 MP on Turn 1 so C3 (1.5px diag) is cleanly reachable right away!
+    state.log = [
+      "Training Simulation: Welcome! Follow the green How to Play banner above — or press Skip Tutorial anytime."
+    ];
+    renderLog();
+    refreshReachable();
+    renderTutorialBanner();
+    syncUI();
+  }
+
+  function onTutorialPlayerMoved(row, col) {
+    if (!isTutorialMode() || !state.tutorial) return;
+    if (state.tutorial.step === 0 && row === 2 && col === 2) {
+      state.tutorial.step = 1;
+      pushLog("[Tutorial] Nice move! Standing on Reinforced Tile C3 gives +2 Block PRB and +50 Block Power.");
+      renderTutorialBanner();
+      syncUI();
+    }
+  }
+
+  function runTutorialAiAttack() {
+    if (!isTutorialMode() || !state.tutorial || state.activeSide !== "p2" || state.winnerId) return;
+    state.tutorial.forceRoll = "p1_success";
+    const p2 = state.units.p2;
+    const p1 = state.units.p1;
+    // Give Training AI a Solar Arrow in hand and fire it at Player 1!
+    p2.hand.push("solar_arrow");
+    const idx = p2.hand.length - 1;
+    pushLog("[Tutorial] Training AI fires a Solar Arrow (SHOT) — react to test the 1d8 PRB clash!");
+    fireShotBeam(p2, p1, "#fde047");
+    discardFromHand(p2, idx);
+    openReactionPrompt("p2", "p1", "solar_arrow", { isShot: true });
+    renderTutorialBanner();
+    syncUI();
+  }
+
+  function scheduleTutorialAiDefense() {
+    if (!isTutorialMode() || !state.tutorial || !state.pendingAttack || state.pendingAttack.defenderId !== "p2") return;
+    state.tutorial.forceRoll = "ai_fail";
+    // Auto-pick Command: Quick Step for Training AI after a short beat so Player 1 watches the scripted 1d8 fail & hit!
+    scheduleTimeout(() => {
+      if (!isTutorialMode() || !state.pendingAttack || state.pendingAttack.defenderId !== "p2" || state.pendingAttack.phase !== "choose") return;
+      const p2 = state.units.p2;
+      if (p2 && !isCommandUsed(p2, "quick_step")) {
+        startReactionClash("quick_step", null, { kind: "command", commandId: "quick_step" });
+      } else {
+        resolveTakeHit();
+      }
+    }, 520);
+  }
+
+  function onTutorialTurnChanged() {
+    if (!isTutorialMode() || !state.tutorial) return;
+    if (state.activeSide === "p2") {
+      if (state.tutorial.step <= 1) {
+        state.tutorial.step = 2;
+        renderTutorialBanner();
+        syncUI();
+        scheduleTimeout(() => runTutorialAiAttack(), 650);
+      } else {
+        // Any subsequent AI turn in tutorial simply passes back to Player 1 cleanly
+        scheduleTimeout(() => {
+          if (isTutorialMode() && state.activeSide === "p2" && !state.busy && !state.pendingAttack) {
+            endActiveTurn(true);
+          }
+        }, 450);
+      }
+    } else if (state.activeSide === "p1" && state.tutorial.step === 2) {
+      state.tutorial.step = 3;
+      state.tutorial.forceRoll = "ai_fail";
+      pushLog("[Tutorial] Your downloaded card arrived in Actions! Open Actions and strike Training AI.");
+      renderTutorialBanner();
+      syncUI();
+    }
+  }
+
+  function onTutorialReactionResolved() {
+    if (!isTutorialMode() || !state.tutorial) return false;
+    if (state.tutorial.step === 2 && state.activeSide === "p2") {
+      state.tutorial.forceRoll = null;
+      pushLog("[Tutorial] Reaction succeeded! Training AI ends its turn.");
+      scheduleTimeout(() => {
+        if (isTutorialMode() && state.activeSide === "p2" && !state.busy && !state.pendingAttack) {
+          endActiveTurn(true);
+        }
+      }, 650);
+      syncUI();
+      return true;
+    }
+    if (state.tutorial.step === 3 && state.activeSide === "p1") {
+      state.tutorial.forceRoll = null;
+      state.tutorial.step = 4;
+      state.tutorial.finished = true;
+      pushLog("[Tutorial] Training complete! All game modes on the Main Menu are unlocked.");
+      renderTutorialBanner();
+      syncUI();
+      return true;
+    }
+    return false;
+  }
+
+  // Wire Main Menu, Tutorial, Sandbox Tour & Mode Confirm controls
+  const btnMainMenuEl = document.getElementById("btn-main-menu");
+  if (btnMainMenuEl) btnMainMenuEl.addEventListener("click", () => enterMainMenu());
+  const btnSkipTutTopEl = document.getElementById("btn-skip-tutorial");
+  if (btnSkipTutTopEl) btnSkipTutTopEl.addEventListener("click", () => { markTutorialVisited(); enterMainMenu(); });
+  const btnTutSkipEl = document.getElementById("btn-tut-skip");
+  if (btnTutSkipEl) btnTutSkipEl.addEventListener("click", () => { markTutorialVisited(); enterMainMenu(); });
+  const btnAdminTourEl = document.getElementById("btn-admin-tour");
+  if (btnAdminTourEl) btnAdminTourEl.addEventListener("click", () => startSandboxAdminTour());
+  const btnAdminPveEl = document.getElementById("btn-admin-pve");
+  if (btnAdminPveEl) btnAdminPveEl.addEventListener("click", () => setPveMode(!state.pveMode));
+  const btnCloseModeConfirmEl = document.getElementById("btn-close-mode-confirm");
+  if (btnCloseModeConfirmEl) btnCloseModeConfirmEl.addEventListener("click", () => closeModeConfirmModal(true));
+  if (modeConfirmOverlayEl) {
+    modeConfirmOverlayEl.addEventListener("click", (e) => {
+      if (e.target === modeConfirmOverlayEl) closeModeConfirmModal(true);
+    });
+  }
+
   resizeMatrix();
   resizeBattlefieldCanvas();
-  resetBattlefield();
 
-  // Auto-open & join if opened via ?room=HOPE-XXXX invite link
+  // Auto-open & join if opened via ?room=HOPE-XXXX invite link; otherwise start on the 3×3 Main Menu Hub!
+  let joinedViaUrl = false;
   try {
     const urlRoom = new URLSearchParams(window.location.search).get("room");
     if (urlRoom) {
+      joinedViaUrl = true;
+      enterOnlineDuelMode(true);
       const norm = normalizeRoomCode(urlRoom);
       openMpModal(norm);
       let waitTries = 0;
@@ -20313,6 +21201,10 @@
       waitForPeer();
     }
   } catch (_) {}
+
+  if (!joinedViaUrl) {
+    enterMainMenu();
+  }
 
   loop();
 })();

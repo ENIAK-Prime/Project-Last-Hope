@@ -4876,3 +4876,346 @@ body {
   color: #cbd5e1;
   border-color: rgba(148, 163, 184, 0.6);
 }
+
+
+/* =========================================================================
+   3x3 Main Menu Hub, Sandbox Admin Tour & How-To-Play Tutorial Styles
+   ========================================================================= */
+.game-screen.mode-menu {
+  grid-template-columns: 1fr;
+}
+.game-screen.mode-menu .game-hud,
+.game-screen.mode-menu .admin-console,
+.game-screen.mode-menu .battlefield-top-bar {
+  display: none !important;
+}
+.game-screen.mode-menu .battlefield-area {
+  min-height: 680px;
+  justify-content: center;
+  padding: 14px 18px 18px;
+}
+
+.game-screen.mode-tutorial,
+.game-screen.mode-online {
+  grid-template-columns: 274px minmax(0, 1fr);
+}
+.game-screen.mode-tutorial .admin-console,
+.game-screen.mode-online .admin-console,
+.game-screen.mode-tutorial .battlefield-top-bar {
+  display: none !important;
+}
+.game-screen.mode-tutorial .battlefield-area {
+  padding-top: 8px;
+  padding-bottom: 10px;
+  gap: 6px;
+}
+.net-lobby-btn.hidden,
+.net-pve-btn.hidden {
+  display: none !important;
+}
+@media (max-width: 900px) {
+  .game-screen.mode-tutorial,
+  .game-screen.mode-online {
+    grid-template-columns: 1fr;
+  }
+}
+
+.hub-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 14px 4px;
+  text-align: center;
+  z-index: 6;
+}
+.hub-header.hidden { display: none; }
+.hub-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.hub-kicker {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  color: #7dd3fc;
+  text-shadow: 0 0 12px rgba(56, 189, 248, 0.45);
+}
+.hub-lock-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(250, 204, 21, 0.16);
+  border: 1px solid rgba(250, 204, 21, 0.52);
+  color: #fde047;
+}
+.hub-lock-pill.hidden { display: none; }
+.hub-prompt {
+  font-size: 15px;
+  font-weight: 700;
+  color: #e0f2fe;
+  letter-spacing: 0.02em;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(8, 22, 36, 0.84);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+}
+
+.net-menu-btn,
+.net-skip-tut-btn {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 4px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, transform 0.1s;
+}
+.net-menu-btn {
+  background: rgba(14, 38, 60, 0.88);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  color: #bae6fd;
+}
+.net-menu-btn:hover {
+  background: rgba(22, 62, 96, 0.96);
+  border-color: #7dd3fc;
+}
+.net-skip-tut-btn {
+  background: rgba(48, 32, 10, 0.88);
+  border: 1px solid rgba(250, 204, 21, 0.55);
+  color: #fef08a;
+}
+.net-skip-tut-btn:hover {
+  background: rgba(74, 48, 12, 0.96);
+  border-color: #fde047;
+}
+.net-menu-btn.hidden,
+.net-skip-tut-btn.hidden { display: none; }
+
+.admin-tour-btn {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(16, 48, 30, 0.85);
+  border: 1px solid rgba(74, 222, 128, 0.55);
+  color: #86efac;
+  cursor: pointer;
+  margin-left: auto;
+}
+.admin-tour-btn:hover {
+  background: rgba(24, 72, 44, 0.95);
+  border-color: #4ade80;
+}
+.admin-tour-btn.hidden { display: none; }
+
+/* Hub Mode Confirmation Modal */
+.mode-confirm-modal {
+  max-width: 440px;
+}
+.mode-confirm-body {
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+.mc-desc {
+  font-size: 13px;
+  line-height: 1.48;
+  color: #d8e6f5;
+}
+.mc-meta {
+  font-size: 11.5px;
+  line-height: 1.42;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: rgba(12, 26, 42, 0.78);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  color: #93c5fd;
+}
+.mc-meta.warn {
+  background: rgba(48, 30, 8, 0.72);
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+}
+.mc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+.mc-btn {
+  padding: 8px 14px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  background: rgba(22, 32, 46, 0.9);
+  color: #cbd5e1;
+}
+.mc-btn:hover:not(:disabled) {
+  border-color: #94a3b8;
+  background: rgba(34, 48, 68, 0.95);
+}
+.mc-btn.primary {
+  background: linear-gradient(180deg, #0ea5e9, #0369a1);
+  border-color: #7dd3fc;
+  color: #ffffff;
+}
+.mc-btn.primary:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+.mc-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Hub Space Readout Move CTA */
+.msp-hub-cta {
+  margin-top: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(74, 222, 128, 0.65);
+  background: rgba(12, 46, 26, 0.92);
+  color: #bbf7d0;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.msp-hub-cta:hover:not(:disabled) {
+  background: rgba(20, 74, 42, 0.96);
+  border-color: #86efac;
+}
+.msp-hub-cta:disabled {
+  border-color: rgba(250, 204, 21, 0.4);
+  background: rgba(38, 28, 10, 0.72);
+  color: #fde68a;
+  cursor: not-allowed;
+}
+
+/* Scripted Interactive Tutorial Banner */
+.tutorial-banner {
+  width: min(560px, calc(100% - 16px));
+  margin: 2px auto 0;
+  padding: 7px 12px;
+  border-radius: 9px;
+  background: rgba(6, 24, 16, 0.94);
+  border: 1.5px solid rgba(74, 222, 128, 0.68);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.55), 0 0 18px rgba(34, 197, 94, 0.16);
+  color: #dcfce7;
+  z-index: 8;
+}
+.tutorial-banner.hidden { display: none; }
+.tut-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+}
+.tut-step-badge {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #4ade80;
+}
+.tut-skip-btn {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: rgba(48, 32, 10, 0.85);
+  border: 1px solid rgba(250, 204, 21, 0.55);
+  color: #fef08a;
+  cursor: pointer;
+}
+.tut-skip-btn:hover {
+  background: rgba(74, 48, 12, 0.96);
+}
+.tut-body {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #e6ffef;
+}
+.tut-body strong {
+  color: #86efac;
+}
+.tut-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+.tut-actions.hidden { display: none; }
+.tut-action-btn {
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid #4ade80;
+  background: linear-gradient(180deg, #16a34a, #15803d);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.tut-action-btn:hover {
+  filter: brightness(1.1);
+}
+
+/* Sandbox Admin Tour Callout (shares green cyber-scanner aesthetic!) */
+.tour-svg {
+  z-index: 1200;
+}
+.tour-popup {
+  z-index: 1201;
+  max-width: min(360px, calc(100vw - 20px));
+}
+.tour-target-highlight {
+  outline: 2px solid #4ade80 !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 18px rgba(74, 222, 128, 0.55) !important;
+  position: relative;
+  z-index: 1202;
+}
+.tour-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 9px;
+}
+.tour-step-count {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 10.5px;
+  color: #86efac;
+}
+.tour-btn-row {
+  display: flex;
+  gap: 6px;
+}
+.tour-btn {
+  padding: 4px 10px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  background: rgba(15, 28, 22, 0.92);
+  color: #cbd5e1;
+}
+.tour-btn.primary {
+  border-color: #4ade80;
+  background: rgba(20, 83, 45, 0.95);
+  color: #dcfce7;
+}
+.tour-btn:hover {
+  filter: brightness(1.12);
+}

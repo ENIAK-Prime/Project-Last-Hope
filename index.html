@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Project Last Hope — 5×5 Battle Prototype</title>
-  <link rel="stylesheet" href="styles.css?v=110" />
+  <link rel="stylesheet" href="styles.css?v=111" />
 </head>
 <body>
   <div class="viewport-wrap">
@@ -26,6 +26,12 @@
           <div class="net-bar" id="net-bar">
             <span class="net-pill local" id="net-status-pill">LOCAL</span>
             <div class="net-bar-btns">
+              <button id="btn-main-menu" class="net-menu-btn hidden" type="button" title="Return to the 3×3 Main Menu hub">
+                ← Main Menu
+              </button>
+              <button id="btn-skip-tutorial" class="net-skip-tut-btn hidden" type="button" title="Skip tutorial and return to the Main Menu (all modes unlocked)">
+                Skip Tutorial
+              </button>
               <button id="btn-pve-mode" class="net-pve-btn" type="button" title="Toggle PvE Mode against AI Phantasms">
                 PvE: OFF
               </button>
@@ -108,13 +114,13 @@
           <div class="display-drawer-group">
             <div class="section-label">Camera Angle</div>
             <div class="view-toggle-row" role="group" aria-label="Camera angle">
-              <button id="btn-view-2d" class="hud-mini-btn active" type="button" title="Top-down 2D battlefield view">
+              <button id="btn-view-2d" class="hud-mini-btn" type="button" title="Top-down 2D battlefield view">
                 2D
               </button>
               <button id="btn-view-side" class="hud-mini-btn" type="button" title="45° diagonal side view looking North">
                 45° Side
               </button>
-              <button id="btn-view-se" class="hud-mini-btn" type="button" title="45° SouthEast corner view (E5 front)">
+              <button id="btn-view-se" class="hud-mini-btn active" type="button" title="45° SouthEast corner view (E5 front)">
                 SE Corner
               </button>
             </div>
@@ -122,10 +128,10 @@
           <div class="display-drawer-group">
             <div class="section-label">3D Projection</div>
             <div class="admin-toggle-row" role="group" aria-label="3D projection mode">
-              <button id="btn-proj-persp" class="hud-mini-btn" type="button" disabled title="3D perspective projection (used in 45° Side / SE Corner)">
+              <button id="btn-proj-persp" class="hud-mini-btn" type="button" title="3D perspective projection (used in 45° Side / SE Corner)">
                 3D Persp
               </button>
-              <button id="btn-proj-ortho" class="hud-mini-btn active" type="button" disabled title="Orthographic isometric/oblique projection (used in 45° Side / SE Corner)">
+              <button id="btn-proj-ortho" class="hud-mini-btn active" type="button" title="Orthographic isometric/oblique projection (used in 45° Side / SE Corner)">
                 Ortho
               </button>
             </div>
@@ -150,6 +156,27 @@
 
       <!-- Wide open battlefield area floating over the Matrix background -->
       <main class="battlefield-area" aria-label="5 by 5 tactical battlefield">
+        <!-- 3x3 Main Menu Hub Banner (visible only on Main Menu) -->
+        <div id="hub-header" class="hub-header hidden" aria-live="polite">
+          <div class="hub-title-row">
+            <span class="hub-kicker">PROJECT LAST HOPE</span>
+            <span id="hub-lock-pill" class="hub-lock-pill hidden">Visit How to Play (C2) to unlock all modes</span>
+          </div>
+          <div class="hub-prompt">Move into a space to select a game mode</div>
+        </div>
+
+        <!-- Scripted Tutorial Instruction Banner (visible only in How to Play mode) -->
+        <div id="tutorial-banner" class="tutorial-banner hidden" aria-live="polite">
+          <div class="tut-head">
+            <span id="tut-step-badge" class="tut-step-badge">HOW TO PLAY · STEP 1/5</span>
+            <div class="tut-head-btns">
+              <button id="btn-tut-skip" class="tut-skip-btn" type="button">Skip Tutorial</button>
+            </div>
+          </div>
+          <div id="tut-body" class="tut-body"></div>
+          <div id="tut-actions" class="tut-actions hidden"></div>
+        </div>
+
         <div class="battlefield-top-bar">
           <button id="btn-chat" class="chat-toggle-btn" type="button" title="Open match chat">
             <span>💬 Chat</span>
@@ -290,6 +317,20 @@
           </div>
         </div>
 
+        <!-- Hub Game Mode Confirmation Overlay -->
+        <div id="mode-confirm-overlay" class="deck-overlay" aria-hidden="true">
+          <div class="deck-modal mode-confirm-modal" id="mode-confirm-modal">
+            <div class="deck-modal-head">
+              <div>
+                <h2 id="mode-confirm-title">Select Game Mode</h2>
+                <p id="mode-confirm-sub" class="deck-modal-sub">Confirm mode selection</p>
+              </div>
+              <button id="btn-close-mode-confirm" class="deck-close-btn" type="button" aria-label="Cancel mode selection">✕</button>
+            </div>
+            <div id="mode-confirm-body" class="mode-confirm-body"></div>
+          </div>
+        </div>
+
         <!-- Victory Overlay -->
         <div id="victory-overlay" class="victory-overlay" aria-hidden="true">
           <div class="victory-card">
@@ -306,6 +347,7 @@
           <span class="admin-badge">ADMIN CONSOLE</span>
           <span class="admin-lock-badge hidden" id="admin-lock-badge">LOCKED</span>
           <span class="admin-sub" id="admin-sub-label">The Battlefield</span>
+          <button id="btn-admin-tour" class="admin-tour-btn hidden" type="button" title="Replay the Admin Console guided tour">? Tour</button>
           <button id="mobile-admin-toggle" class="mobile-admin-toggle" type="button" aria-expanded="false">Show ▾</button>
         </div>
 
@@ -397,9 +439,15 @@
           </div>
         </section>
 
-        <!-- Match Reset -->
+        <!-- Match Reset & PvE Sandbox Toggle -->
         <section class="hud-section">
           <div class="section-label">Match Controls</div>
+          <div class="admin-btn-stack" style="margin-bottom:6px">
+            <button id="btn-admin-pve" class="admin-tool-btn" type="button" title="Toggle PvE AI Phantasms inside Sandbox Mode">
+              <span>PvE AI Sandbox</span>
+              <span class="tool-state" id="admin-pve-state">OFF</span>
+            </button>
+          </div>
           <button id="btn-reset" class="admin-reset-btn" type="button" title="Reset battle and return players to their spawn points">
             Reset Battlefield
           </button>
@@ -417,10 +465,14 @@
       <!-- Mobile single-tap space readout scanner line & popup (tile + objects + characters) -->
       <svg id="mobile-inspect-svg" class="mobile-inspect-svg" aria-hidden="true"></svg>
       <div id="mobile-space-popup" class="mobile-space-popup" role="dialog" aria-label="Space Readout" aria-hidden="true"></div>
+
+      <!-- Sandbox Admin Console Guided Tour scanner line & popup -->
+      <svg id="tour-svg" class="mobile-inspect-svg tour-svg" aria-hidden="true"></svg>
+      <div id="tour-popup" class="mobile-space-popup tour-popup" role="dialog" aria-label="Sandbox Tour" aria-hidden="true"></div>
     </div>
   </div>
 
   <script async src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-  <script src="battlefield.js?v=110"></script>
+  <script src="battlefield.js?v=111"></script>
 </body>
 </html>
