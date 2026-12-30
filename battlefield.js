@@ -1709,7 +1709,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v113";
+  const BUILD_VERSION = "v115";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
   const TUTORIAL_VISITED_KEY = "plh_tutorial_visited_v1";
   const SANDBOX_TOUR_SEEN_KEY = "plh_sandbox_tour_seen_v1";
@@ -10313,6 +10313,8 @@
         if (takeBtn) {
           takeBtn.disabled = true;
           takeBtn.classList.add("tut-highlight");
+          try { takeBtn.scrollIntoView({ block: "nearest" }); } catch (_) {}
+          renderTutorialPointerLines();
         }
       }
     }
@@ -10599,6 +10601,8 @@
         if (takeBtn) {
           takeBtn.disabled = true;
           takeBtn.classList.add("tut-highlight");
+          try { takeBtn.scrollIntoView({ block: "nearest" }); } catch (_) {}
+          renderTutorialPointerLines();
         }
       }
     }
@@ -10858,6 +10862,8 @@
         if (takeBtn) {
           takeBtn.disabled = true;
           takeBtn.classList.add("tut-highlight");
+          try { takeBtn.scrollIntoView({ block: "nearest" }); } catch (_) {}
+          renderTutorialPointerLines();
         }
       }
     }
@@ -11567,6 +11573,18 @@
           : rawNeighbors;
         outEl.className = "clash-outcome success";
         if (neighbors.length > 0) {
+          if (isTutorialMode() && pa.defenderId === "p2") {
+            outEl.textContent = `DODGE SUCCESS! ${defender.name} avoids all damage and Quick Steps away…`;
+            const safeN = neighbors.filter((n) => !GAUNTLET_HARD_BLOCK_TILES.has(tileAt(n.row, n.col)));
+            const pool = safeN.length > 0 ? safeN : neighbors;
+            const pick = pool[Math.floor(Math.random() * pool.length)];
+            scheduleTimeout(() => {
+              if (state.pendingAttack && state.pendingAttack.clash && state.pendingAttack.clash.clashId === clashId) {
+                resolveReactionDodgeStep(pick.row, pick.col);
+              }
+            }, state.animate ? 750 : 80);
+            return;
+          }
           if (isLocalPlayerSide(pa.defenderId)) {
             outEl.textContent = `DODGE SUCCESS! ${defender.name} avoids all damage — choose a cardinal space to Quick Step into:`;
             const dirRow = document.createElement("div");
@@ -11949,6 +11967,8 @@
     hideModalCardInspect();
     deckOverlayEl.classList.remove("open");
     deckOverlayEl.setAttribute("aria-hidden", "true");
+    if (typeof syncTutorialBannerHost === "function") syncTutorialBannerHost();
+    if (typeof renderTutorialPointerLines === "function") renderTutorialPointerLines();
   }
 
   function buildActionCardDetails(user, target, card, opts = {}) {
@@ -17414,6 +17434,14 @@
     const hubLockPillEl = document.getElementById("hub-lock-pill");
     if (hubHeaderEl) hubHeaderEl.classList.toggle("hidden", !isMenuMode());
     if (hubLockPillEl) hubLockPillEl.classList.toggle("hidden", !isMenuMode() || hasVisitedTutorial());
+    // Trigger Tutorial Part 22 Victory Reward BEFORE computing banner visibility so it is NEVER left hidden!
+    if (isTutorialMode() && state.tutorial && state.winnerId === "p1" && !state.tutorial.rewardShown) {
+      unlockPaletteSwap();
+      state.tutorial.part = 22;
+      state.tutorial.dismissed21 = false;
+      state.tutorial.rewardShown = true;
+      renderTutorialBanner();
+    }
     const tutBannerEl = document.getElementById("tutorial-banner");
     if (tutBannerEl) {
       const showTut = isTutorialMode() && state.tutorial && !(state.tutorial.part === 21 && state.tutorial.dismissed21);
@@ -17421,6 +17449,7 @@
     }
     syncTutorialBannerHost();
     syncGauntletHud();
+    if (typeof renderTutorialPointerLines === "function") renderTutorialPointerLines();
     const btnMainMenuEl = document.getElementById("btn-main-menu");
     const btnSkipTutEl = document.getElementById("btn-skip-tutorial");
     const btnAdminTourEl = document.getElementById("btn-admin-tour");
@@ -17870,11 +17899,9 @@
       }
       victoryOverlayEl.classList.add("open");
       victoryOverlayEl.setAttribute("aria-hidden", "false");
-      if (isTutorialMode() && state.tutorial && state.winnerId === "p1" && !state.tutorial.rewardShown) {
-        unlockPaletteSwap();
-        state.tutorial.part = 22;
-        state.tutorial.dismissed21 = false;
-        state.tutorial.rewardShown = true;
+      if (isTutorialMode() && state.tutorial && state.winnerId === "p1") {
+        const tb = document.getElementById("tutorial-banner");
+        if (tb) tb.classList.remove("hidden");
         renderTutorialBanner();
       }
       syncTutorialBannerHost();
@@ -21366,6 +21393,146 @@
     }
   }
 
+  const tutGuideSvgEl = document.getElementById("tut-guide-svg");
+  let tutPointerRaf = 0;
+
+  function clearTutorialPointerLines() {
+    if (tutPointerRaf) { cancelAnimationFrame(tutPointerRaf); tutPointerRaf = 0; }
+    if (tutGuideSvgEl) {
+      tutGuideSvgEl.classList.remove("visible");
+      tutGuideSvgEl.setAttribute("aria-hidden", "true");
+      tutGuideSvgEl.innerHTML = "";
+    }
+  }
+
+  function drawTutorialPointerLinesNow() {
+    if (!isTutorialMode() || !state.tutorial || !tutGuideSvgEl) {
+      clearTutorialPointerLines();
+      return;
+    }
+    const tut = state.tutorial;
+    if (tut.wrongMovePopup || (tut.part === 21 && tut.dismissed21) || tut.part >= 21) {
+      clearTutorialPointerLines();
+      return;
+    }
+    const bannerEl = document.getElementById("tutorial-banner");
+    if (!bannerEl || bannerEl.classList.contains("hidden")) {
+      clearTutorialPointerLines();
+      return;
+    }
+    const br = bannerEl.getBoundingClientRect();
+    if (br.width <= 0 || br.height <= 0) {
+      clearTutorialPointerLines();
+      return;
+    }
+
+    const p = state.tutorial.part;
+    const waitDeck = Boolean(state.tutorial.waitingDeckAuto);
+    const targets = [];
+
+    const pushElemTarget = (el, color = "#4ade80", glow = "rgba(34, 197, 94, 0.34)") => {
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return;
+      if (r.bottom < 0 || r.top > window.innerHeight || r.right < 0 || r.left > window.innerWidth) return;
+      targets.push({ x: r.left + r.width * 0.5, y: r.top + r.height * 0.5, rect: r, color, glow });
+    };
+
+    if (waitDeck) {
+      pushElemTarget(document.getElementById("btn-deck"));
+    } else if (p === 4 || p === 4.5) {
+      const pt = getTileScreenCenter(3, 2); // D3
+      if (pt) targets.push({ x: pt.x, y: pt.y, rect: null, color: "#4ade80", glow: "rgba(34, 197, 94, 0.34)" });
+    } else if (p === 5) {
+      pushElemTarget(document.getElementById("btn-end-turn"));
+    } else if (p === 6) {
+      pushElemTarget(document.getElementById("btn-end-turn"), "#f59e0b", "rgba(245, 158, 11, 0.36)");
+    } else if (p === 7) {
+      pushElemTarget(document.getElementById("btn-deck"));
+    } else if (p === 8) {
+      pushElemTarget(document.getElementById("btn-hand"));
+    } else if (p === 9) {
+      pushElemTarget(document.getElementById("tut-actions-hand-group"));
+    } else if (p === 15) {
+      document.querySelectorAll("#react-body .prb-badge.tut-prb-highlight").forEach((el) => pushElemTarget(el));
+    } else if (p === 16) {
+      pushElemTarget(document.querySelector("#react-body .take-hit-btn"));
+    } else if (p === 18) {
+      pushElemTarget(document.getElementById("tut-actions-cmd-group"));
+    } else if (p === 19 || p === 20) {
+      pushElemTarget(document.getElementById("btn-discard"));
+    }
+
+    if (targets.length === 0) {
+      clearTutorialPointerLines();
+      return;
+    }
+
+    const vw = window.innerWidth, vh = window.innerHeight;
+    tutGuideSvgEl.setAttribute("viewBox", `0 0 ${vw} ${vh}`);
+    let svgParts = "";
+
+    targets.forEach((t, idx) => {
+      let sx = t.x, sy = t.y;
+      let ex, ey, pathD;
+
+      const isLeftOfBanner = t.x < br.left - 18;
+      const isRightOfBanner = t.x > br.right + 18;
+
+      if (isLeftOfBanner) {
+        if (t.rect) sx = t.rect.right;
+        ex = br.left;
+        ey = Math.max(br.top + 14, Math.min(br.bottom - 14, sy));
+        const midX = Math.round((sx + ex) * 0.5 * 10) / 10;
+        pathD = `M ${sx.toFixed(1)} ${sy.toFixed(1)} L ${midX} ${sy.toFixed(1)} L ${midX} ${ey.toFixed(1)} L ${ex.toFixed(1)} ${ey.toFixed(1)}`;
+      } else if (isRightOfBanner) {
+        if (t.rect) sx = t.rect.left;
+        ex = br.right;
+        ey = Math.max(br.top + 14, Math.min(br.bottom - 14, sy));
+        const midX = Math.round((sx + ex) * 0.5 * 10) / 10;
+        pathD = `M ${sx.toFixed(1)} ${sy.toFixed(1)} L ${midX} ${sy.toFixed(1)} L ${midX} ${ey.toFixed(1)} L ${ex.toFixed(1)} ${ey.toFixed(1)}`;
+      } else {
+        const isBelow = sy >= br.bottom;
+        if (t.rect) sy = isBelow ? t.rect.top : t.rect.bottom;
+        const spread = targets.length > 1
+          ? br.left + 32 + ((br.width - 64) * idx) / (targets.length - 1)
+          : Math.max(br.left + 24, Math.min(br.right - 24, sx));
+        ex = spread;
+        ey = isBelow ? br.bottom : br.top;
+        const midY = Math.round((sy + ey) * 0.5 * 10) / 10;
+        pathD = Math.abs(sx - ex) > 6
+          ? `M ${sx.toFixed(1)} ${sy.toFixed(1)} L ${sx.toFixed(1)} ${midY} L ${ex.toFixed(1)} ${midY} L ${ex.toFixed(1)} ${ey.toFixed(1)}`
+          : `M ${sx.toFixed(1)} ${sy.toFixed(1)} L ${ex.toFixed(1)} ${ey.toFixed(1)}`;
+      }
+
+      svgParts += `
+        <circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="6" fill="rgba(74, 222, 128, 0.18)" stroke="${t.color}" stroke-width="1.5" />
+        <circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="2.6" fill="${t.color}" />
+        <path d="${pathD}" fill="none" stroke="${t.glow}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="${pathD}" fill="none" stroke="${t.color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+        <circle cx="${ex.toFixed(1)}" cy="${ey.toFixed(1)}" r="3" fill="${t.color}" />
+      `;
+    });
+
+    tutGuideSvgEl.innerHTML = svgParts;
+    tutGuideSvgEl.classList.add("visible");
+    tutGuideSvgEl.setAttribute("aria-hidden", "false");
+  }
+
+  function renderTutorialPointerLines() {
+    if (!tutGuideSvgEl) return;
+    drawTutorialPointerLinesNow();
+    if (tutPointerRaf) cancelAnimationFrame(tutPointerRaf);
+    tutPointerRaf = requestAnimationFrame(() => {
+      tutPointerRaf = 0;
+      drawTutorialPointerLinesNow();
+    });
+  }
+
+  // Keep Tutorial green scanner lines pinned during viewport resize & modal/page scroll!
+  window.addEventListener("resize", () => { if (isTutorialMode()) renderTutorialPointerLines(); });
+  window.addEventListener("scroll", () => { if (isTutorialMode()) renderTutorialPointerLines(); }, true);
+
   function renderTutorialBanner() {
     if (!isTutorialMode() || !state.tutorial) return;
     const bannerEl = document.getElementById("tutorial-banner");
@@ -22244,6 +22411,13 @@
       state.gauntlet.timerRunning = false;
     }
 
+    const GAUNTLET_CLASS_FLAVOR = {
+      memory: "A balanced class that doesn't hit as hard as the Specialist classes, but holds a swiss-army-knife deck of solutions to any problem!",
+      breach: "A highly mobile infiltrator class that specializes in ignoring defenses and effortlessly weaving around (or THROUGH) obstacles!",
+      detect: "A glass cannon class with low HP but superior card-stocking, they specialize in bursting down evasive enemies from any range!",
+      secure: "A powerful tank class that struggles to move but excels at defending itself and manipulating the field to it's advantage!"
+    };
+
     const cardsHtml = GAUNTLET_CLASSES.map((cid) => {
       const cls = PLAYER_CLASSES[cid];
       const maxHp = 500 + cls.stats.tgh * 100;
@@ -22255,6 +22429,7 @@
           ? `Best Reached: Wave ${rec.bestReached} (${formatGauntletTime(rec.bestTimeMs)})`
           : "No Gauntlet record yet";
       const dlPerTurn = formatMp(TAC_DL_HALF[cls.stats.tac] || 4);
+      const flavor = GAUNTLET_CLASS_FLAVOR[cid] || cls.desc || "";
       return `
         <button type="button" class="gauntlet-class-card cls-${cid}" data-gauntlet-class="${cid}">
           <div class="gcc-top">
@@ -22262,6 +22437,7 @@
             <span class="gcc-hp">${maxHp} HP</span>
           </div>
           <div class="gcc-stats">STR ${cls.stats.tgh} · MBL ${cls.stats.mbl} · TAC ${cls.stats.tac} (${dlPerTurn} DL/turn)</div>
+          <div class="gcc-flavor">${flavor}</div>
           <div class="gcc-cmds">Commands: ${cmds}</div>
           <div class="gcc-record${rec.bestCleared === 0 && rec.bestReached === 0 ? " empty" : ""}">${recText}</div>
         </button>

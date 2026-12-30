@@ -5407,6 +5407,13 @@ body {
   font-size: 11px;
   color: #cbd5e1;
 }
+.gcc-flavor {
+  font-size: 11.5px;
+  line-height: 1.38;
+  color: #e2e8f0;
+  font-style: italic;
+  margin: 2px 0;
+}
 .gcc-cmds {
   font-size: 11px;
   color: #94a3b8;
@@ -5486,6 +5493,9 @@ body {
 /* Sandbox Admin Tour Callout (shares green cyber-scanner aesthetic!) */
 .tour-svg {
   z-index: 1200;
+}
+.tut-guide-svg {
+  z-index: 70;
 }
 .tour-popup {
   z-index: 1201;
