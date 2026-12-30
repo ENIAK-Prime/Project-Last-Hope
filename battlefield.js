@@ -1659,6 +1659,7 @@
     dronePlaceActive: false,
     dronePlaceSrc: null,       // { kind: "hand"|"quick_draw"|"recall", ... }
     droneRepositionActive: false,
+    droneLockActive: false,
     gameMode: "pvp",           // "pvp" | "pve" (PvE against AI Phantasms)
     basePhantasms: [],         // saved Phantasm spawn blueprints for PvE Reset Battlefield
     pveAiQueue: null,          // pending Phantasm object IDs acting during Phantasm Turn
@@ -1712,7 +1713,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v120";
+  const BUILD_VERSION = "v121";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
   const TUTORIAL_VISITED_KEY = "plh_tutorial_visited_v1";
   const SANDBOX_TOUR_SEEN_KEY = "plh_sandbox_tour_seen_v1";
@@ -2922,7 +2923,7 @@
   }
 
   function refreshReachable() {
-    if (!state.busy && !state.winnerId && !state.pendingAttack && !state.quickStepActive && !state.tileStonePlaceActive && !state.dronePlaceActive && !state.droneRepositionActive && !state.attackTargetSelect && !state.pushChoice && !isAdminBoardMode() && isMyTurn() && areOnlineClassesReady()) {
+    if (!state.busy && !state.winnerId && !state.pendingAttack && !state.quickStepActive && !state.tileStonePlaceActive && !state.dronePlaceActive && !state.droneRepositionActive && !state.droneLockActive && !state.attackTargetSelect && !state.pushChoice && !isAdminBoardMode() && isMyTurn() && areOnlineClassesReady()) {
       state.reachable = computeReachable(state.activeSide);
     } else {
       state.reachable = new Map();
@@ -6452,6 +6453,7 @@
     state.dronePlaceActive = false;
     state.dronePlaceSrc = null;
     state.droneRepositionActive = false;
+    state.droneLockActive = false;
     state.attackTargetChoice = null;
     state.touchPendingMove = null;
     state.touchEntityTooltipId = null;
@@ -7887,28 +7889,20 @@
     syncUI();
   }
 
-  function executeDroneLockCommand() {
-    if (state.busy || state.winnerId || state.pendingAttack || state.pushChoice || !isMyTurn()) return;
-    const activeUnit = state.units[state.activeSide];
-    const drone = getUnitScoutDrone(activeUnit.id);
-    if (!drone || isCommandUsed(activeUnit, "drone_lock")) return;
-    let target = null;
+  function getDroneLockCandidates(activeUnit, drone) {
+    if (!activeUnit || !drone) return [];
     if (isPveMode()) {
-      const inRangePhs = getLivingPhantasms().filter((ph) => isDroneLockTargetInRange(drone, ph));
-      if (inRangePhs.length === 0) return;
-      inRangePhs.sort((a, b) => {
-        const aLocked = a.id === drone.lockedTargetId ? 1 : 0;
-        const bLocked = b.id === drone.lockedTargetId ? 1 : 0;
-        if (aLocked !== bLocked) return aLocked - bLocked;
-        return calcGridDistHalf(drone.row, drone.col, a.row, a.col) - calcGridDistHalf(drone.row, drone.col, b.row, b.col);
-      });
-      target = inRangePhs[0];
-    } else {
-      const targetId = opponentIdOf(activeUnit.id);
-      target = state.units[targetId];
-      if (!target || !isDroneLockTargetInRange(drone, target)) return;
+      return getLivingPhantasms().filter((ph) => isDroneLockTargetInRange(drone, ph));
     }
+    const targetId = opponentIdOf(activeUnit.id);
+    const opp = state.units[targetId];
+    return (opp && isDroneLockTargetInRange(drone, opp)) ? [opp] : [];
+  }
+
+  function applyDroneTargetLock(activeUnit, drone, target) {
+    if (!activeUnit || !drone || !target) return;
     const targetId = target.id;
+    state.droneLockActive = false;
     if (isGuest()) {
       closeCardModal();
       sendGuestAction("PLAY_COMMAND", { cardId: "drone_lock" });
@@ -7926,9 +7920,46 @@
     target.huntedAppliedTurn = state.turnNumber;
     target.huntedSource = "drone";
     state.hitFx = { row: target.row, col: target.col, text: "LOCKED! HUNT", fxType: "attack", framesLeft: 46, maxFrames: 46 };
-    pushLog(`${drone.name} locked onto ${target.name} (${drone.airborne ? "AIRBORNE" : "3px Low-Hover"}) — ${target.name} is HUNTED (incoming SHOTs become SMART & HOMING)!`);
+    pushLog(`${drone.name} locked onto ${target.name} (${coordLabel(target.row, target.col)} · ${drone.airborne ? "AIRBORNE" : "3px Low-Hover"}) — ${target.name} is HUNTED (incoming SHOTs become SMART & HOMING)!`);
     refreshReachable();
     syncUI();
+  }
+
+  function executeDroneLockCommand() {
+    if (state.busy || state.winnerId || state.pendingAttack || state.pushChoice || !isMyTurn()) return;
+    const activeUnit = state.units[state.activeSide];
+    const drone = getUnitScoutDrone(activeUnit.id);
+    if (!drone || isCommandUsed(activeUnit, "drone_lock")) return;
+    const candidates = getDroneLockCandidates(activeUnit, drone);
+    if (candidates.length === 0) return;
+    if (candidates.length === 1) {
+      applyDroneTargetLock(activeUnit, drone, candidates[0]);
+      return;
+    }
+    // Multiple valid targets in scan range -> cut to battlefield so player taps their desired target!
+    closeCardModal();
+    state.dronePlaceActive = false;
+    state.dronePlaceSrc = null;
+    state.droneRepositionActive = false;
+    state.droneLockActive = true;
+    refreshReachable();
+    syncUI();
+  }
+
+  function executeDroneLockOnTile(row, col) {
+    if (!isMyTurn() || !state.droneLockActive) return;
+    const activeUnit = state.units[state.activeSide];
+    const drone = getUnitScoutDrone(activeUnit.id);
+    const matches = getDroneLockCandidates(activeUnit, drone).filter((t) => t.row === row && t.col === col);
+    if (matches.length === 0) {
+      state.droneLockActive = false;
+      refreshReachable();
+      syncUI();
+      return;
+    }
+    // If multiple enemies are stacked on the same tile, prefer one not already locked!
+    const picked = matches.find((t) => t.id !== drone.lockedTargetId) || matches[0];
+    applyDroneTargetLock(activeUnit, drone, picked);
   }
 
   function startDroneRepositionCommand() {
@@ -12022,6 +12053,7 @@
     state.dronePlaceActive = false;
     state.dronePlaceSrc = null;
     state.droneRepositionActive = false;
+    state.droneLockActive = false;
     state.quickDrawHandIndex = null;
     state.quickDrawCommandId = null;
     state.quickDrawFromRecall = null;
@@ -14601,6 +14633,7 @@
     state.dronePlaceActive = false;
     state.dronePlaceSrc = null;
     state.droneRepositionActive = false;
+    state.droneLockActive = false;
     state.pveAiQueue = null;
     state.pveAiPaused = false;
     state.objects = [];
@@ -15037,9 +15070,11 @@
     const tsPlaceSet = new Set(tsPlaceOpts.map((n) => tileKey(n.row, n.col)));
     const dronePlaceOpts = state.dronePlaceActive ? getScoutDronePlacementTiles(state.units[state.activeSide]) : [];
     const dronePlaceSet = new Set(dronePlaceOpts.map((n) => tileKey(n.row, n.col)));
-    const activeDrone = state.droneRepositionActive ? getUnitScoutDrone(state.activeSide) : null;
-    const droneRepoOpts = activeDrone ? getScoutDroneRepositionTiles(activeDrone) : [];
+    const activeDrone = (state.droneRepositionActive || state.droneLockActive) ? getUnitScoutDrone(state.activeSide) : null;
+    const droneRepoOpts = (state.droneRepositionActive && activeDrone) ? getScoutDroneRepositionTiles(activeDrone) : [];
     const droneRepoSet = new Set(droneRepoOpts.map((n) => tileKey(n.row, n.col)));
+    const droneLockOpts = (state.droneLockActive && activeDrone) ? getDroneLockCandidates(state.units[state.activeSide], activeDrone) : [];
+    const droneLockSet = new Set(droneLockOpts.map((t) => tileKey(t.row, t.col)));
     const atkTargetTiles = state.attackTargetSelect ? state.attackTargetSelect.tiles : null;
     const palmPickActive = isPalmStoneBoardPickActive();
     const palmCoverPlans = palmPickActive
@@ -15164,6 +15199,10 @@
           const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
           const dPulse = 0.65 + 0.35 * Math.sin(state.tick * 0.22);
           fillPoly3D(hPts, isHov ? "rgba(56, 189, 248, 0.50)" : `rgba(56, 189, 248, ${(0.24 * dPulse).toFixed(2)})`, isHov ? "#e0f2fe" : "#38bdf8", isHov ? 2.3 : 1.7);
+        } else if (state.droneLockActive && droneLockSet.has(k)) {
+          const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
+          const lPulse = 0.65 + 0.35 * Math.sin(state.tick * 0.24);
+          fillPoly3D(hPts, isHov ? "rgba(244, 63, 94, 0.52)" : `rgba(244, 63, 94, ${(0.26 * lPulse).toFixed(2)})`, isHov ? "#ffe070" : "#fb7185", isHov ? 2.6 : 2.0);
         } else if (palmPickActive && (palmStoneMap.has(k) || palmCoverSet.has(k))) {
           const pPulse = 0.65 + 0.35 * Math.sin(state.tick * 0.24);
           const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
@@ -15202,7 +15241,7 @@
           const mPulse = 0.65 + 0.35 * Math.sin(state.tick * 0.2);
           const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
           fillPoly3D(hPts, isHov ? "rgba(120, 195, 255, 0.42)" : `rgba(110, 175, 255, ${(0.24 * mPulse).toFixed(2)})`, isHov ? "#ffffff" : "#78c8ff", isHov ? 2.2 : 1.7);
-        } else if (!state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pendingAttack && !state.quickStepActive && !state.tileStonePlaceActive && !state.dronePlaceActive && !state.droneRepositionActive && !state.attackTargetSelect && !state.magnetChoice && !state.pushChoice) {
+        } else if (!state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pendingAttack && !state.quickStepActive && !state.tileStonePlaceActive && !state.dronePlaceActive && !state.droneRepositionActive && !state.droneLockActive && !state.attackTargetSelect && !state.magnetChoice && !state.pushChoice) {
           const actPal3D = getActivePaletteKey();
           if (state.showReachable && tutShowWalkable() && state.reachable.has(k)) {
             fillPoly3D(hPts, getPaletteAccentRgba(actPal3D, 0.18), getPaletteStrokeRgba(actPal3D, 0.78), 1.3);
@@ -15306,7 +15345,7 @@
       });
     }
 
-    if (tutCanInspectBoard() && !state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pendingAttack && !state.quickStepActive && !state.tileStonePlaceActive && !state.dronePlaceActive && !state.droneRepositionActive && !state.magnetChoice && !state.pushChoice && !state.attackTargetSelect && previewTile3D) {
+    if (tutCanInspectBoard() && !state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pendingAttack && !state.quickStepActive && !state.tileStonePlaceActive && !state.dronePlaceActive && !state.droneRepositionActive && !state.droneLockActive && !state.magnetChoice && !state.pushChoice && !state.attackTargetSelect && previewTile3D) {
       const hKey = tileKey(previewTile3D.row, previewTile3D.col);
       const entry = tutCanMove() ? state.reachable.get(hKey) : null;
       if (entry && entry.path && entry.path.length >= 2) {
@@ -16571,6 +16610,39 @@
         ctx.strokeStyle = isHov ? "#fef3c7" : isMetal ? "#fbbf24" : "#cbd5e1";
         ctx.stroke();
       });
+    } else if (state.droneLockActive) {
+      const au = state.units[state.activeSide];
+      const drone = getUnitScoutDrone(au.id);
+      const lOpts = getDroneLockCandidates(au, drone);
+      const pulse = 0.65 + 0.35 * Math.sin(state.tick * 0.24);
+      const dcx = drone ? (ORIGIN_X + drone.col * CELL + CELL / 2) : 0;
+      const dcy = drone ? (ORIGIN_Y + drone.row * CELL + CELL / 2) : 0;
+      const seen = new Set();
+      lOpts.forEach((t) => {
+        const tk = tileKey(t.row, t.col);
+        if (seen.has(tk)) return;
+        seen.add(tk);
+        const cx = ORIGIN_X + t.col * CELL + CELL / 2;
+        const cy = ORIGIN_Y + t.row * CELL + CELL / 2;
+        const isHov = state.hoveredTile && state.hoveredTile.row === t.row && state.hoveredTile.col === t.col;
+        drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.6, OCT_CUT - 0.4);
+        ctx.fillStyle = isHov ? "rgba(244, 63, 94, 0.50)" : `rgba(244, 63, 94, ${(0.24 * pulse).toFixed(2)})`;
+        ctx.fill();
+        ctx.lineWidth = isHov ? 2.8 : 2.1;
+        ctx.strokeStyle = isHov ? "#ffe070" : "#fb7185";
+        ctx.stroke();
+        if (drone && isHov) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(dcx, dcy);
+          ctx.lineTo(cx, cy);
+          ctx.strokeStyle = "#fda4af";
+          ctx.lineWidth = 2.4;
+          ctx.setLineDash([4, 3]);
+          ctx.stroke();
+          ctx.restore();
+        }
+      });
     } else if (state.dronePlaceActive || state.droneRepositionActive) {
       const au = state.units[state.activeSide];
       const dOpts = state.dronePlaceActive
@@ -16797,7 +16869,7 @@
 
     // Hover / pending-move path preview (normal gameplay mode only)
     const previewTile2D = state.touchPendingMove || state.hoveredTile;
-    if (tutCanInspectBoard() && !state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pushChoice && !state.attackTargetSelect && !state.quickStepActive && !state.tileStonePlaceActive && !state.dronePlaceActive && !state.droneRepositionActive && previewTile2D) {
+    if (tutCanInspectBoard() && !state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pushChoice && !state.attackTargetSelect && !state.quickStepActive && !state.tileStonePlaceActive && !state.dronePlaceActive && !state.droneRepositionActive && !state.droneLockActive && previewTile2D) {
       const hKey = tileKey(previewTile2D.row, previewTile2D.col);
       const entry = tutCanMove() ? state.reachable.get(hKey) : null;
       const cx = ORIGIN_X + previewTile2D.col * CELL + CELL / 2;
@@ -17737,7 +17809,7 @@
       const showBackPalmCover = isPalmStoneBoardPickActive();
       const showSkipPush = !showBackPalmCover && Boolean(state.pushChoice && !state.pushChoice.forced && isLocalPlayerSide(state.pushChoice.pusherId));
       const showCancelTarget = !showBackPalmCover && !showSkipPush && Boolean(state.attackTargetSelect);
-      const showCancelDrone = !showBackPalmCover && !showSkipPush && !showCancelTarget && Boolean(state.dronePlaceActive || state.droneRepositionActive);
+      const showCancelDrone = !showBackPalmCover && !showSkipPush && !showCancelTarget && Boolean(state.dronePlaceActive || state.droneRepositionActive || state.droneLockActive);
       skipPushBtn.classList.toggle("hidden", !(showBackPalmCover || showSkipPush || showCancelTarget || showCancelDrone));
       if (showBackPalmCover) {
         skipPushBtn.textContent = "← Back to Reactions";
@@ -17750,7 +17822,7 @@
       } else if (showCancelTarget) {
         skipPushBtn.textContent = "Cancel Target";
       } else if (showCancelDrone) {
-        skipPushBtn.textContent = state.dronePlaceActive ? "Cancel Deploy" : "Cancel Move";
+        skipPushBtn.textContent = state.dronePlaceActive ? "Cancel Deploy" : state.droneLockActive ? "Cancel Lock" : "Cancel Move";
       }
     }
 
@@ -17841,6 +17913,8 @@
       hint.innerHTML = `<strong>Place Tile Stone:</strong> Click any highlighted adjacent space to drop cover${onMetalNote} — or click elsewhere to cancel.`;
     } else if (state.dronePlaceActive) {
       hint.innerHTML = `<strong>Deploy Scout Drone (120 HP · Low Hover):</strong> Click any highlighted adjacent space to deploy behind cover — or click elsewhere / <strong>Cancel Deploy</strong>.`;
+    } else if (state.droneLockActive) {
+      hint.innerHTML = `<strong>Scout Drone — Lock Target:</strong> Click any highlighted red enemy to apply <strong>HUNT</strong> (incoming SHOTs become SMART &amp; HOMING), or click elsewhere / <strong>Cancel Lock</strong>.`;
     } else if (state.droneRepositionActive) {
       hint.innerHTML = `<strong>Reposition Scout Drone (up to 2px):</strong> Click any highlighted cyan space to move your Scout Drone — or click elsewhere / <strong>Cancel Move</strong>.`;
     } else if (state.quickStepActive) {
@@ -18838,6 +18912,16 @@
       }
       return;
     }
+    if (state.droneLockActive) {
+      state.touchPendingMove = null;
+      if (hit) executeDroneLockOnTile(hit.row, hit.col);
+      else {
+        state.droneLockActive = false;
+        refreshReachable();
+        syncUI();
+      }
+      return;
+    }
     if (state.droneRepositionActive) {
       state.touchPendingMove = null;
       if (hit) executeDroneReposition(hit.row, hit.col);
@@ -19003,10 +19087,11 @@
   if (btnSkipPushEl) btnSkipPushEl.addEventListener("click", () => {
     if (isPalmStoneBoardPickActive()) { cancelPalmStoneBoardPick(); return; }
     if (state.attackTargetSelect) { cancelAttackTargetSelect(); return; }
-    if (state.dronePlaceActive || state.droneRepositionActive) {
+    if (state.dronePlaceActive || state.droneRepositionActive || state.droneLockActive) {
       state.dronePlaceActive = false;
       state.dronePlaceSrc = null;
       state.droneRepositionActive = false;
+      state.droneLockActive = false;
       refreshReachable();
       syncUI();
       return;
@@ -19105,7 +19190,7 @@
       else if (state.modalMode === "action_confirm") { state.actionConfirm = null; state.modalMode = "hand"; renderCardModal(); }
       else if (isCardModalOpen()) { if (tutCanCloseCardModal()) closeCardModal(); }
       else if (state.tileStonePlaceActive) { state.tileStonePlaceActive = false; state.tileStonePlaceSrc = null; refreshReachable(); syncUI(); }
-      else if (state.dronePlaceActive || state.droneRepositionActive) { state.dronePlaceActive = false; state.dronePlaceSrc = null; state.droneRepositionActive = false; refreshReachable(); syncUI(); }
+      else if (state.dronePlaceActive || state.droneRepositionActive || state.droneLockActive) { state.dronePlaceActive = false; state.dronePlaceSrc = null; state.droneRepositionActive = false; state.droneLockActive = false; refreshReachable(); syncUI(); }
       else if (state.objectPusherOpen && state.objectPusherTarget) { state.objectPusherTarget = null; state.objectPusherChoices = null; syncUI(); }
       else if (isAdminBoardMode()) { exitAdminBoardModes(); refreshReachable(); syncUI(); }
     }
