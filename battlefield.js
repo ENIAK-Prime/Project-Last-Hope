@@ -46,7 +46,7 @@
       role: "Heavy",
       heavy: true,
       stats: { tgh: 5, mbl: 1, tac: 3 },
-      commands: ["solar_palm", "brace_for_impact"],
+      commands: ["solar_palm", "tile_stone"],
       modifiable: false,
       localOnly: false,
       desc: "Heavy frontline class prioritizing Strength (5 STR / 1000 HP) at the expense of Mobility (1 MBL / max 3 MP spend per turn). HEAVY: stops pushed Tile Stones right before impact."
@@ -144,7 +144,7 @@
       "vulcan_sledge", "vulcan_sledge", "vulcan_sledge",
       "solar_magnum", "solar_magnum", "solar_magnum",
       "vulcan_buster", "vulcan_buster", "vulcan_buster",
-      "tile_stone", "tile_stone", "tile_stone",
+      "brace_for_impact", "brace_for_impact", "brace_for_impact",
       "quick_step", "quick_step", "quick_step",
       "siege_mode", "siege_mode", "siege_mode",
       "quick_draw", "quick_draw",
@@ -280,6 +280,7 @@
       kind: "defense",
       hasBarrier: true,
       tempBlock: true, // Temp Block: vanishes the moment the player moves or attacks
+      keepLeftoverBarrierOnBlock: true, // On reaction BLOCK success, any unused block power remains as Temp Block!
       reactionKind: "BLOCK",
       defStatKey: "tgh",
       defStatLabel: "STR",
@@ -1711,7 +1712,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v119";
+  const BUILD_VERSION = "v120";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
   const TUTORIAL_VISITED_KEY = "plh_tutorial_visited_v1";
   const SANDBOX_TOUR_SEEN_KEY = "plh_sandbox_tour_seen_v1";
@@ -9098,6 +9099,15 @@
       return;
     }
 
+    if (card.kind === "object") {
+      if (card.objectKind === "scout_drone") {
+        startScoutDronePlacement({ kind: "command", commandId: cardId });
+      } else {
+        startTileStonePlacement({ kind: "command", commandId: cardId });
+      }
+      return;
+    }
+
     if (card.kind === "melee" || card.kind === "shot") {
       promptOrLaunchAttackCard(cardId, { kind: "command", commandId: cardId });
     }
@@ -11385,13 +11395,14 @@
       const blk = calcReactionBlockPower(defCard, defender, atkDmg);
       const chip = Math.max(0, atkDmg - blk);
       const remBarrier = defCard.halfDamageBlock ? 0 : Math.max(0, blk - atkDmg);
-      if (defCard.grantBarrierHp && remBarrier > 0 && remBarrier > effectiveDefenseBuff(defender)) {
+      const keepsLeftover = Boolean(defCard.grantBarrierHp || defCard.keepLeftoverBarrierOnBlock);
+      if (keepsLeftover && remBarrier > 0 && remBarrier > effectiveDefenseBuff(defender)) {
         setUnitDefenseBuff(defender, remBarrier, defCard.tempBlock ? "temp_block" : "barrier");
       }
       if (defCard.halfDamageBlock) {
         pushLog(`${defCard.name} (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) HALVED incoming damage (blocked ${blk} DMG, ${chip} chip)!`);
       } else {
-        pushLog(`${defCard.name} (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) BLOCKED ${blk} DMG${defCard.grantBarrierHp && remBarrier > 0 ? ` (${remBarrier} HP ${defCard.tempBlock ? "Temp Block" : "barrier"} remaining)` : ""}!`);
+        pushLog(`${defCard.name} (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) BLOCKED ${blk} DMG${keepsLeftover && remBarrier > 0 ? ` (${remBarrier} HP ${defCard.tempBlock ? "Temp Block" : "barrier"} remaining)` : ""}!`);
       }
       if (savedSlamPa) {
         finalizeTileStoneSlam(savedSlamPa, "block", { chip });
@@ -11718,13 +11729,18 @@
         } else {
           const blk = calcReactionBlockPower(defCard, defender, atkDmg);
           const chip = Math.max(0, atkDmg - blk);
+          const remBarrier = defCard.halfDamageBlock ? 0 : Math.max(0, blk - atkDmg);
+          const keepsLeftover = Boolean(defCard.grantBarrierHp || defCard.keepLeftoverBarrierOnBlock);
+          const remNote = (keepsLeftover && remBarrier > 0)
+            ? ` — ${remBarrier} HP ${defCard.tempBlock ? "Temp Block" : "Barrier"} remains!`
+            : "!";
           outEl.textContent = defCard.halfDamageBlock
             ? (chip > 0
                 ? `BLOCK SUCCESS! ${defCard.name} halves ${atkSourceName} (blocks ${blk} DMG) — ${defender.name} takes ${chip} chip DMG!`
                 : `BLOCK SUCCESS! ${defCard.name} completely negates ${atkSourceName} (${atkDmg} DMG)!`)
             : (chip > 0
                 ? `BLOCK SUCCESS! ${defCard.name} blocks ${blk} DMG — ${defender.name} takes ${chip} chip DMG!`
-                : `BLOCK SUCCESS! ${defCard.name} (${blk} Power) completely negates ${atkSourceName} (${atkDmg} DMG)!`);
+                : `BLOCK SUCCESS! ${defCard.name} (${blk} Power) completely negates ${atkSourceName} (${atkDmg} DMG)${remNote}`);
         }
       } else if (succeeded && effReactKind === "COUNTER") {
         const isHeavyShot = Boolean(isDeflectShot && atkCard.heavyShot);
