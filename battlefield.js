@@ -105,7 +105,7 @@
       id: "detect",
       name: "DETECT Deck",
       short: "DETECT",
-      summary: "Recon TAC deck featuring Hawk Knife (HOMING/STUN/HUNT), Hawk Tracer (SMART/HOMING), and Scout Drone (AIRBORNE Spotter & Target Lock)."
+      summary: "Recon TAC deck featuring Hawk Knife (HOMING/HUNT-TELEPORT/COUNTER-SAFE), Hawk Tracer (SMART/HOMING), and Scout Drone (AIRBORNE Spotter & Target Lock)."
     },
     breach: {
       id: "breach",
@@ -395,18 +395,19 @@
       cardClass: "detect",
       kind: "melee",
       lungeHalf: 4,
+      teleportOnHunted: true, // Can teleport anywhere on the field directly onto a HUNTED target (0 MP; no snap-back!)
+      counterSafe: true,      // If countered on attack, results in a Counter Standoff (0 DMG & no secondary effects to either side!)
       deflect: true,
       reactionKind: "COUNTER",
       counterStyle: "GUARD",
-      counterStun: true, // Successful counter applies STUN (skips enemy's next turn)
-      appliesHunt: true, // Hitting a target marks them HUNTED for 1 turn (all SHOTs vs them become SMART & HOMING!)
-      homing: true,      // Cannot be DODGED (PRB=??? fails on any roll)
+      counterStun: true,      // Successful COUNTER reaction applies STUN (skips enemy's next turn; never on normal attack)
+      homing: true,           // Cannot be DODGED (PRB=??? fails on any roll)
       statKey: "tac",
       statLabel: "TAC",
       baseDmg: 25,
       perStat: 25,
       minDmg: 75,
-      flavor: "A hunter's knife that seeks the blood of it's prey, yet to be spilled. Marks targets as HUNTED!"
+      flavor: "A hunter's knife that seeks the blood of it's prey, yet to be spilled. Teleports to HUNTED targets from anywhere; Counters result in a 0-DMG standoff! (Stuns when used as a Counter.)"
     },
     shadow_star: {
       id: "shadow_star",
@@ -1161,6 +1162,8 @@
       const pills = [classPill, `<span class="card-tag-pill tag-melee">MELEE</span>`];
       if (card.lungeHalf > 0) pills.push(`<span class="card-tag-pill tag-lunge">LUNGING</span>`);
       if (card.teleportAnywhere || card.teleportByMp || card.teleportRangeHalf) pills.push(`<span class="card-tag-pill tag-teleport">TELEPORT</span>`);
+      if (card.teleportOnHunted) pills.push(`<span class="card-tag-pill tag-hunt">HUNT TELEPORT</span>`);
+      if (card.counterSafe) pills.push(`<span class="card-tag-pill tag-counter-safe">COUNTER-SAFE</span>`);
       if (card.aoe) pills.push(`<span class="card-tag-pill tag-aoe">AOE</span>`);
       if (card.crater) pills.push(`<span class="card-tag-pill tag-crater">CRATER</span>`);
       if (card.throwable && copyKind !== "melee_only") pills.push(`<span class="card-tag-pill tag-throw">THROWABLE</span>`);
@@ -1713,7 +1716,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v121";
+  const BUILD_VERSION = "v122";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
   const TUTORIAL_VISITED_KEY = "plh_tutorial_visited_v1";
   const SANDBOX_TOUR_SEEN_KEY = "plh_sandbox_tour_seen_v1";
@@ -2730,7 +2733,7 @@
     if (attacker.row === target.row && attacker.col === target.col) {
       return { canHit: true, isLunge: false, isTeleport: false, costHalf: 0, path: null };
     }
-    if (card.teleportAnywhere) {
+    if (card.teleportAnywhere || (card.teleportOnHunted && isTargetHunted(target))) {
       const distHalf = calcGridDistHalf(attacker.row, attacker.col, target.row, target.col);
       return { canHit: true, isLunge: false, isTeleport: true, costHalf: distHalf, path: null };
     }
@@ -2758,7 +2761,7 @@
     if ((isDrone || isPhantasm) && obj.airborne) {
       return { canHit: false, isLunge: false, isTeleport: false, costHalf: Infinity, path: null };
     }
-    if ((isDrone || isPhantasm) && card.teleportAnywhere) {
+    if ((isDrone || isPhantasm) && (card.teleportAnywhere || (card.teleportOnHunted && isTargetHunted(obj)))) {
       const distHalf = calcGridDistHalf(attacker.row, attacker.col, obj.row, obj.col);
       return { canHit: true, isLunge: false, isTeleport: distHalf > 0, costHalf: distHalf, path: null, standRow: obj.row, standCol: obj.col };
     }
@@ -8379,6 +8382,13 @@
               const styleAdv = counterStyleAdvantage("GUARD", card.counterStyle);
               const res = roll1d8Prb((defStatVal - atkStatVal) + styleAdv + matBonus);
               if (res.succeeded) {
+                if (card.counterSafe) {
+                  state.hitFx = { row: obj.row, col: obj.col, text: "STANDOFF!", fxType: "counter", framesLeft: 46, maxFrames: 46 };
+                  pushLog(`${obj.name} countered ${card.name} with Whip Strike (${formatPrb(res.prb)}, d8: ${res.rollStr}) — COUNTER STANDOFF (0 DMG & no secondary effects to either side)!${barrierNote}${fangsNote}`);
+                  refreshReachable();
+                  syncUI();
+                  return;
+                }
                 pushLog(`${obj.name} COUNTERED ${card.name} with Whip Strike (${formatPrb(res.prb)}, d8: ${res.rollStr})!${barrierNote}${fangsNote}`);
                 applyDamageHit(obj, activeUnit, BATTLE_CARDS.whip_strike, "counter", false, { skipPush: true });
                 return;
@@ -9782,6 +9792,7 @@
     if (!isSlam && isShot && atkCard.heavyShot) badges.push(`<span class="card-tag-pill tag-heavy">HEAVY</span>`);
     if (!isSlam && isShot && (atkCard.smartShot || huntedShot)) badges.push(`<span class="card-tag-pill tag-smart">SMART</span>`);
     if (!isSlam && (atkCard.homing || huntedShot)) badges.push(`<span class="card-tag-pill tag-homing">HOMING</span>`);
+    if (!isSlam && !isShot && atkCard.counterSafe) badges.push(`<span class="card-tag-pill tag-counter-safe">COUNTER-SAFE</span>`);
     if (huntedShot) badges.push(`<span class="card-tag-pill tag-hunt">HUNTED TARGET</span>`);
     if (!isSlam && atkCard.phasing) badges.push(`<span class="card-tag-pill tag-phasing">PHASING</span>`);
     if (rangePen.defBonus > 0) badges.push(`<span class="prb-badge pos">${rangePen.label}</span>`);
@@ -10086,12 +10097,13 @@
           const isDeflectShot = isShot && defCard.deflect;
           const isHeavyShot = Boolean(isDeflectShot && atkCard.heavyShot);
           const isStoneStop = Boolean(pa.isStoneSlam && defCard.canPush);
-          const defDmg = isDeflectShot ? (isHeavyShot ? 0 : atkDmg) : calcCardDamage(defCard, defender, false);
+          const isStandoff = Boolean(!pa.isStoneSlam && !isDeflectShot && atkCard.counterSafe);
+          const defDmg = isDeflectShot ? (isHeavyShot ? 0 : atkDmg) : isStandoff ? 0 : calcCardDamage(defCard, defender, false);
           const advText = !calc.prbMode ? (calc.styleAdv > 0 ? " (+2)" : calc.styleAdv < 0 ? " (-2)" : "") : "";
           const heavyNote = !calc.prbMode && calc.heavyPenalty < 0 ? ` · <strong>${calc.heavyPenaltyLabel}</strong>` : "";
           const matNote = !calc.prbMode && calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
           const rngNote = !calc.prbMode && calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
-          const stunNote = (!pa.isStoneSlam && !isHeavyShot && defCard.counterStun) ? ` · <strong>STUNS</strong>` : "";
+          const stunNote = (!pa.isStoneSlam && !isHeavyShot && !isStandoff && defCard.counterStun) ? ` · <strong>STUNS</strong>` : "";
           const dmgPart = isDeflectShot
             ? (isHeavyShot
                 ? `Neutralizes HEAVY Shot (<strong>0 return DMG</strong>) · <strong>Not consumed!</strong>`
@@ -10100,9 +10112,11 @@
               ? (defCard.id === "solar_palm"
                   ? `Stops stone in its tracks (0 DMG; no push afterward)`
                   : `Stops stone &amp; deals <strong>${defDmg} ${defCard.statLabel}-based DMG</strong> to it (no push afterward)`)
-              : `<strong>${defDmg} ${defCard.statLabel}-based DMG</strong>`;
+              : isStandoff
+                ? `<strong>COUNTER STANDOFF</strong> (0 DMG &amp; no secondary effects to either side)`
+                : `<strong>${defDmg} ${defCard.statLabel}-based DMG</strong>`;
           detailLine = usableVsAtk
-            ? `${prbRuleText(calc.prb, calc)}<br/>${isDeflectShot ? "DEFLECT" : isStoneStop ? "STOP STONE" : "COUNTER"} · ${dmgPart}${advText}${heavyNote}${stunNote}${matNote}${rngNote}`
+            ? `${prbRuleText(calc.prb, calc)}<br/>${isDeflectShot ? "DEFLECT" : isStoneStop ? "STOP STONE" : isStandoff ? "STANDOFF" : "COUNTER"} · ${dmgPart}${advText}${heavyNote}${stunNote}${matNote}${rngNote}`
             : pa.isStoneSlam
               ? `Cannot counter an incoming Tile Stone — only <strong>PUSH</strong> reactions (Solar Palm, Vulcan Sledge) can stop it.`
               : `Cannot counter a distant SHOT without the <strong>DEFLECT</strong> tag (must share same space).`;
@@ -10114,7 +10128,9 @@
                 ? (isCmd ? "▶ DEFLECT (KEEPS CMD)" : "▶ DEFLECT (KEEPS CARD)")
                 : isStoneStop
                   ? `▶ STOP STONE (${spendLbl})`
-                  : `▶ COUNTER (${spendLbl})`;
+                  : isStandoff
+                    ? `▶ COUNTER STANDOFF (${spendLbl})`
+                    : `▶ COUNTER (${spendLbl})`;
         } else if (effReactKind === "DODGE") {
           cardExtraCls += " card-dodge";
           const fogNote = !calc.prbMode && calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
@@ -10555,12 +10571,13 @@
           const isDeflectShot = isShot && defCard.deflect;
           const isHeavyShot = Boolean(isDeflectShot && atkCard.heavyShot);
           const isStoneStop = Boolean(pa.isStoneSlam && defCard.canPush);
-          const defDmg = isDeflectShot ? (isHeavyShot ? 0 : atkDmg) : calcCardDamage(defCard, defender, false);
+          const isStandoff = Boolean(!pa.isStoneSlam && !isDeflectShot && atkCard.counterSafe);
+          const defDmg = isDeflectShot ? (isHeavyShot ? 0 : atkDmg) : isStandoff ? 0 : calcCardDamage(defCard, defender, false);
           const advText = !calc.prbMode ? (calc.styleAdv > 0 ? " (+2)" : calc.styleAdv < 0 ? " (-2)" : "") : "";
           const heavyNote = !calc.prbMode && calc.heavyPenalty < 0 ? ` · <strong>${calc.heavyPenaltyLabel}</strong>` : "";
           const matNote = !calc.prbMode && calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
           const rngNote = !calc.prbMode && calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
-          const stunNote = (!pa.isStoneSlam && !isHeavyShot && defCard.counterStun) ? ` · <strong>STUNS</strong>` : "";
+          const stunNote = (!pa.isStoneSlam && !isHeavyShot && !isStandoff && defCard.counterStun) ? ` · <strong>STUNS</strong>` : "";
           const dmgPart = isDeflectShot
             ? (isHeavyShot
                 ? `Neutralizes HEAVY Shot (<strong>0 return DMG</strong>) · <strong>Not consumed!</strong>`
@@ -10569,9 +10586,11 @@
               ? (defCard.id === "solar_palm"
                   ? `Stops stone in its tracks (0 DMG; no push afterward)`
                   : `Stops stone &amp; deals <strong>${defDmg} ${defCard.statLabel}-based DMG</strong> to it (no push afterward)`)
-              : `<strong>${defDmg} ${defCard.statLabel}-based DMG</strong>`;
-          detailLine = `${prbRuleText(calc.prb, calc)}<br/>${isDeflectShot ? "DEFLECT" : isStoneStop ? "STOP STONE" : "COUNTER"} · ${dmgPart}${advText}${heavyNote}${stunNote}${matNote}${rngNote}`;
-          ctaText = isDeflectShot ? "▶ DEFLECT (QUICK DRAW)" : isStoneStop ? "▶ STOP STONE (QUICK DRAW)" : "▶ COUNTER (QUICK DRAW)";
+              : isStandoff
+                ? `<strong>COUNTER STANDOFF</strong> (0 DMG &amp; no secondary effects to either side)`
+                : `<strong>${defDmg} ${defCard.statLabel}-based DMG</strong>`;
+          detailLine = `${prbRuleText(calc.prb, calc)}<br/>${isDeflectShot ? "DEFLECT" : isStoneStop ? "STOP STONE" : isStandoff ? "STANDOFF" : "COUNTER"} · ${dmgPart}${advText}${heavyNote}${stunNote}${matNote}${rngNote}`;
+          ctaText = isDeflectShot ? "▶ DEFLECT (QUICK DRAW)" : isStoneStop ? "▶ STOP STONE (QUICK DRAW)" : isStandoff ? "▶ STANDOFF (QUICK DRAW)" : "▶ COUNTER (QUICK DRAW)";
         } else if (effReactKind === "DODGE") {
           cardExtraCls = " card-dodge";
           const fogNote = !calc.prbMode && calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
@@ -10816,12 +10835,13 @@
           const isDeflectShot = isShot && defCard.deflect;
           const isHeavyShot = Boolean(isDeflectShot && atkCard.heavyShot);
           const isStoneStop = Boolean(pa.isStoneSlam && defCard.canPush);
-          const defDmg = isDeflectShot ? (isHeavyShot ? 0 : atkDmg) : calcCardDamage(defCard, defender, false);
+          const isStandoff = Boolean(!pa.isStoneSlam && !isDeflectShot && atkCard.counterSafe);
+          const defDmg = isDeflectShot ? (isHeavyShot ? 0 : atkDmg) : isStandoff ? 0 : calcCardDamage(defCard, defender, false);
           const advText = !calc.prbMode ? (calc.styleAdv > 0 ? " (+2)" : calc.styleAdv < 0 ? " (-2)" : "") : "";
           const heavyNote = !calc.prbMode && calc.heavyPenalty < 0 ? ` · <strong>${calc.heavyPenaltyLabel}</strong>` : "";
           const matNote = !calc.prbMode && calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
           const rngNote = !calc.prbMode && calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
-          const stunNote = (!pa.isStoneSlam && !isHeavyShot && defCard.counterStun) ? ` · <strong>STUNS</strong>` : "";
+          const stunNote = (!pa.isStoneSlam && !isHeavyShot && !isStandoff && defCard.counterStun) ? ` · <strong>STUNS</strong>` : "";
           const dmgPart = isDeflectShot
             ? (isHeavyShot
                 ? `Neutralizes HEAVY Shot (<strong>0 return DMG</strong>) · <strong>Not consumed!</strong>`
@@ -10830,9 +10850,11 @@
               ? (defCard.id === "solar_palm"
                   ? `Stops stone in its tracks (0 DMG; no push afterward)`
                   : `Stops stone &amp; deals <strong>${defDmg} ${defCard.statLabel}-based DMG</strong> to it (no push afterward)`)
-              : `<strong>${defDmg} ${defCard.statLabel}-based DMG</strong>`;
-          detailLine = `${prbRuleText(calc.prb, calc)}<br/>${isDeflectShot ? "DEFLECT" : isStoneStop ? "STOP STONE" : "COUNTER"} · ${dmgPart}${advText}${heavyNote}${stunNote}${matNote}${rngNote}`;
-          ctaText = isDeflectShot ? "▶ DEFLECT (RECALL)" : isStoneStop ? "▶ STOP STONE (RECALL)" : "▶ COUNTER (RECALL)";
+              : isStandoff
+                ? `<strong>COUNTER STANDOFF</strong> (0 DMG &amp; no secondary effects to either side)`
+                : `<strong>${defDmg} ${defCard.statLabel}-based DMG</strong>`;
+          detailLine = `${prbRuleText(calc.prb, calc)}<br/>${isDeflectShot ? "DEFLECT" : isStoneStop ? "STOP STONE" : isStandoff ? "STANDOFF" : "COUNTER"} · ${dmgPart}${advText}${heavyNote}${stunNote}${matNote}${rngNote}`;
+          ctaText = isDeflectShot ? "▶ DEFLECT (RECALL)" : isStoneStop ? "▶ STOP STONE (RECALL)" : isStandoff ? "▶ STANDOFF (RECALL)" : "▶ COUNTER (RECALL)";
         } else if (effReactKind === "DODGE") {
           cardExtraCls = " card-dodge";
           const fogNote = !calc.prbMode && calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
@@ -11457,6 +11479,15 @@
         syncUI();
         return;
       }
+      // Counter-Safe (Hawk Knife): successful melee counter creates a clean 0-DMG standoff with NO secondary effects!
+      if (!isDeflectShot && atkCard.counterSafe) {
+        state.hitFx = { row: defender.row, col: defender.col, text: "STANDOFF!", fxType: "counter", framesLeft: 46, maxFrames: 46 };
+        pushLog(`COUNTER STANDOFF (${formatPrb(calc.prb, calc)}, d8: ${rollSummary})! ${defender.name}'s ${defCard.name} clashed with ${atkCard.name} — neither party takes damage or secondary effects!`);
+        if (resumePveAiQueueIfPending()) return;
+        refreshReachable();
+        syncUI();
+        return;
+      }
       if (isDeflectShot) {
         fireShotBeam(defender, attacker, defender.id === "p1" ? "#38bdf8" : "#ff5466");
         pushLog(`DEFLECT (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) SUCCEEDED! ${defender.name} reflected ${atkCard.name} back at ${attacker.name} for ${atkDmg} Shot DMG (${defCard.name} kept!)`);
@@ -11775,8 +11806,9 @@
         }
       } else if (succeeded && effReactKind === "COUNTER") {
         const isHeavyShot = Boolean(isDeflectShot && atkCard.heavyShot);
-        const defDmg = isDeflectShot ? (isHeavyShot ? 0 : atkDmg) : calcCardDamage(defCard, defender, false);
-        const stunSuffix = (!pa.isStoneSlam && !isHeavyShot && defCard.counterStun) ? ` & STUNS ${attacker.name} (skips next turn)!` : "!";
+        const isStandoff = Boolean(!pa.isStoneSlam && !isDeflectShot && atkCard.counterSafe);
+        const defDmg = isDeflectShot ? (isHeavyShot ? 0 : atkDmg) : isStandoff ? 0 : calcCardDamage(defCard, defender, false);
+        const stunSuffix = (!pa.isStoneSlam && !isHeavyShot && !isStandoff && defCard.counterStun) ? ` & STUNS ${attacker.name} (skips next turn)!` : "!";
         outEl.className = "clash-outcome success";
         outEl.textContent = pa.isStoneSlam
           ? (defCard.id === "solar_palm"
@@ -11786,7 +11818,9 @@
             ? (isHeavyShot
                 ? `DEFLECT SUCCESS! ${defender.name} knocks aside the HEAVY ${atkCard.name} harmlessly (no return damage · ${defCard.name} kept)!`
                 : `DEFLECT SUCCESS! ${defender.name} reflects ${atkCard.name} back at ${attacker.name} for ${defDmg} Shot DMG (${defCard.name} kept)${stunSuffix}`)
-            : `COUNTER SUCCESS! ${defender.name} avoids damage & hits ${attacker.name} with ${defCard.name} for ${defDmg} DMG${stunSuffix}`;
+            : isStandoff
+              ? `COUNTER STANDOFF! ${defender.name}'s ${defCard.name} clashes with ${atkCard.name} — neither party takes damage or secondary effects!`
+              : `COUNTER SUCCESS! ${defender.name} avoids damage & hits ${attacker.name} with ${defCard.name} for ${defDmg} DMG${stunSuffix}`;
         if (pa.pulledFrom) {
           const origLbl = coordLabel(pa.pulledFrom.row, pa.pulledFrom.col);
           if (isLocalPlayerSide(pa.defenderId)) {

@@ -1883,6 +1883,12 @@ body {
   border-color: #fb7185;
 }
 
+.card-tag-pill.tag-counter-safe {
+  background: rgba(14, 165, 233, 0.28);
+  color: #bae6fd;
+  border-color: #38bdf8;
+}
+
 .card-tag-pill.tag-drone {
   background: rgba(45, 74, 102, 0.5);
   color: #bfdbfe;
