@@ -17168,6 +17168,7 @@
     if (hubLockPillEl) hubLockPillEl.classList.toggle("hidden", !isMenuMode() || hasVisitedTutorial());
     const tutBannerEl = document.getElementById("tutorial-banner");
     if (tutBannerEl) tutBannerEl.classList.toggle("hidden", !isTutorialMode());
+    syncTutorialBannerHost();
     const btnMainMenuEl = document.getElementById("btn-main-menu");
     const btnSkipTutEl = document.getElementById("btn-skip-tutorial");
     const btnAdminTourEl = document.getElementById("btn-admin-tour");
@@ -20974,6 +20975,29 @@
   }
 
   // --- How to Play Scripted Interactive Tutorial ---
+  function syncTutorialBannerHost() {
+    const tutBannerEl = document.getElementById("tutorial-banner");
+    if (!tutBannerEl) return;
+    const reactOv = document.getElementById("react-overlay");
+    const deckOv = document.getElementById("deck-overlay");
+    const bfArea = document.querySelector(".battlefield-area");
+    const bfTopBar = bfArea ? bfArea.querySelector(".battlefield-top-bar") : null;
+    const showInReact = isTutorialMode() && Boolean(reactOv && reactOv.classList.contains("open"));
+    const showInDeck = !showInReact && isTutorialMode() && Boolean(deckOv && deckOv.classList.contains("open"));
+
+    if (reactOv) reactOv.classList.toggle("has-tutorial-banner", showInReact);
+    if (deckOv) deckOv.classList.toggle("has-tutorial-banner", showInDeck);
+
+    if (showInReact && reactOv) {
+      if (tutBannerEl.parentElement !== reactOv) reactOv.insertBefore(tutBannerEl, reactOv.firstChild);
+    } else if (showInDeck && deckOv) {
+      if (tutBannerEl.parentElement !== deckOv) deckOv.insertBefore(tutBannerEl, deckOv.firstChild);
+    } else if (bfArea && tutBannerEl.parentElement !== bfArea) {
+      if (bfTopBar) bfArea.insertBefore(tutBannerEl, bfTopBar);
+      else bfArea.appendChild(tutBannerEl);
+    }
+  }
+
   function renderTutorialBanner() {
     if (!isTutorialMode() || !state.tutorial) return;
     const badgeEl = document.getElementById("tut-step-badge");
