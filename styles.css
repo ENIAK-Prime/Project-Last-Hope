@@ -4913,15 +4913,19 @@ body {
 }
 
 .game-screen.mode-tutorial,
-.game-screen.mode-online {
+.game-screen.mode-online,
+.game-screen.mode-gauntlet {
   grid-template-columns: 274px minmax(0, 1fr);
 }
 .game-screen.mode-tutorial .admin-console,
 .game-screen.mode-online .admin-console,
-.game-screen.mode-tutorial .battlefield-top-bar {
+.game-screen.mode-gauntlet .admin-console,
+.game-screen.mode-tutorial .battlefield-top-bar,
+.game-screen.mode-gauntlet .battlefield-top-bar {
   display: none !important;
 }
-.game-screen.mode-tutorial .battlefield-area {
+.game-screen.mode-tutorial .battlefield-area,
+.game-screen.mode-gauntlet .battlefield-area {
   padding-top: 8px;
   padding-bottom: 10px;
   gap: 6px;
@@ -4932,7 +4936,8 @@ body {
 }
 @media (max-width: 900px) {
   .game-screen.mode-tutorial,
-  .game-screen.mode-online {
+  .game-screen.mode-online,
+  .game-screen.mode-gauntlet {
     grid-template-columns: 1fr;
   }
 }
@@ -5279,6 +5284,203 @@ body {
 @keyframes tutPulseGlow {
   from { box-shadow: 0 0 10px rgba(74, 222, 128, 0.48), inset 0 0 6px rgba(74, 222, 128, 0.16); }
   to   { box-shadow: 0 0 22px rgba(74, 222, 128, 0.88), inset 0 0 12px rgba(74, 222, 128, 0.34); }
+}
+
+/* =========================================================================
+   The Gauntlet — Endless PvE Survival Banner, Class Select & Wave Summary
+   ========================================================================= */
+.gauntlet-banner {
+  width: min(640px, calc(100% - 16px));
+  margin: 2px auto 0;
+  padding: 7px 12px;
+  border-radius: 9px;
+  background: linear-gradient(180deg, rgba(28, 12, 10, 0.94), rgba(14, 7, 10, 0.94));
+  border: 1.5px solid rgba(251, 146, 60, 0.65);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55), 0 0 16px rgba(249, 115, 22, 0.18);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  z-index: 8;
+}
+.gauntlet-banner.hidden { display: none; }
+.gauntlet-banner-left,
+.gauntlet-banner-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.gauntlet-wave-pill {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(249, 115, 22, 0.24);
+  border: 1px solid rgba(251, 146, 60, 0.78);
+  color: #fed7aa;
+}
+.gauntlet-theme-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffedd5;
+}
+.gauntlet-stat-pill {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  color: #e2e8f0;
+}
+.gauntlet-stat-pill.foes { border-color: rgba(248, 113, 113, 0.55); color: #fecaca; }
+.gauntlet-stat-pill.hp   { border-color: rgba(74, 222, 128, 0.52); color: #bbf7d0; }
+.gauntlet-stat-pill.timer{ border-color: rgba(56, 189, 248, 0.52); color: #bae6fd; }
+.gauntlet-stat-pill.best { border-color: rgba(250, 204, 21, 0.52); color: #fef08a; }
+
+.gauntlet-select-modal {
+  max-width: 620px;
+}
+.gauntlet-select-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.gauntlet-class-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+@media (max-width: 640px) {
+  .gauntlet-class-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.gauntlet-class-card {
+  appearance: none;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: rgba(10, 18, 30, 0.92);
+  border: 1.5px solid rgba(148, 163, 184, 0.35);
+  color: #e2e8f0;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  transition: transform 0.1s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.gauntlet-class-card:hover {
+  transform: translateY(-1px);
+  border-color: #fb923c;
+  box-shadow: 0 6px 18px rgba(249, 115, 22, 0.22);
+}
+.gauntlet-class-card.cls-memory { border-color: rgba(56, 189, 248, 0.55); }
+.gauntlet-class-card.cls-secure { border-color: rgba(168, 85, 247, 0.60); }
+.gauntlet-class-card.cls-breach { border-color: rgba(244, 63, 94, 0.60); }
+.gauntlet-class-card.cls-detect { border-color: rgba(96, 165, 250, 0.58); }
+.gcc-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.gcc-name {
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #ffffff;
+}
+.gcc-hp {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  color: #86efac;
+}
+.gcc-stats {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+  color: #cbd5e1;
+}
+.gcc-cmds {
+  font-size: 11px;
+  color: #94a3b8;
+  line-height: 1.35;
+}
+.gcc-record {
+  margin-top: 3px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #fde047;
+}
+.gcc-record.empty {
+  color: #64748b;
+}
+
+.gauntlet-wave-modal {
+  max-width: 470px;
+}
+.gauntlet-wave-modal.cleared {
+  border-color: rgba(74, 222, 128, 0.78);
+}
+.gauntlet-wave-modal.defeat {
+  border-color: rgba(248, 113, 113, 0.78);
+}
+.gauntlet-wave-body {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+.gw-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.gw-stat-box {
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: rgba(12, 20, 34, 0.86);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
+.gw-stat-lbl {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #94a3b8;
+}
+.gw-stat-val {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 14px;
+  font-weight: 800;
+  color: #f8fafc;
+  margin-top: 2px;
+}
+.gw-stat-val.heal { color: #4ade80; }
+.gw-stat-val.warn { color: #fbbf24; }
+.gw-record-banner {
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: rgba(54, 38, 8, 0.82);
+  border: 1px solid rgba(250, 204, 21, 0.65);
+  color: #fef08a;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 800;
+  text-align: center;
+}
+.gw-note {
+  font-size: 12px;
+  line-height: 1.42;
+  color: #cbd5e1;
 }
 
 /* Sandbox Admin Tour Callout (shares green cyber-scanner aesthetic!) */

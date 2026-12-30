@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Project Last Hope — 5×5 Battle Prototype</title>
-  <link rel="stylesheet" href="styles.css?v=112" />
+  <link rel="stylesheet" href="styles.css?v=113" />
 </head>
 <body>
   <div class="viewport-wrap">
@@ -177,6 +177,20 @@
           <div id="tut-actions" class="tut-actions hidden"></div>
         </div>
 
+        <!-- Gauntlet Survival Live HUD Bar (visible only in Gauntlet mode) -->
+        <div id="gauntlet-banner" class="gauntlet-banner hidden" aria-live="polite">
+          <div class="gauntlet-banner-left">
+            <span id="gauntlet-wave-pill" class="gauntlet-wave-pill">WAVE 1</span>
+            <span id="gauntlet-theme-label" class="gauntlet-theme-label">Concrete Arena · 5×5</span>
+          </div>
+          <div class="gauntlet-banner-right">
+            <span id="gauntlet-foes-pill" class="gauntlet-stat-pill foes">Phantasms: 2</span>
+            <span id="gauntlet-hp-pill" class="gauntlet-stat-pill hp">HP: 800/800</span>
+            <span id="gauntlet-timer-pill" class="gauntlet-stat-pill timer">⏱ 00:00</span>
+            <span id="gauntlet-best-pill" class="gauntlet-stat-pill best">Best: —</span>
+          </div>
+        </div>
+
         <div class="battlefield-top-bar">
           <button id="btn-chat" class="chat-toggle-btn" type="button" title="Open match chat">
             <span>💬 Chat</span>
@@ -331,6 +345,33 @@
           </div>
         </div>
 
+        <!-- Gauntlet Class Select & Per-Class Records Overlay -->
+        <div id="gauntlet-select-overlay" class="deck-overlay" aria-hidden="true">
+          <div class="deck-modal gauntlet-select-modal" id="gauntlet-select-modal">
+            <div class="deck-modal-head">
+              <div>
+                <h2>The Gauntlet — Choose Your Class</h2>
+                <p class="deck-modal-sub">Endless PvE Survival · Deck resets &amp; +100 HP heal per wave · Separate record per class</p>
+              </div>
+              <button id="btn-close-gauntlet-select" class="deck-close-btn" type="button" aria-label="Back to Main Menu">✕</button>
+            </div>
+            <div id="gauntlet-select-body" class="gauntlet-select-body"></div>
+          </div>
+        </div>
+
+        <!-- Gauntlet Wave Cleared / Run Ended Overlay -->
+        <div id="gauntlet-wave-overlay" class="deck-overlay" aria-hidden="true">
+          <div class="deck-modal gauntlet-wave-modal" id="gauntlet-wave-modal">
+            <div class="deck-modal-head">
+              <div>
+                <h2 id="gauntlet-wave-title">Wave 1 Cleared!</h2>
+                <p id="gauntlet-wave-sub" class="deck-modal-sub">Preparing next encounter…</p>
+              </div>
+            </div>
+            <div id="gauntlet-wave-body" class="gauntlet-wave-body"></div>
+          </div>
+        </div>
+
         <!-- Victory Overlay -->
         <div id="victory-overlay" class="victory-overlay" aria-hidden="true">
           <div class="victory-card">
@@ -473,6 +514,6 @@
   </div>
 
   <script async src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-  <script src="battlefield.js?v=112"></script>
+  <script src="battlefield.js?v=113"></script>
 </body>
 </html>

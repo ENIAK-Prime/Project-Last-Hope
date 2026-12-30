@@ -1686,9 +1686,10 @@
     animate: true,
     viewMode: "se",   // "2d" | "side" | "se" (default: SE Corner Ortho!)
     projMode: "ortho", // "ortho" | "persp"
-    appMode: "menu",   // "menu" | "sandbox" | "online" | "tutorial"
+    appMode: "menu",   // "menu" | "sandbox" | "online" | "tutorial" | "gauntlet"
     modeConfirm: null, // null | "gauntlet" | "sandbox" | "online" | "tutorial"
-    tutorial: null,    // null | { step, forceRoll, aiBusy, finished }
+    tutorial: null,    // null | { part, ... }
+    gauntlet: null,    // null | { classId, wave, wavesCleared, themeName, gridSize, waveStartPhantasms, totalKills, elapsedMs, timerRunning, lastTickMs, modalKind, carriedHp }
     sandboxTour: null, // null | { step }
     camRow: 2,        // current smooth camera center row (locked to 2 on 5×5; 1 on 3×3 hub; pans on 7×7/9×9)
     camCol: 2,        // current smooth camera center col
@@ -1708,12 +1709,15 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v112";
+  const BUILD_VERSION = "v113";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
   const TUTORIAL_VISITED_KEY = "plh_tutorial_visited_v1";
   const SANDBOX_TOUR_SEEN_KEY = "plh_sandbox_tour_seen_v1";
   const PALETTE_UNLOCKED_KEY = "plh_palette_unlocked_v1";
   const P1_PALETTE_KEY = "plh_p1_palette_v1";
+  const GAUNTLET_RECORDS_KEY = "plh_gauntlet_records_v1";
+  const GAUNTLET_CLASSES = ["memory", "secure", "breach", "detect"];
+  const GAUNTLET_WAVE_HEAL = 100;
   const PALETTE_CYCLE = ["cyan", "red", "green"];
   const PALETTE_LABELS = { cyan: "Blue", red: "Red", green: "Green" };
 
@@ -1728,10 +1732,10 @@
       shortLabel: "GAUNTLET",
       subtitle: "Endless PvE Survival vs. Phantasms",
       question: "Challenge the Gauntlet?",
-      desc: "Face escalating waves of randomized battlefields and Phantasm encounters! Your Deck refreshes between waves, your HP carries over (+100 HP heal per cleared wave), and each Class tracks its own Best Wave & Time.",
-      detail: "Coming in the next update! Complete How to Play and practice in Sandbox Mode to prepare your classes.",
-      cta: "Coming Next Update",
-      comingSoon: true
+      desc: "Face escalating waves of randomized themed battlefields (5×5, 7×7, and rare 9×9) and Phantasm encounters! Everything resets between waves except your HP (+100 HP heal per cleared wave), and each Class tracks its own Best Wave & Survival Time.",
+      detail: "Choose your Class (MEMORY, SECURE, BREACH, or DETECT) and see how far you can survive!",
+      cta: "Challenge the Gauntlet",
+      comingSoon: false
     },
     "0,1": {
       key: "sandbox",
@@ -1812,6 +1816,7 @@
   const isSandboxMode = () => state.appMode === "sandbox";
   const isTutorialMode = () => state.appMode === "tutorial";
   const isOnlineAppMode = () => state.appMode === "online";
+  const isGauntletMode = () => state.appMode === "gauntlet";
   function getHubModeAt(row, col) {
     return HUB_MODES[tileKey(row, col)] || null;
   }
@@ -1928,7 +1933,7 @@
   const canControlSide = (side) => net.mode === "local" || (net.status === "connected" && (net.actingAsSide || net.localSide) === side);
   const isMyTurn = () => net.mode === "local" || (net.status === "connected" && (net.actingAsSide || net.localSide) === state.activeSide);
   const canUseAdminTools = () => {
-    if (isMenuMode() || isTutorialMode()) return false;
+    if (isMenuMode() || isTutorialMode() || isGauntletMode()) return false;
     if (isOnlineAppMode() && !isOnline()) return false;
     return net.mode === "local" || (net.mode === "host" && !net.matchStarted);
   };
@@ -2057,7 +2062,7 @@
   let lastPointerType = "mouse";
   let touchNoteTimer = null;
   const isRestartModalOpen = () => Boolean(restartOverlayEl && restartOverlayEl.classList.contains("open"));
-  const isAnyModalOpen = () => isCardModalOpen() || state.statsEditorUnitId !== null || state.modeConfirm !== null || net.modalOpen || net.chatOpen || net.namePromptOpen || net.classPromptOpen || isRestartModalOpen();
+  const isAnyModalOpen = () => isCardModalOpen() || state.statsEditorUnitId !== null || state.modeConfirm !== null || Boolean(state.gauntlet && state.gauntlet.modalKind) || net.modalOpen || net.chatOpen || net.namePromptOpen || net.classPromptOpen || isRestartModalOpen();
 
   const CODE_GLYPHS = "01{}[]()<>/=;:+*#&$@%0123456789ABCDEFabcdef_|-~^";
   const MATRIX_FONT_SIZE = 13;
@@ -6096,8 +6101,20 @@
   }
 
   function animateObjectAlongPath(objId, path, speed, onDone) {
-    state.busy = true;
     hideEntityTooltip();
+    if (!state.animate && path && path.length >= 2) {
+      const obj = objectById(objId);
+      const end = path[path.length - 1];
+      if (obj && end) {
+        obj.row = end.row;
+        obj.col = end.col;
+      }
+      state.objectAnim = null;
+      state.busy = false;
+      if (onDone) onDone();
+      return;
+    }
+    state.busy = true;
     state.objectAnim = { objId, path, segIdx: 0, progress: 0, speed, onDone };
     refreshReachable();
     syncUI();
@@ -17385,12 +17402,13 @@
     if (roundEl) roundEl.textContent = `ROUNDS ${state.roundCount}`;
     document.getElementById("turn-num").textContent = `TURN ${String(state.turnNumber).padStart(2, "0")}`;
 
-    // Sync App Mode layout classes & top controls (Menu Hub / Sandbox / Online Duel / How to Play Tutorial)
+    // Sync App Mode layout classes & top controls (Menu Hub / Sandbox / Online Duel / How to Play Tutorial / Gauntlet)
     if (gameScreenEl) {
       gameScreenEl.classList.toggle("mode-menu", isMenuMode());
       gameScreenEl.classList.toggle("mode-sandbox", isSandboxMode());
       gameScreenEl.classList.toggle("mode-online", isOnlineAppMode());
       gameScreenEl.classList.toggle("mode-tutorial", isTutorialMode());
+      gameScreenEl.classList.toggle("mode-gauntlet", isGauntletMode());
     }
     const hubHeaderEl = document.getElementById("hub-header");
     const hubLockPillEl = document.getElementById("hub-lock-pill");
@@ -17402,6 +17420,7 @@
       tutBannerEl.classList.toggle("hidden", !showTut);
     }
     syncTutorialBannerHost();
+    syncGauntletHud();
     const btnMainMenuEl = document.getElementById("btn-main-menu");
     const btnSkipTutEl = document.getElementById("btn-skip-tutorial");
     const btnAdminTourEl = document.getElementById("btn-admin-tour");
@@ -17418,7 +17437,10 @@
     const netBtnEl = document.getElementById("btn-online-lobby");
     const firstTurnBtnEl = document.getElementById("btn-first-turn");
     if (netPillEl) {
-      if (isSandboxMode()) {
+      if (isGauntletMode()) {
+        netPillEl.className = "net-pill pve";
+        netPillEl.textContent = state.gauntlet && state.gauntlet.wave > 0 ? `GAUNTLET · W${state.gauntlet.wave}` : "GAUNTLET";
+      } else if (isSandboxMode()) {
         netPillEl.className = isPveMode() ? "net-pill pve" : "net-pill local";
         netPillEl.textContent = isPveMode() ? "SANDBOX · PVE" : "SANDBOX";
       } else if (isTutorialMode()) {
@@ -17443,7 +17465,7 @@
       btnPveModeEl.classList.add("hidden");
     }
     if (btnChatEl) {
-      btnChatEl.classList.toggle("hidden", isMenuMode() || isTutorialMode());
+      btnChatEl.classList.toggle("hidden", isMenuMode() || isTutorialMode() || isGauntletMode());
       const hasUnread = net.unreadChat > 0 && !net.chatOpen;
       btnChatEl.classList.toggle("has-unread", hasUnread);
       if (chatUnreadBadgeEl) {
@@ -17811,9 +17833,15 @@
         : (isOnline() && net.localSide === "p2" ? `${p2.name} (You)` : p2.name);
     }
 
-    // Victory overlay
+    // Victory overlay (suppressed in Gauntlet Mode — handled by Gauntlet Wave Cleared / Run Ended overlay!)
     const rematchBtn = document.getElementById("btn-rematch");
-    if (state.winnerId) {
+    if (state.winnerId && isGauntletMode()) {
+      victoryOverlayEl.classList.remove("open");
+      victoryOverlayEl.setAttribute("aria-hidden", "true");
+      if (state.gauntlet && !state.gauntlet.modalKind) {
+        handleGauntletWaveOutcome(state.winnerId);
+      }
+    } else if (state.winnerId) {
       if (state.winnerId === "phantasms") {
         document.getElementById("victory-title").textContent = "Phantasms Win!";
         document.getElementById("victory-sub").textContent = `${state.units.p1.name} was reduced to 0 HP.`;
@@ -20907,6 +20935,7 @@
     if ((window.devicePixelRatio || 1) !== lastCanvasDpr) resizeBattlefieldCanvas();
     const camMoved = stepCameraPan();
     stepPathAnimation();
+    tickGauntletTimer();
     renderMatrix(state.animate);
     renderBattlefield();
     if (camMoved && state.mobileSpacePopup) {
@@ -21139,7 +21168,8 @@
         enterBtn.addEventListener("click", () => {
           const chosen = modeKey;
           closeModeConfirmModal(false);
-          if (chosen === "sandbox") enterSandboxMode();
+          if (chosen === "gauntlet") enterGauntletMode();
+          else if (chosen === "sandbox") enterSandboxMode();
           else if (chosen === "online") enterOnlineDuelMode(false);
           else if (chosen === "tutorial") enterTutorialMode();
         });
@@ -21153,6 +21183,7 @@
   function enterMainMenu() {
     closeSandboxTour(false);
     closeModeConfirmModal(false);
+    closeGauntletModals();
     clearScheduledTimeouts();
     if (isOnline()) leaveOnlineMatch();
     closeMpModal();
@@ -21166,8 +21197,10 @@
     exitAdminBoardModes();
 
     state.appMode = "menu";
+    state.gameMode = "pvp";
     state.pveMode = false;
     state.tutorial = null;
+    state.gauntlet = null;
     GRID_SIZE = 3;
     lastProj3D = null;
     getBoardFrameSprite(GRID_SIZE);
@@ -21224,12 +21257,15 @@
 
   function enterSandboxMode() {
     closeModeConfirmModal(false);
+    closeGauntletModals();
     clearScheduledTimeouts();
     if (isOnline()) leaveOnlineMatch();
     closeMpModal();
     hideMobileSpacePopup(true);
     state.appMode = "sandbox";
+    state.gameMode = "pvp";
     state.tutorial = null;
+    state.gauntlet = null;
     state.pveMode = false;
     GRID_SIZE = 5;
     lastProj3D = null;
@@ -21251,10 +21287,13 @@
   function enterOnlineDuelMode(fromInviteLink = false) {
     closeSandboxTour(false);
     closeModeConfirmModal(false);
+    closeGauntletModals();
     clearScheduledTimeouts();
     hideMobileSpacePopup(true);
     state.appMode = "online";
+    state.gameMode = "pvp";
     state.tutorial = null;
+    state.gauntlet = null;
     state.pveMode = false;
     GRID_SIZE = 5;
     lastProj3D = null;
@@ -21543,6 +21582,7 @@
   function enterTutorialMode() {
     closeSandboxTour(false);
     closeModeConfirmModal(false);
+    closeGauntletModals();
     clearScheduledTimeouts();
     if (isOnline()) leaveOnlineMatch();
     closeMpModal();
@@ -21550,7 +21590,9 @@
     markTutorialVisited();
 
     state.appMode = "tutorial";
+    state.gameMode = "pvp";
     state.pveMode = false;
+    state.gauntlet = null;
     state.tutorial = {
       part: 1,
       wrongMovePopup: false,
@@ -21791,7 +21833,669 @@
     return false;
   }
 
-  // Wire Main Menu, Tutorial, Sandbox Tour & Mode Confirm controls
+  // ===========================================================================
+  // THE GAUNTLET — Endless PvE Survival vs. Randomized Waves & Themed Arenas
+  // Excludes BOUNCE, FAN & GLASS tiles; +100 HP heal & full deck reset between
+  // waves; separate Best Wave & Survival Time records stored per Class!
+  // ===========================================================================
+  const gauntletSelectOverlayEl = document.getElementById("gauntlet-select-overlay");
+  const gauntletSelectBodyEl = document.getElementById("gauntlet-select-body");
+  const gauntletWaveOverlayEl = document.getElementById("gauntlet-wave-overlay");
+  const gauntletWaveModalEl = document.getElementById("gauntlet-wave-modal");
+  const gauntletWaveTitleEl = document.getElementById("gauntlet-wave-title");
+  const gauntletWaveSubEl = document.getElementById("gauntlet-wave-sub");
+  const gauntletWaveBodyEl = document.getElementById("gauntlet-wave-body");
+  let lastGauntletTimerSec = -1;
+
+  function loadGauntletRecords() {
+    try {
+      const raw = localStorage.getItem(GAUNTLET_RECORDS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") return parsed;
+      }
+    } catch (_) {}
+    return {};
+  }
+
+  function saveGauntletRecords(recs) {
+    try { localStorage.setItem(GAUNTLET_RECORDS_KEY, JSON.stringify(recs)); } catch (_) {}
+  }
+
+  function getGauntletRecordForClass(classId) {
+    const recs = loadGauntletRecords();
+    const r = recs[classId];
+    if (!r || typeof r !== "object") {
+      return { bestCleared: 0, bestReached: 0, bestTimeMs: 0, bestClearedTimeMs: 0, runs: 0 };
+    }
+    return {
+      bestCleared: Number(r.bestCleared) || 0,
+      bestReached: Number(r.bestReached) || 0,
+      bestTimeMs: Number(r.bestTimeMs) || 0,
+      bestClearedTimeMs: Number(r.bestClearedTimeMs) || 0,
+      runs: Number(r.runs) || 0
+    };
+  }
+
+  function recordGauntletProgress(classId, wavesCleared, waveReached, elapsedMs, isRunEnd = false) {
+    const recs = loadGauntletRecords();
+    const prev = getGauntletRecordForClass(classId);
+    const next = { ...prev };
+    if (isRunEnd) next.runs = prev.runs + 1;
+    let isNewRecord = false;
+    if (wavesCleared > prev.bestCleared) {
+      next.bestCleared = wavesCleared;
+      next.bestClearedTimeMs = elapsedMs;
+      isNewRecord = true;
+    } else if (wavesCleared > 0 && wavesCleared === prev.bestCleared && (prev.bestClearedTimeMs === 0 || elapsedMs < prev.bestClearedTimeMs)) {
+      next.bestClearedTimeMs = elapsedMs;
+      isNewRecord = true;
+    }
+    if (waveReached > prev.bestReached) {
+      next.bestReached = waveReached;
+      next.bestTimeMs = elapsedMs;
+      if (wavesCleared === 0) isNewRecord = true;
+    } else if (waveReached === prev.bestReached && elapsedMs > prev.bestTimeMs && wavesCleared === 0) {
+      next.bestTimeMs = elapsedMs;
+    }
+    recs[classId] = next;
+    saveGauntletRecords(recs);
+    return { record: next, isNewRecord };
+  }
+
+  function formatGauntletTime(ms) {
+    const totalSec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  }
+
+  function closeGauntletModals() {
+    if (gauntletSelectOverlayEl) {
+      gauntletSelectOverlayEl.classList.remove("open");
+      gauntletSelectOverlayEl.setAttribute("aria-hidden", "true");
+    }
+    if (gauntletWaveOverlayEl) {
+      gauntletWaveOverlayEl.classList.remove("open");
+      gauntletWaveOverlayEl.setAttribute("aria-hidden", "true");
+    }
+    if (state.gauntlet) state.gauntlet.modalKind = null;
+  }
+
+  function tickGauntletTimer() {
+    if (!isGauntletMode() || !state.gauntlet) return;
+    const g = state.gauntlet;
+    if (!g.timerRunning || g.modalKind || state.winnerId) {
+      g.lastTickMs = performance.now();
+      return;
+    }
+    const now = performance.now();
+    if (g.lastTickMs > 0) {
+      g.elapsedMs += Math.min(250, Math.max(0, now - g.lastTickMs));
+    }
+    g.lastTickMs = now;
+    const sec = Math.floor(g.elapsedMs / 1000);
+    if (sec !== lastGauntletTimerSec) {
+      lastGauntletTimerSec = sec;
+      const timerEl = document.getElementById("gauntlet-timer-pill");
+      if (timerEl) timerEl.textContent = `⏱ ${formatGauntletTime(g.elapsedMs)}`;
+    }
+  }
+
+  function syncGauntletHud() {
+    const banner = document.getElementById("gauntlet-banner");
+    if (!banner) return;
+    const active = isGauntletMode() && Boolean(state.gauntlet && state.gauntlet.wave > 0);
+    banner.classList.toggle("hidden", !active);
+    if (!active) return;
+    const g = state.gauntlet;
+    const waveEl = document.getElementById("gauntlet-wave-pill");
+    const themeEl = document.getElementById("gauntlet-theme-label");
+    const foesEl = document.getElementById("gauntlet-foes-pill");
+    const hpEl = document.getElementById("gauntlet-hp-pill");
+    const timerEl = document.getElementById("gauntlet-timer-pill");
+    const bestEl = document.getElementById("gauntlet-best-pill");
+    const p1 = state.units.p1;
+    const living = getLivingPhantasms().length;
+    const rec = getGauntletRecordForClass(g.classId);
+    if (waveEl) waveEl.textContent = `WAVE ${g.wave}`;
+    if (themeEl) themeEl.textContent = `${g.themeName} · ${g.gridSize}×${g.gridSize}`;
+    if (foesEl) foesEl.textContent = `Phantasms: ${living}/${g.waveStartPhantasms}`;
+    if (hpEl && p1) hpEl.textContent = `HP: ${p1.hp}/${p1.maxHp}`;
+    if (timerEl) timerEl.textContent = `⏱ ${formatGauntletTime(g.elapsedMs)}`;
+    if (bestEl) {
+      bestEl.textContent = rec.bestCleared > 0
+        ? `Best: W${rec.bestCleared} · ${formatGauntletTime(rec.bestClearedTimeMs)}`
+        : "Best: —";
+    }
+  }
+
+  function pickGauntletBoardSize(wave) {
+    const r = Math.random();
+    if (wave <= 2) {
+      if (r < 0.65) return 5;
+      if (r < 0.95) return 7;
+      return 9;
+    }
+    if (wave <= 5) {
+      if (r < 0.40) return 5;
+      if (r < 0.85) return 7;
+      return 9;
+    }
+    if (r < 0.30) return 5;
+    if (r < 0.75) return 7;
+    return 9;
+  }
+
+  function buildGauntletPhantasmRoster(wave, gridSize) {
+    const pickOne = (arr) => arr[Math.floor(Math.random() * arr.length)];
+    if (wave === 1) {
+      return Math.random() < 0.5
+        ? ["night_watcher", "night_watcher"]
+        : ["night_watcher", "lesser_husk"];
+    }
+    if (wave === 2) {
+      return ["stinger_swarm", pickOne(["night_watcher", "lesser_husk"]), pickOne(["night_watcher", "lesser_husk"])];
+    }
+    if (wave === 3) {
+      return ["black_racer", pickOne(["night_watcher", "stinger_swarm"]), pickOne(["lesser_husk", "stinger_swarm"])];
+    }
+    if (wave === 4) {
+      const roster = ["rogue_guardian", pickOne(["night_watcher", "stinger_swarm"]), pickOne(["lesser_husk", "black_racer"])];
+      if (gridSize >= 7) roster.push(pickOne(["night_watcher", "stinger_swarm"]));
+      return roster;
+    }
+    if (wave === 5) {
+      return ["rogue_guardian", "black_racer", pickOne(["stinger_swarm", "lesser_husk"]), pickOne(["night_watcher", "stinger_swarm"])];
+    }
+    const maxCap = gridSize === 5 ? 5 : gridSize === 7 ? 6 : 7;
+    const count = Math.min(maxCap, 3 + Math.floor(wave / 2));
+    const guardians = Math.min(3, 1 + Math.floor((wave - 4) / 3));
+    const racers = Math.min(2, 1 + Math.floor((wave - 5) / 4));
+    const roster = [];
+    for (let i = 0; i < guardians && roster.length < count; i++) roster.push("rogue_guardian");
+    for (let i = 0; i < racers && roster.length < count; i++) roster.push("black_racer");
+    const fillerPool = ["stinger_swarm", "night_watcher", "lesser_husk", "black_racer"];
+    while (roster.length < count) roster.push(pickOne(fillerPool));
+    return roster;
+  }
+
+  // Strictly excludes BOUNCE, FAN, and GLASS tiles across ALL Gauntlet themes!
+  const GAUNTLET_HAZARD_TILES = new Set(["lava", "void", "ocean", "cloud", "cracked", "thin_ice", "coal"]);
+  const GAUNTLET_HARD_BLOCK_TILES = new Set(["lava", "void", "ocean", "cloud"]);
+
+  function generateGauntletWave(wave) {
+    const size = pickGauntletBoardSize(wave);
+    const grid = Array.from({ length: size }, () => Array(size).fill("concrete"));
+    const objects = [];
+    const randInt = (n) => Math.floor(Math.random() * n);
+    const inB = (r, c) => r >= 0 && r < size && c >= 0 && c < size;
+
+    // At ALL tiers, ~18% chance to roll an entirely plain Concrete battlefield as a tactical breather!
+    const isPlainConcrete = Math.random() < 0.18;
+    const THEMES = [
+      "Volcanic Caldera",
+      "Frozen Tundra",
+      "Fortified Outpost",
+      "Phantom Mist",
+      "Desert Dunes",
+      "Shattered Void",
+      "Sky Platform",
+      "Circuit Lab"
+    ];
+    const themeName = isPlainConcrete ? "Plain Concrete Arena" : THEMES[randInt(THEMES.length)];
+
+    const scatter = (tileType, count, margin = 0) => {
+      let placed = 0, tries = 0;
+      while (placed < count && tries < count * 14) {
+        tries++;
+        const r = margin + randInt(Math.max(1, size - margin * 2));
+        const c = margin + randInt(Math.max(1, size - margin * 2));
+        if (inB(r, c) && grid[r][c] === "concrete") {
+          grid[r][c] = tileType;
+          placed++;
+        }
+      }
+    };
+
+    const scale = (size * size) / 25; // 1.0 on 5x5, 1.96 on 7x7, 3.24 on 9x9
+    if (!isPlainConcrete) {
+      if (themeName === "Volcanic Caldera") {
+        scatter("coal", Math.round(4 * scale));
+        scatter("ash", Math.round(3 * scale));
+        scatter("lava", Math.max(2, Math.round(2.2 * scale)));
+      } else if (themeName === "Frozen Tundra") {
+        scatter("ice", Math.round(5 * scale));
+        scatter("thin_ice", Math.round(3 * scale));
+        scatter("ocean", Math.max(2, Math.round(2 * scale)));
+      } else if (themeName === "Fortified Outpost") {
+        scatter("metal", Math.round(4 * scale));
+        scatter("cracked", Math.round(2 * scale));
+      } else if (themeName === "Phantom Mist") {
+        scatter("mist", Math.round(5 * scale));
+        scatter("dark", Math.round(4 * scale));
+        scatter("cracked", Math.round(2 * scale));
+      } else if (themeName === "Desert Dunes") {
+        for (let r = 0; r < size; r++) {
+          for (let c = 0; c < size; c++) {
+            grid[r][c] = Math.random() < 0.58 ? "sand" : (Math.random() < 0.45 ? "earth" : "concrete");
+          }
+        }
+        scatter("ash", Math.round(2 * scale));
+      } else if (themeName === "Shattered Void") {
+        scatter("cracked", Math.round(4 * scale));
+        scatter("void", Math.max(2, Math.round(2.2 * scale)));
+        scatter("circuit", Math.round(3 * scale));
+      } else if (themeName === "Sky Platform") {
+        scatter("training_mat", Math.round(3 * scale), 1);
+        scatter("circuit", Math.round(3 * scale));
+        // Border cloud pockets
+        const cloudGoal = Math.max(3, Math.round(3.5 * scale));
+        let cp = 0, ct = 0;
+        while (cp < cloudGoal && ct < 80) {
+          ct++;
+          const r = randInt(size), c = randInt(size);
+          if ((r === 0 || r === size - 1 || c === 0 || c === size - 1) && grid[r][c] === "concrete") {
+            grid[r][c] = "cloud";
+            cp++;
+          }
+        }
+      } else if (themeName === "Circuit Lab") {
+        scatter("circuit", Math.round(5 * scale));
+        scatter("magnet", Math.max(2, Math.round(2 * scale)), 1);
+        scatter("metal", Math.round(2 * scale));
+      }
+    }
+
+    // 1. Choose a safe P1 spawn corner/edge & scrub any hazards in P1's immediate 3x3 safety zone!
+    const p1Candidates = [
+      { row: size - 1, col: 0 },
+      { row: size - 1, col: 1 },
+      { row: size - 2, col: 0 },
+      { row: 0, col: 0 },
+      { row: size - 1, col: size - 1 }
+    ];
+    const p1Spawn = p1Candidates[randInt(p1Candidates.length)];
+    const safeBase = themeName === "Desert Dunes" ? "sand" : "concrete";
+    grid[p1Spawn.row][p1Spawn.col] = safeBase;
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        const nr = p1Spawn.row + dr, nc = p1Spawn.col + dc;
+        if (!inB(nr, nc)) continue;
+        if (GAUNTLET_HARD_BLOCK_TILES.has(grid[nr][nc]) || grid[nr][nc] === "coal" || grid[nr][nc] === "cracked") {
+          grid[nr][nc] = safeBase;
+        }
+      }
+    }
+
+    // 2. Add thematic pre-placed Tile Stones on cover-focused maps (never adjacent-blocking P1 or on void/cloud)
+    if (!isPlainConcrete && (themeName === "Fortified Outpost" || themeName === "Desert Dunes" || themeName === "Circuit Lab")) {
+      const stoneCount = size === 5 ? 1 : size === 7 ? 2 : 3;
+      let sp = 0, st = 0;
+      while (sp < stoneCount && st < 60) {
+        st++;
+        const r = 1 + randInt(size - 2), c = 1 + randInt(size - 2);
+        const distP1 = Math.max(Math.abs(r - p1Spawn.row), Math.abs(c - p1Spawn.col));
+        if (distP1 < 2) continue;
+        const tt = grid[r][c];
+        if (GAUNTLET_HARD_BLOCK_TILES.has(tt)) continue;
+        if (objects.some((o) => o.row === r && o.col === c)) continue;
+        objects.push({ kind: "tile_stone", row: r, col: c, mimicTile: tt, reinforcedBonus: tt === "metal" });
+        sp++;
+      }
+    }
+
+    // 3. Spawn Phantasm roster at a fair distance away from P1 (never on hazards or Tile Stones!)
+    const roster = buildGauntletPhantasmRoster(wave, size);
+    const minDistPref = size === 5 ? 3 : size === 7 ? 4 : 5;
+    const phantasms = [];
+    const occSet = new Set([tileKey(p1Spawn.row, p1Spawn.col), ...objects.map((o) => tileKey(o.row, o.col))]);
+
+    const findPhantasmSpot = (minD) => {
+      const spots = [];
+      for (let r = 0; r < size; r++) {
+        for (let c = 0; c < size; c++) {
+          const k = tileKey(r, c);
+          if (occSet.has(k)) continue;
+          if (GAUNTLET_HARD_BLOCK_TILES.has(grid[r][c])) continue;
+          const d = Math.max(Math.abs(r - p1Spawn.row), Math.abs(c - p1Spawn.col));
+          if (d >= minD) spots.push({ row: r, col: c });
+        }
+      }
+      return spots.length > 0 ? spots[randInt(spots.length)] : null;
+    };
+
+    roster.forEach((typeId) => {
+      let spot = findPhantasmSpot(minDistPref) || findPhantasmSpot(Math.max(2, minDistPref - 1)) || findPhantasmSpot(2);
+      if (!spot) {
+        // Fallback: clear an unoccupied far tile to concrete
+        for (let r = 0; r < size && !spot; r++) {
+          for (let c = 0; c < size && !spot; c++) {
+            const k = tileKey(r, c);
+            if (!occSet.has(k) && Math.max(Math.abs(r - p1Spawn.row), Math.abs(c - p1Spawn.col)) >= 2) {
+              grid[r][c] = safeBase;
+              spot = { row: r, col: c };
+            }
+          }
+        }
+      }
+      if (spot) {
+        occSet.add(tileKey(spot.row, spot.col));
+        phantasms.push({ typeId, row: spot.row, col: spot.col });
+      }
+    });
+
+    // 4. BFS Connectivity Guarantee: verify P1 can reach every Phantasm without crossing void/ocean/lava/cloud/stones!
+    const stoneSet = new Set(objects.map((o) => tileKey(o.row, o.col)));
+    const computeReachSet = () => {
+      const vis = new Set([tileKey(p1Spawn.row, p1Spawn.col)]);
+      const q = [p1Spawn];
+      while (q.length > 0) {
+        const cur = q.shift();
+        for (let dr = -1; dr <= 1; dr++) {
+          for (let dc = -1; dc <= 1; dc++) {
+            if (dr === 0 && dc === 0) continue;
+            const nr = cur.row + dr, nc = cur.col + dc;
+            if (!inB(nr, nc)) continue;
+            const nk = tileKey(nr, nc);
+            if (vis.has(nk) || stoneSet.has(nk) || GAUNTLET_HARD_BLOCK_TILES.has(grid[nr][nc])) continue;
+            vis.add(nk);
+            q.push({ row: nr, col: nc });
+          }
+        }
+      }
+      return vis;
+    };
+    const reachVis = computeReachSet();
+    phantasms.forEach((ph) => {
+      if (!reachVis.has(tileKey(ph.row, ph.col))) {
+        // Carve a clean concrete stepping corridor from P1 to this Phantasm
+        let cr = p1Spawn.row, cc = p1Spawn.col;
+        while (cr !== ph.row || cc !== ph.col) {
+          if (cr !== ph.row) cr += Math.sign(ph.row - cr);
+          if (cc !== ph.col) cc += Math.sign(ph.col - cc);
+          if (GAUNTLET_HARD_BLOCK_TILES.has(grid[cr][cc])) grid[cr][cc] = safeBase;
+        }
+      }
+    });
+
+    return { size, themeName, grid, objects, p1Spawn, phantasms };
+  }
+
+  function renderGauntletClassSelect() {
+    if (!gauntletSelectOverlayEl || !gauntletSelectBodyEl) return;
+    if (!state.gauntlet) {
+      state.gauntlet = {
+        classId: "memory",
+        wave: 0,
+        wavesCleared: 0,
+        themeName: "",
+        gridSize: 5,
+        waveStartPhantasms: 0,
+        totalKills: 0,
+        elapsedMs: 0,
+        timerRunning: false,
+        lastTickMs: 0,
+        modalKind: "select",
+        carriedHp: null
+      };
+    } else {
+      state.gauntlet.modalKind = "select";
+      state.gauntlet.timerRunning = false;
+    }
+
+    const cardsHtml = GAUNTLET_CLASSES.map((cid) => {
+      const cls = PLAYER_CLASSES[cid];
+      const maxHp = 500 + cls.stats.tgh * 100;
+      const cmds = cls.commands.map((id) => BATTLE_CARDS[id] ? BATTLE_CARDS[id].name : id).join(" · ");
+      const rec = getGauntletRecordForClass(cid);
+      const recText = rec.bestCleared > 0
+        ? `★ Best: ${rec.bestCleared} Wave${rec.bestCleared === 1 ? "" : "s"} Cleared (${formatGauntletTime(rec.bestClearedTimeMs)})`
+        : rec.bestReached > 0
+          ? `Best Reached: Wave ${rec.bestReached} (${formatGauntletTime(rec.bestTimeMs)})`
+          : "No Gauntlet record yet";
+      const dlPerTurn = formatMp(TAC_DL_HALF[cls.stats.tac] || 4);
+      return `
+        <button type="button" class="gauntlet-class-card cls-${cid}" data-gauntlet-class="${cid}">
+          <div class="gcc-top">
+            <span class="gcc-name">${cls.name}</span>
+            <span class="gcc-hp">${maxHp} HP</span>
+          </div>
+          <div class="gcc-stats">STR ${cls.stats.tgh} · MBL ${cls.stats.mbl} · TAC ${cls.stats.tac} (${dlPerTurn} DL/turn)</div>
+          <div class="gcc-cmds">Commands: ${cmds}</div>
+          <div class="gcc-record${rec.bestCleared === 0 && rec.bestReached === 0 ? " empty" : ""}">${recText}</div>
+        </button>
+      `;
+    }).join("");
+
+    gauntletSelectBodyEl.innerHTML = `
+      <div class="gauntlet-class-grid">${cardsHtml}</div>
+      <div class="mc-actions">
+        <button type="button" id="btn-gauntlet-back-hub" class="mc-btn">← Back to Main Menu</button>
+      </div>
+    `;
+
+    gauntletSelectBodyEl.querySelectorAll("[data-gauntlet-class]").forEach((btn) => {
+      btn.addEventListener("click", () => startGauntletRun(btn.dataset.gauntletClass));
+    });
+    const backBtn = document.getElementById("btn-gauntlet-back-hub");
+    if (backBtn) backBtn.addEventListener("click", () => enterMainMenu());
+
+    gauntletSelectOverlayEl.classList.add("open");
+    gauntletSelectOverlayEl.setAttribute("aria-hidden", "false");
+    syncUI();
+  }
+
+  function enterGauntletMode() {
+    closeSandboxTour(false);
+    closeModeConfirmModal(false);
+    closeGauntletModals();
+    clearScheduledTimeouts();
+    if (isOnline()) leaveOnlineMatch();
+    closeMpModal();
+    closeCardModal();
+    closeStatsModal();
+    closeReactionOverlay();
+    hideMobileSpacePopup(true);
+    exitAdminBoardModes();
+
+    state.appMode = "gauntlet";
+    state.gameMode = "pve";
+    state.tutorial = null;
+    state.gauntlet = {
+      classId: "memory",
+      wave: 0,
+      wavesCleared: 0,
+      themeName: "",
+      gridSize: 5,
+      waveStartPhantasms: 0,
+      totalKills: 0,
+      elapsedMs: 0,
+      timerRunning: false,
+      lastTickMs: 0,
+      modalKind: "select",
+      carriedHp: null
+    };
+    renderGauntletClassSelect();
+  }
+
+  function launchGauntletWave(waveNum, carriedHp) {
+    if (!state.gauntlet) return;
+    closeGauntletModals();
+    const g = state.gauntlet;
+    const gen = generateGauntletWave(waveNum);
+
+    g.wave = waveNum;
+    g.themeName = gen.themeName;
+    g.gridSize = gen.size;
+    g.waveStartPhantasms = gen.phantasms.length;
+    g.modalKind = null;
+    g.timerRunning = true;
+    g.lastTickMs = performance.now();
+    lastGauntletTimerSec = -1;
+
+    state.appMode = "gauntlet";
+    state.gameMode = "pve";
+    GRID_SIZE = gen.size;
+    lastProj3D = null;
+    getBoardFrameSprite(GRID_SIZE);
+
+    state.battlefieldName = `Gauntlet Wave ${waveNum} — ${gen.themeName}`;
+    state.baseGrid = gen.grid.map((r) => [...r]);
+    state.baseObjects = gen.objects.map((o) => ({ ...o }));
+    state.basePhantasms = gen.phantasms.map((p) => ({ ...p }));
+    state.spawns = {
+      p1: { ...gen.p1Spawn },
+      p2: { row: 0, col: Math.max(0, gen.size - 1) }
+    };
+    state.selectedClasses.p1 = g.classId;
+    state.selectedClasses.p2 = "memory";
+
+    resizeBattlefieldCanvas();
+    resetBattlefield();
+
+    // Restore persistent HP across waves (full Deck, Hand, Discard, Commands & MP already cleanly reset!)
+    const p1 = state.units.p1;
+    if (Number.isFinite(carriedHp)) {
+      p1.hp = Math.max(1, Math.min(p1.maxHp, carriedHp));
+    }
+    g.carriedHp = p1.hp;
+
+    centerCameraOnTile(p1.row, p1.col, true);
+    state.log = [
+      `[Gauntlet · Wave ${waveNum}] ${gen.themeName} (${gen.size}×${gen.size}) — ${gen.phantasms.length} Phantasms detected!${waveNum > 1 ? ` Carried HP: ${p1.hp}/${p1.maxHp}.` : ""}`
+    ];
+    renderLog();
+    refreshReachable();
+    syncUI();
+  }
+
+  function startGauntletRun(classId) {
+    const validClass = GAUNTLET_CLASSES.includes(classId) ? classId : "memory";
+    const cls = PLAYER_CLASSES[validClass];
+    const startHp = 500 + cls.stats.tgh * 100;
+    state.gauntlet = {
+      classId: validClass,
+      wave: 0,
+      wavesCleared: 0,
+      themeName: "",
+      gridSize: 5,
+      waveStartPhantasms: 0,
+      totalKills: 0,
+      elapsedMs: 0,
+      timerRunning: false,
+      lastTickMs: 0,
+      modalKind: null,
+      carriedHp: startHp
+    };
+    launchGauntletWave(1, startHp);
+  }
+
+  function handleGauntletWaveOutcome(winnerId) {
+    if (!isGauntletMode() || !state.gauntlet || !gauntletWaveOverlayEl || !gauntletWaveBodyEl) return;
+    const g = state.gauntlet;
+    // Freeze timer right at wave end!
+    tickGauntletTimer();
+    g.timerRunning = false;
+
+    const p1 = state.units.p1;
+    const cls = PLAYER_CLASSES[g.classId] || PLAYER_CLASSES.memory;
+    const timeStr = formatGauntletTime(g.elapsedMs);
+
+    if (winnerId === "p1") {
+      g.modalKind = "cleared";
+      g.wavesCleared = g.wave;
+      g.totalKills += g.waveStartPhantasms;
+      const prevHp = p1 ? p1.hp : 0;
+      const maxHp = p1 ? p1.maxHp : (500 + cls.stats.tgh * 100);
+      const healedHp = Math.min(maxHp, prevHp + GAUNTLET_WAVE_HEAL);
+      const actualHeal = Math.max(0, healedHp - prevHp);
+      g.carriedHp = healedHp;
+
+      const { record, isNewRecord } = recordGauntletProgress(g.classId, g.wavesCleared, g.wave, g.elapsedMs, false);
+      if (gauntletWaveModalEl) gauntletWaveModalEl.className = "deck-modal gauntlet-wave-modal cleared";
+      if (gauntletWaveTitleEl) gauntletWaveTitleEl.textContent = `Wave ${g.wave} Cleared!`;
+      if (gauntletWaveSubEl) gauntletWaveSubEl.textContent = `${cls.name} · ${g.themeName} (${g.gridSize}×${g.gridSize})`;
+      gauntletWaveBodyEl.innerHTML = `
+        ${isNewRecord ? `<div class="gw-record-banner">★ NEW ${cls.name} RECORD — ${g.wavesCleared} Wave${g.wavesCleared === 1 ? "" : "s"} Cleared (${timeStr})!</div>` : ""}
+        <div class="gw-stats-grid">
+          <div class="gw-stat-box">
+            <div class="gw-stat-lbl">Wave Recovery (+100 HP)</div>
+            <div class="gw-stat-val heal">${prevHp} → ${healedHp} / ${maxHp}${actualHeal > 0 ? ` (+${actualHeal})` : " (MAX)"}</div>
+          </div>
+          <div class="gw-stat-box">
+            <div class="gw-stat-lbl">Run Time</div>
+            <div class="gw-stat-val">${timeStr}</div>
+          </div>
+          <div class="gw-stat-box">
+            <div class="gw-stat-lbl">Phantasms Defeated</div>
+            <div class="gw-stat-val">${g.totalKills}</div>
+          </div>
+          <div class="gw-stat-box">
+            <div class="gw-stat-lbl">${cls.name} Best</div>
+            <div class="gw-stat-val warn">W${record.bestCleared} · ${formatGauntletTime(record.bestClearedTimeMs)}</div>
+          </div>
+        </div>
+        <div class="gw-note">Between waves, your <strong>Deck, Hand, Discard, Commands &amp; MP</strong> reset completely — only your HP carries forward into Wave ${g.wave + 1}.</div>
+        <div class="mc-actions">
+          <button type="button" id="btn-gw-menu" class="mc-btn">← Save &amp; Main Menu</button>
+          <button type="button" id="btn-gw-next" class="mc-btn primary">▶ Begin Wave ${g.wave + 1}</button>
+        </div>
+      `;
+      const nextBtn = document.getElementById("btn-gw-next");
+      const menuBtn = document.getElementById("btn-gw-menu");
+      if (nextBtn) nextBtn.addEventListener("click", () => launchGauntletWave(g.wave + 1, healedHp));
+      if (menuBtn) menuBtn.addEventListener("click", () => enterMainMenu());
+    } else {
+      g.modalKind = "defeat";
+      const waveKills = Math.max(0, g.waveStartPhantasms - getLivingPhantasms().length);
+      g.totalKills += waveKills;
+      const { record, isNewRecord } = recordGauntletProgress(g.classId, g.wavesCleared, g.wave, g.elapsedMs, true);
+      if (gauntletWaveModalEl) gauntletWaveModalEl.className = "deck-modal gauntlet-wave-modal defeat";
+      if (gauntletWaveTitleEl) gauntletWaveTitleEl.textContent = `Gauntlet Ended — Wave ${g.wave}`;
+      if (gauntletWaveSubEl) gauntletWaveSubEl.textContent = `${cls.name} defeated in ${g.themeName} (${g.gridSize}×${g.gridSize})`;
+      gauntletWaveBodyEl.innerHTML = `
+        ${isNewRecord ? `<div class="gw-record-banner">★ NEW ${cls.name} PERSONAL BEST!</div>` : ""}
+        <div class="gw-stats-grid">
+          <div class="gw-stat-box">
+            <div class="gw-stat-lbl">Waves Cleared</div>
+            <div class="gw-stat-val">${g.wavesCleared} (Fell on W${g.wave})</div>
+          </div>
+          <div class="gw-stat-box">
+            <div class="gw-stat-lbl">Survival Time</div>
+            <div class="gw-stat-val">${timeStr}</div>
+          </div>
+          <div class="gw-stat-box">
+            <div class="gw-stat-lbl">Phantasms Defeated</div>
+            <div class="gw-stat-val">${g.totalKills}</div>
+          </div>
+          <div class="gw-stat-box">
+            <div class="gw-stat-lbl">${cls.name} Record</div>
+            <div class="gw-stat-val warn">${record.bestCleared > 0 ? `W${record.bestCleared} · ${formatGauntletTime(record.bestClearedTimeMs)}` : `Reached W${record.bestReached} · ${formatGauntletTime(record.bestTimeMs)}`}</div>
+          </div>
+        </div>
+        <div class="mc-actions">
+          <button type="button" id="btn-gw-menu" class="mc-btn">← Main Menu</button>
+          <button type="button" id="btn-gw-class" class="mc-btn">⚔ Switch Class</button>
+          <button type="button" id="btn-gw-retry" class="mc-btn primary">↻ Retry (${cls.name})</button>
+        </div>
+      `;
+      const retryBtn = document.getElementById("btn-gw-retry");
+      const classBtn = document.getElementById("btn-gw-class");
+      const menuBtn = document.getElementById("btn-gw-menu");
+      if (retryBtn) retryBtn.addEventListener("click", () => startGauntletRun(g.classId));
+      if (classBtn) classBtn.addEventListener("click", () => { closeGauntletModals(); renderGauntletClassSelect(); });
+      if (menuBtn) menuBtn.addEventListener("click", () => enterMainMenu());
+    }
+
+    gauntletWaveOverlayEl.classList.add("open");
+    gauntletWaveOverlayEl.setAttribute("aria-hidden", "false");
+    syncGauntletHud();
+  }
+
+  // Wire Main Menu, Tutorial, Gauntlet, Sandbox Tour & Mode Confirm controls
+  const btnCloseGauntletSelectEl = document.getElementById("btn-close-gauntlet-select");
+  if (btnCloseGauntletSelectEl) btnCloseGauntletSelectEl.addEventListener("click", () => enterMainMenu());
   const btnMainMenuEl = document.getElementById("btn-main-menu");
   if (btnMainMenuEl) btnMainMenuEl.addEventListener("click", () => enterMainMenu());
   const btnSkipTutTopEl = document.getElementById("btn-skip-tutorial");
@@ -21801,7 +22505,7 @@
   const btnAdminTourEl = document.getElementById("btn-admin-tour");
   if (btnAdminTourEl) btnAdminTourEl.addEventListener("click", () => startSandboxAdminTour());
   const btnAdminPveEl = document.getElementById("btn-admin-pve");
-  if (btnAdminPveEl) btnAdminPveEl.addEventListener("click", () => setPveMode(!state.pveMode));
+  if (btnAdminPveEl) btnAdminPveEl.addEventListener("click", () => togglePveMode());
   const btnCloseModeConfirmEl = document.getElementById("btn-close-mode-confirm");
   if (btnCloseModeConfirmEl) btnCloseModeConfirmEl.addEventListener("click", () => closeModeConfirmModal(true));
   if (modeConfirmOverlayEl) {
