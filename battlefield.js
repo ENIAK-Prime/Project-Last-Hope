@@ -403,7 +403,7 @@
       kind: "melee",
       lungeHalf: 4,
       teleportOnHunted: true, // Can teleport anywhere on the field directly onto a HUNTED target (0 MP; no snap-back!)
-      counterSafe: true,      // If countered on attack, results in a Counter Standoff (0 DMG & no secondary effects to either side!)
+      counterSafe: true,      // If countered on attack, results in a Counter Standoff (0 DMG & no secondary effects — CRUSH breaks through!)
       deflect: true,
       reactionKind: "COUNTER",
       counterStyle: "GUARD",
@@ -414,7 +414,7 @@
       baseDmg: 25,
       perStat: 25,
       minDmg: 75,
-      flavor: "A hunter's knife that seeks the blood of it's prey, yet to be spilled. Teleports to HUNTED targets from anywhere; Counters result in a 0-DMG standoff! (Stuns when used as a Counter.)"
+      flavor: "A hunter's knife that seeks the blood of it's prey, yet to be spilled. Teleports to HUNTED targets from anywhere; Counters result in a 0-DMG standoff (except CRUSH)! (Stuns when used as a Counter.)"
     },
     shadow_star: {
       id: "shadow_star",
@@ -1778,7 +1778,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v127";
+  const BUILD_VERSION = "v128";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
   const TUTORIAL_VISITED_KEY = "plh_tutorial_visited_v1";
   const SANDBOX_TOUR_SEEN_KEY = "plh_sandbox_tour_seen_v1";
@@ -10431,7 +10431,7 @@
           const isDeflectShot = isShot && defCard.deflect;
           const isHeavyShot = Boolean(isDeflectShot && atkCard.heavyShot);
           const isStoneStop = Boolean(pa.isStoneSlam && defCard.canPush);
-          const isStandoff = Boolean(!pa.isStoneSlam && !isDeflectShot && atkCard.counterSafe);
+          const isStandoff = Boolean(!pa.isStoneSlam && !isDeflectShot && atkCard.counterSafe && defCard.counterStyle !== "CRUSH");
           const defDmg = isDeflectShot ? (isHeavyShot ? 0 : atkDmg) : isStandoff ? 0 : calcCardDamage(defCard, defender, false);
           const advText = !calc.prbMode ? (calc.styleAdv > 0 ? " (+2)" : calc.styleAdv < 0 ? " (-2)" : "") : "";
           const heavyNote = !calc.prbMode && calc.heavyPenalty < 0 ? ` · <strong>${calc.heavyPenaltyLabel}</strong>` : "";
@@ -10926,7 +10926,7 @@
           const isDeflectShot = isShot && defCard.deflect;
           const isHeavyShot = Boolean(isDeflectShot && atkCard.heavyShot);
           const isStoneStop = Boolean(pa.isStoneSlam && defCard.canPush);
-          const isStandoff = Boolean(!pa.isStoneSlam && !isDeflectShot && atkCard.counterSafe);
+          const isStandoff = Boolean(!pa.isStoneSlam && !isDeflectShot && atkCard.counterSafe && defCard.counterStyle !== "CRUSH");
           const defDmg = isDeflectShot ? (isHeavyShot ? 0 : atkDmg) : isStandoff ? 0 : calcCardDamage(defCard, defender, false);
           const advText = !calc.prbMode ? (calc.styleAdv > 0 ? " (+2)" : calc.styleAdv < 0 ? " (-2)" : "") : "";
           const heavyNote = !calc.prbMode && calc.heavyPenalty < 0 ? ` · <strong>${calc.heavyPenaltyLabel}</strong>` : "";
@@ -11190,7 +11190,7 @@
           const isDeflectShot = isShot && defCard.deflect;
           const isHeavyShot = Boolean(isDeflectShot && atkCard.heavyShot);
           const isStoneStop = Boolean(pa.isStoneSlam && defCard.canPush);
-          const isStandoff = Boolean(!pa.isStoneSlam && !isDeflectShot && atkCard.counterSafe);
+          const isStandoff = Boolean(!pa.isStoneSlam && !isDeflectShot && atkCard.counterSafe && defCard.counterStyle !== "CRUSH");
           const defDmg = isDeflectShot ? (isHeavyShot ? 0 : atkDmg) : isStandoff ? 0 : calcCardDamage(defCard, defender, false);
           const advText = !calc.prbMode ? (calc.styleAdv > 0 ? " (+2)" : calc.styleAdv < 0 ? " (-2)" : "") : "";
           const heavyNote = !calc.prbMode && calc.heavyPenalty < 0 ? ` · <strong>${calc.heavyPenaltyLabel}</strong>` : "";
@@ -11837,8 +11837,8 @@
         syncUI();
         return;
       }
-      // Counter-Safe (Hawk Knife): successful melee counter creates a clean 0-DMG standoff with NO secondary effects!
-      if (!isDeflectShot && atkCard.counterSafe) {
+      // Counter-Safe (Hawk Knife): successful melee counter creates a clean 0-DMG standoff with NO secondary effects (except CRUSH, which breaks straight through!)
+      if (!isDeflectShot && atkCard.counterSafe && defCard.counterStyle !== "CRUSH") {
         state.hitFx = { row: defender.row, col: defender.col, text: "STANDOFF!", fxType: "counter", framesLeft: 46, maxFrames: 46 };
         pushLog(`COUNTER STANDOFF (${formatPrb(calc.prb, calc)}, d8: ${rollSummary})! ${defender.name}'s ${defCard.name} clashed with ${atkCard.name} — neither party takes damage or secondary effects!`);
         if (resumePveAiQueueIfPending()) return;
@@ -12164,7 +12164,7 @@
         }
       } else if (succeeded && effReactKind === "COUNTER") {
         const isHeavyShot = Boolean(isDeflectShot && atkCard.heavyShot);
-        const isStandoff = Boolean(!pa.isStoneSlam && !isDeflectShot && atkCard.counterSafe);
+        const isStandoff = Boolean(!pa.isStoneSlam && !isDeflectShot && atkCard.counterSafe && defCard.counterStyle !== "CRUSH");
         const defDmg = isDeflectShot ? (isHeavyShot ? 0 : atkDmg) : isStandoff ? 0 : calcCardDamage(defCard, defender, false);
         const stunSuffix = (!pa.isStoneSlam && !isHeavyShot && !isStandoff && defCard.counterStun) ? ` & STUNS ${attacker.name} (skips next turn)!` : "!";
         outEl.className = "clash-outcome success";
