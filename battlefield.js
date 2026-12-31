@@ -1778,7 +1778,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v130";
+  const BUILD_VERSION = "v131";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
   const TUTORIAL_VISITED_KEY = "plh_tutorial_visited_v1";
   const SANDBOX_TOUR_SEEN_KEY = "plh_sandbox_tour_seen_v1";
@@ -1916,7 +1916,7 @@
     "Standing on a Training Mat grants +2 PRB on Counters and gives you a free Reaction-only copy of a failed melee counter card!",
     "Your opponent's turn isn't downtime — you can inspect any tilespace on the board at any time to check terrain effects, HP, and buffs!"
   ];
-  const HUB_TIP_HOLD_MS = 8000;
+  const HUB_TIP_HOLD_MS = 12000;
   const HUB_TIP_FADE_MS = 500;
   let hubTipActive = false;
   let hubTipFadingOut = false;
