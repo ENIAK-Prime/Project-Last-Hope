@@ -93,45 +93,46 @@
       id: "standard",
       name: "Standard (MEMORY)",
       short: "Standard",
-      summary: "All-rounder 30-card MEMORY starter deck blending Solar core cards with Shadow Scythe, Shadow Star (PHASING), Vulcan Shell (SECURE), and Hawk Tracer (DETECT)."
+      summary: "All-rounder 30-card MEMORY starter deck blending Solar core cards with Shadow Scythe, Shadow Star, Vulcan Shell, Hawk Tracer, and 1 copy of each FLOOR card."
     },
     secure: {
       id: "secure",
       name: "SECURE Deck",
       short: "SECURE",
-      summary: "Fortress STR deck featuring Vulcan Sledge (CRUSH), Vulcan Shell (HEAVY/SMART/CRATER), and Siege Mode (ROOTED / Refreshing Barrier / +2px Range)."
+      summary: "Fortress STR deck featuring Vulcan Sledge (CRUSH), Vulcan Shell (HEAVY/SMART/CRATER), Siege Mode, and 2× Steel Plating (FLOOR)."
     },
     detect: {
       id: "detect",
       name: "DETECT Deck",
       short: "DETECT",
-      summary: "Recon TAC deck featuring Hawk Knife (HOMING/HUNT-TELEPORT/COUNTER-SAFE), Hawk Tracer (SMART/HOMING), and Scout Drone (AIRBORNE Spotter & Target Lock)."
+      summary: "Recon TAC deck featuring Hawk Knife (HOMING/HUNT-TELEPORT/COUNTER-SAFE), Hawk Tracer, Scout Drone, Solar Magnum (CRATER), and 2× Bamboo Roll (FLOOR)."
     },
     breach: {
       id: "breach",
       name: "BREACH Deck",
       short: "BREACH",
-      summary: "High-speed MBL deck featuring Shadow Scythe (UNLIMITED TELEPORT/PHASING), Shadow Star (PHASING), and Demon Time (Ultra Instinct DODGE)."
+      summary: "High-speed MBL deck featuring Shadow Scythe (TELEPORT/PHASING), Shadow Star, Demon Time, Solar Magnum (CRATER), and 2× Fog Machine (FLOOR)."
     },
     tester: {
       id: "tester",
       name: "TESTER Deck (All Cards · ∞)",
       short: "TESTER (All Cards)",
       isTestDeck: true,
-      summary: "TESTER-only deck with 1 reusable copy of every card (20 total). Download any card multiple times up to your TAC limit; downloaded cards are TEST copies that vanish on use."
+      summary: "TESTER-only deck with 1 reusable copy of every card (23 total). Download any card multiple times up to your TAC limit; downloaded cards are TEST copies that vanish on use."
     }
   };
 
   const STARTER_DECKS = {
     standard: [
       "solar_edge",
-      "solar_palm", "solar_palm", "solar_palm",
-      "solar_fangs", "solar_fangs", "solar_fangs",
+      "solar_palm", "solar_palm",
+      "solar_fangs", "solar_fangs",
       "shadow_scythe", "shadow_scythe", "shadow_scythe",
       "vulcan_buster", "vulcan_buster", "vulcan_buster",
       "hawk_tracer", "hawk_tracer", "hawk_tracer",
       "shadow_star", "shadow_star", "shadow_star",
-      "tile_stone", "tile_stone", "tile_stone",
+      "steel_plating", "bamboo_roll", "fog_machine",
+      "tile_stone", "tile_stone",
       "quick_step",
       "brace_for_impact",
       "quick_draw", "quick_draw",
@@ -144,8 +145,9 @@
       "vulcan_sledge", "vulcan_sledge", "vulcan_sledge",
       "solar_magnum", "solar_magnum", "solar_magnum",
       "vulcan_buster", "vulcan_buster", "vulcan_buster",
+      "steel_plating", "steel_plating",
       "brace_for_impact", "brace_for_impact", "brace_for_impact",
-      "quick_step", "quick_step", "quick_step",
+      "quick_step",
       "siege_mode", "siege_mode", "siege_mode",
       "quick_draw", "quick_draw",
       "card_return", "card_return",
@@ -155,11 +157,13 @@
       "solar_edge", "solar_edge", "solar_edge",
       "solar_palm", "solar_palm", "solar_palm",
       "hawk_knife", "hawk_knife", "hawk_knife",
-      "solar_arrow", "solar_arrow", "solar_arrow",
+      "solar_arrow",
+      "solar_magnum", "solar_magnum",
       "hawk_tracer", "hawk_tracer", "hawk_tracer",
       "scout_drone", "scout_drone", "scout_drone",
-      "tile_stone", "tile_stone", "tile_stone",
-      "quick_step", "quick_step", "quick_step",
+      "bamboo_roll", "bamboo_roll",
+      "tile_stone", "tile_stone",
+      "quick_step", "quick_step",
       "quick_draw", "quick_draw",
       "card_return", "card_return",
       "emergency_recall", "emergency_recall"
@@ -170,8 +174,9 @@
       "shadow_scythe", "shadow_scythe", "shadow_scythe",
       "solar_magnum", "solar_magnum", "solar_magnum",
       "shadow_star", "shadow_star", "shadow_star",
-      "tile_stone", "tile_stone", "tile_stone",
-      "demon_time", "demon_time", "demon_time",
+      "fog_machine", "fog_machine",
+      "tile_stone", "tile_stone",
+      "demon_time", "demon_time",
       "brace_for_impact", "brace_for_impact", "brace_for_impact",
       "quick_draw", "quick_draw",
       "card_return", "card_return",
@@ -183,6 +188,7 @@
       "vulcan_sledge", "vulcan_buster", "siege_mode",
       "hawk_knife", "hawk_tracer", "scout_drone",
       "shadow_scythe", "shadow_star", "demon_time",
+      "steel_plating", "bamboo_roll", "fog_machine",
       "tile_stone", "quick_step", "brace_for_impact",
       "quick_draw", "card_return", "emergency_recall"
     ]
@@ -256,6 +262,7 @@
       id: "solar_magnum",
       name: "Solar Magnum",
       kind: "shot",
+      crater: true, // CRATER: can target and destroy empty tiles!
       reactionKind: null,
       statKey: "tgh",
       statLabel: "STR",
@@ -505,6 +512,36 @@
       isDroneCommand: true,
       reactionKind: null,
       flavor: "Toggle your Scout Drone between AIRBORNE (SHOT-only, tile-immune, full-map lock) and LOW HOVER (cover & tile effects, 3px lock)."
+    },
+    steel_plating: {
+      id: "steel_plating",
+      name: "Steel Plating",
+      cardClass: "secure",
+      kind: "floor",
+      floorTile: "metal",
+      floorRangeHalf: 4, // 2px range (includes own space)
+      reactionKind: null,
+      flavor: "A hardy, steel plate to reinforce the floor. Can't be too careful!"
+    },
+    bamboo_roll: {
+      id: "bamboo_roll",
+      name: "Bamboo Roll",
+      cardClass: "detect",
+      kind: "floor",
+      floorTile: "training_mat",
+      floorRangeHalf: 4, // 2px range (includes own space)
+      reactionKind: null,
+      flavor: "A spare training mat. Roll it out when you need some more practice."
+    },
+    fog_machine: {
+      id: "fog_machine",
+      name: "Fog Machine",
+      cardClass: "breach",
+      kind: "floor",
+      floorTile: "mist",
+      floorRangeHalf: 4, // 2px range (includes own space)
+      reactionKind: null,
+      flavor: "Being edgy is expensive, but worth it. Make your own fog space!"
     },
     evil_gaze: {
       id: "evil_gaze",
@@ -1144,6 +1181,16 @@
     return (card && card.cardClass) || "memory";
   }
 
+  // Dynamic class tags for attacks (base class + Fog Space grants BREACH to SHOTs + active Scout Drone grants DETECT to SHOTs!)
+  function getEffectiveAttackClassTags(attacker, card, asShot = false) {
+    const tags = new Set([getCardClassKey(card)]);
+    if (asShot && attacker) {
+      if (isOnTileType(attacker, "mist")) tags.add("breach");
+      if (getUnitScoutDrone(attacker.id)) tags.add("detect");
+    }
+    return tags;
+  }
+
   function getCardDeckListClasses(card) {
     return ` usage-${getCardUsageType(card)} class-${getCardClassKey(card)}`;
   }
@@ -1249,6 +1296,14 @@
           ${classPill}
           <span class="card-tag-pill tag-barrier">BARRIER</span>
           <span class="card-tag-pill tag-rooted">ROOTED</span>
+        </div>`;
+    }
+    if (card.kind === "floor") {
+      return `
+        <div class="card-tags-row">
+          ${classPill}
+          <span class="card-tag-pill tag-utility">UTILITY</span>
+          <span class="card-tag-pill tag-floor">FLOOR</span>
         </div>`;
     }
     if (card.kind === "object") {
@@ -1492,13 +1547,13 @@
     concrete: "When destroyed, becomes a Cracked Tile.",
     cracked:  "If a player starts their turn on this tile, it begins crumbling and becomes a Void Space after 2 rounds.",
     void:     "Walkable, but ending your turn here deals Abyss damage (90 at 1 STR, +45 per additional STR). Only moving and downloading are allowed while standing on a Void Space. Tile Stones cannot be created here — pushing one into a Void Space fills and transforms it into the tile type the stone mimics!",
-    metal:    "While standing on a Reinforced Tile: BLOCK reactions gain +2 PRB; pre-emptive defense gains +50 Defense Power (replaces existing barrier); placing a Tile Stone from or onto here grants +100 HP.",
+    metal:    "While standing on a Reinforced Tile: BLOCK reactions gain +2 PRB; pre-emptive defense gains +50 Defense Power (replaces existing barrier); placing a Tile Stone from or onto here grants +100 HP. Only CRATER + BREACH attacks can destroy it.",
     cloud:    "Structures (like Tile Stone) cannot be created here. If pushed or pulled onto a Cloud Space, they fall through and vanish!",
     ocean:    "MBL -1 on turn start.",
     ice:      "MBL -1 on turn start. End turn here and slide over 1 space!",
     thin_ice: "End turn here and slide over 1 space! If a player starts their turn on this tile, it begins crumbling and becomes an Ocean Space after 2 rounds.",
     bounce:   "To be announced.",
-    mist:     "While standing in a Fog Space: DODGE reactions gain +2 PRB. Using a Movement card as a normal action creates an Illusory Copy in Hand (lasts until used; vanishes instead of going to Discard). Structures standing here become INTANGIBLE (semi-transparent; lose MASSIVE, don't obstruct movement, attacks, or LOS, but can still be PUSHED/PULLED with Solar Palm).",
+    mist:     "While standing in a Fog Space: DODGE reactions gain +2 PRB, and SHOT attacks fired from here gain the BREACH tag! Using a Movement card as a normal action creates an Illusory Copy in Hand (vanishes on use). Structures here become INTANGIBLE (lose MASSIVE; can still be PUSHED/PULLED with Solar Palm). Only CRATER + DETECT attacks can destroy it.",
     earth:    "To be announced.",
     ash:      "To be announced.",
     sand:     "To be announced.",
@@ -1509,7 +1564,7 @@
     circuit:  "To be announced.",
     fan:      "To be announced.",
     dark:     "To be announced.",
-    training_mat: "While standing on a Training Mat: COUNTER reactions gain +2 PRB. If a COUNTER reaction fails here, gain a temporary Practice Copy in Hand (Reaction-only; vanishes on use).",
+    training_mat: "While standing on a Training Mat: COUNTER reactions gain +2 PRB. If a COUNTER reaction fails here, gain a temporary Practice Copy in Hand (Reaction-only; vanishes on use). Only CRATER + SECURE attacks can destroy it.",
     cracked_crumbling:  "[Test] Places a Cracked Tile already crumbling (2R → Void Space).",
     thin_ice_crumbling: "[Test] Places a Thin Ice Tile already crumbling (2R → Ocean Space).",
     half:     "Non-standable spacer showing that moving diagonally across it costs an extra +0.5 MP (+0.5px)."
@@ -1659,10 +1714,17 @@
     pushChoice: null,          // { pushKind: "unit"|"tile_stone", pusherId, targetId, stoneId, options: [{row,col}...] }
     tileStonePlaceActive: false,
     tileStonePlaceSrc: null,   // { kind: "hand"|"quick_draw"|"recall", ... }
+    floorPlaceActive: false,
+    floorPlaceCardId: null,
+    floorPlaceSrc: null,       // { kind: "hand"|"quick_draw"|"recall"|"command", ... }
+    protectedTiles: new Map(), // key "r,c" -> { row, col, ownerId, palKey, roundsLeft }
+    craterDrama: null,         // { _id, text } active center-screen Crater fail typewriter popup
+    craterDramaSeq: 0,
     dronePlaceActive: false,
     dronePlaceSrc: null,       // { kind: "hand"|"quick_draw"|"recall", ... }
     droneRepositionActive: false,
     droneLockActive: false,
+    droneLockChoice: null,     // { row, col, matches: [...] } same-space multi-target picker menu for Lock Target
     gameMode: "pvp",           // "pvp" | "pve" (PvE against AI Phantasms)
     basePhantasms: [],         // saved Phantasm spawn blueprints for PvE Reset Battlefield
     pveAiQueue: null,          // pending Phantasm object IDs acting during Phantasm Turn
@@ -1716,7 +1778,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v123";
+  const BUILD_VERSION = "v126";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
   const TUTORIAL_VISITED_KEY = "plh_tutorial_visited_v1";
   const SANDBOX_TOUR_SEEN_KEY = "plh_sandbox_tour_seen_v1";
@@ -1725,8 +1787,8 @@
   const GAUNTLET_RECORDS_KEY = "plh_gauntlet_records_v1";
   const GAUNTLET_CLASSES = ["memory", "secure", "breach", "detect"];
   const GAUNTLET_WAVE_HEAL = 100;
-  const PALETTE_CYCLE = ["cyan", "red", "green", "purple"];
-  const PALETTE_LABELS = { cyan: "Blue", red: "Red", green: "Green", purple: "Purple" };
+  const PALETTE_CYCLE = ["green", "red", "cyan", "purple"];
+  const PALETTE_LABELS = { green: "Green", red: "Red", cyan: "Blue", purple: "Purple" };
 
   const HUB_MODES = {
     "1,0": {
@@ -1814,7 +1876,7 @@
       const saved = localStorage.getItem(P1_PALETTE_KEY);
       if (saved && PALETTE_CYCLE.includes(saved)) return saved;
     } catch (_) {}
-    return "cyan";
+    return "green";
   }
   function saveP1Palette(pk) {
     try { localStorage.setItem(P1_PALETTE_KEY, pk); } catch (_) {}
@@ -1925,6 +1987,7 @@
     lastSentSig: "",
     lastAppliedFxId: 0,
     lastAppliedShotId: 0,
+    lastAppliedDramaId: 0,
     lastRenderedClashId: 0,
     suppressBroadcast: false,
     guestGlide: { p1: null, p2: null }
@@ -2119,6 +2182,13 @@
     if (palKey === "green") return `rgba(74, 222, 128, ${a})`;
     if (palKey === "purple") return `rgba(216, 130, 255, ${a})`;
     return `rgba(96, 205, 255, ${a})`;
+  }
+  function getPaletteProtectedColors(palKey) {
+    // Darker player-color tones so Protected spaces are clearly distinct from bright walkable spaces!
+    if (palKey === "red") return { fill: "rgba(110, 14, 26, 0.44)", stroke: "rgba(178, 28, 46, 0.92)" };
+    if (palKey === "cyan") return { fill: "rgba(10, 58, 96, 0.44)", stroke: "rgba(28, 118, 174, 0.92)" };
+    if (palKey === "purple") return { fill: "rgba(66, 16, 110, 0.44)", stroke: "rgba(130, 44, 198, 0.92)" };
+    return { fill: "rgba(6, 72, 34, 0.44)", stroke: "rgba(22, 126, 62, 0.92)" };
   }
 
   function renderMatrix(stepMotion) {
@@ -2926,7 +2996,7 @@
   }
 
   function refreshReachable() {
-    if (!state.busy && !state.winnerId && !state.pendingAttack && !state.quickStepActive && !state.tileStonePlaceActive && !state.dronePlaceActive && !state.droneRepositionActive && !state.droneLockActive && !state.attackTargetSelect && !state.pushChoice && !isAdminBoardMode() && isMyTurn() && areOnlineClassesReady()) {
+    if (!state.busy && !state.winnerId && !state.pendingAttack && !state.quickStepActive && !state.tileStonePlaceActive && !state.floorPlaceActive && !state.dronePlaceActive && !state.droneRepositionActive && !state.droneLockActive && !state.attackTargetSelect && !state.pushChoice && !isAdminBoardMode() && isMyTurn() && areOnlineClassesReady()) {
       state.reachable = computeReachable(state.activeSide);
     } else {
       state.reachable = new Map();
@@ -3570,7 +3640,7 @@
       glowCss: "rgba(192, 72, 255, 0.25)", sparkCss: "#e39eff"
     }
   };
-  let P1_PAL_KEY = hasUnlockedPaletteSwap() ? loadSavedP1Palette() : "cyan";
+  let P1_PAL_KEY = hasUnlockedPaletteSwap() ? loadSavedP1Palette() : "green";
   let P2_PAL_KEY = PALETTE_CYCLE[(PALETTE_CYCLE.indexOf(P1_PAL_KEY) + 1) % PALETTE_CYCLE.length];
 
   // 20x20 Option #2 Stealth V-Brow Helmet Icon (2D battlefield & HUD swatches)
@@ -6075,7 +6145,19 @@
     pushLog(`${coordLabel(row, col)} (${TILE_META[t].label}) started crumbling — becomes ${TILE_META[target].label} in 2 rounds!`);
   }
 
+  function tickProtectedTiles() {
+    if (!state.protectedTiles || state.protectedTiles.size === 0) return;
+    state.protectedTiles.forEach((entry, key) => {
+      entry.roundsLeft--;
+      if (entry.roundsLeft <= 0) {
+        state.protectedTiles.delete(key);
+        pushLog(`${coordLabel(entry.row, entry.col)}'s Protected floor buff wore off.`);
+      }
+    });
+  }
+
   function tickCrumbleTimers() {
+    tickProtectedTiles();
     if (state.crumbleTimers.size === 0) return;
     let changed = false;
     state.crumbleTimers.forEach((entry, key) => {
@@ -6453,10 +6535,14 @@
     state.quickStepRecallInfo = null;
     state.tileStonePlaceActive = false;
     state.tileStonePlaceSrc = null;
+    state.floorPlaceActive = false;
+    state.floorPlaceCardId = null;
+    state.floorPlaceSrc = null;
     state.dronePlaceActive = false;
     state.dronePlaceSrc = null;
     state.droneRepositionActive = false;
     state.droneLockActive = false;
+    state.droneLockChoice = null;
     state.attackTargetChoice = null;
     state.touchPendingMove = null;
     state.touchEntityTooltipId = null;
@@ -7906,9 +7992,10 @@
     if (!activeUnit || !drone || !target) return;
     const targetId = target.id;
     state.droneLockActive = false;
+    state.droneLockChoice = null;
     if (isGuest()) {
       closeCardModal();
-      sendGuestAction("PLAY_COMMAND", { cardId: "drone_lock" });
+      sendGuestAction("DRONE_LOCK_TARGET", { targetId });
       return;
     }
     markMatchStarted();
@@ -7956,13 +8043,25 @@
     const matches = getDroneLockCandidates(activeUnit, drone).filter((t) => t.row === row && t.col === col);
     if (matches.length === 0) {
       state.droneLockActive = false;
+      state.droneLockChoice = null;
       refreshReachable();
       syncUI();
       return;
     }
-    // If multiple enemies are stacked on the same tile, prefer one not already locked!
-    const picked = matches.find((t) => t.id !== drone.lockedTargetId) || matches[0];
-    applyDroneTargetLock(activeUnit, drone, picked);
+    if (matches.length === 1) {
+      applyDroneTargetLock(activeUnit, drone, matches[0]);
+      return;
+    }
+    // Multiple valid targets share this space -> open a disambiguation menu so the player picks the exact target!
+    state.droneLockActive = false;
+    state.droneLockChoice = { row, col, matches };
+    state.modalMode = "drone_lock_choice";
+    hideCursorTooltip();
+    renderCardModal();
+    deckOverlayEl.classList.add("open");
+    deckOverlayEl.setAttribute("aria-hidden", "false");
+    refreshReachable();
+    syncUI();
   }
 
   function startDroneRepositionCommand() {
@@ -8138,6 +8237,147 @@
     syncUI();
   }
 
+  // FLOOR Utility Cards (Steel Plating, Bamboo Roll, Fog Machine): target any non-Protected space within 2px
+  function getFloorPlacementTiles(user, card) {
+    if (!user || !card || card.kind !== "floor") return [];
+    const maxHalf = card.floorRangeHalf || 4;
+    const out = [];
+    for (let r = 0; r < GRID_SIZE; r++) {
+      for (let c = 0; c < GRID_SIZE; c++) {
+        if (calcGridDistHalf(user.row, user.col, r, c) > maxHalf) continue;
+        if (state.protectedTiles && state.protectedTiles.has(tileKey(r, c))) continue;
+        out.push({ row: r, col: c });
+      }
+    }
+    return out;
+  }
+
+  function startFloorPlacement(cardId, src) {
+    const activeUnit = state.units[state.activeSide];
+    const card = BATTLE_CARDS[cardId];
+    if (!card || getFloorPlacementTiles(activeUnit, card).length === 0) return;
+    closeCardModal();
+    state.floorPlaceActive = true;
+    state.floorPlaceCardId = cardId;
+    state.floorPlaceSrc = src;
+    refreshReachable();
+    syncUI();
+  }
+
+  function executeFloorPlace(row, col) {
+    if (!isMyTurn() || !state.floorPlaceActive) return;
+    const activeUnit = state.units[state.activeSide];
+    const cardId = state.floorPlaceCardId;
+    const card = BATTLE_CARDS[cardId];
+    const src = state.floorPlaceSrc;
+    const valid = Boolean(card && getFloorPlacementTiles(activeUnit, card).some((t) => t.row === row && t.col === col));
+    if (!valid) {
+      state.floorPlaceActive = false;
+      state.floorPlaceCardId = null;
+      state.floorPlaceSrc = null;
+      refreshReachable();
+      syncUI();
+      return;
+    }
+    if (isGuest()) {
+      sendGuestAction("PLACE_FLOOR", { cardId, row, col, src });
+      state.floorPlaceActive = false;
+      state.floorPlaceCardId = null;
+      state.floorPlaceSrc = null;
+      refreshReachable();
+      syncUI();
+      return;
+    }
+    markMatchStarted();
+    consumeAttackCardSource(activeUnit, src);
+    state.floorPlaceActive = false;
+    state.floorPlaceCardId = null;
+    state.floorPlaceSrc = null;
+
+    const k = tileKey(row, col);
+    const nextTile = card.floorTile || "metal";
+    const nextMeta = TILE_META[nextTile] || { label: nextTile };
+    state.grid[row][col] = nextTile;
+    state.crumbleTimers.delete(k);
+    const ownerPalKey = activeUnit.id === "p1" ? P1_PAL_KEY : P2_PAL_KEY;
+    state.protectedTiles.set(k, {
+      row,
+      col,
+      ownerId: activeUnit.id,
+      palKey: ownerPalKey,
+      roundsLeft: 3
+    });
+    const via = formatAttackSourcePrefix(src);
+    state.hitFx = { row, col, text: "PROTECTED!", fxType: "block", framesLeft: 46, maxFrames: 46 };
+    pushLog(`${activeUnit.name} ${via}used ${card.name} on ${coordLabel(row, col)} — transformed into ${nextMeta.label} (PROTECTED for 3 rounds)!`);
+    state.inspectedTile = { row, col };
+    refreshReachable();
+    syncUI();
+  }
+
+  let craterDramaTimers = [];
+  function clearCraterDramaTimers() {
+    craterDramaTimers.forEach((id) => clearTimeout(id));
+    craterDramaTimers = [];
+  }
+
+  function hideCraterDramaPopup() {
+    clearCraterDramaTimers();
+    state.craterDrama = null;
+    const el = document.getElementById("crater-drama-popup");
+    if (el) {
+      el.classList.remove("visible");
+      el.setAttribute("aria-hidden", "true");
+      el.innerHTML = "";
+    }
+  }
+
+  function showCraterDramaPopup(message, onDone = null, opts = {}) {
+    clearCraterDramaTimers();
+    const el = document.getElementById("crater-drama-popup");
+    if (!opts.fromOnline) {
+      state.craterDrama = { _id: ++state.craterDramaSeq, text: message };
+    }
+    state.busy = true;
+    refreshReachable();
+    syncUI();
+
+    if (!el) {
+      state.busy = false;
+      state.craterDrama = null;
+      refreshReachable();
+      syncUI();
+      if (onDone) onDone();
+      return;
+    }
+
+    el.innerHTML = `<span class="drama-text"></span><span class="drama-caret" aria-hidden="true"></span>`;
+    el.classList.add("visible");
+    el.setAttribute("aria-hidden", "false");
+    const txtSpan = el.querySelector(".drama-text");
+
+    const chars = Array.from(String(message || ""));
+    let delayMs = 90;
+    chars.forEach((ch, idx) => {
+      const id = setTimeout(() => {
+        if (txtSpan) txtSpan.textContent += ch;
+      }, delayMs);
+      craterDramaTimers.push(id);
+      // Slight dramatic beat right after leading "..." just like Tile Inspection typing!
+      delayMs += (ch === "." && idx <= 2) ? 140 : 42;
+    });
+
+    const totalPauseMs = Math.max(3000, delayMs + 2100);
+    const endId = setTimeout(() => {
+      hideCraterDramaPopup();
+      state.busy = false;
+      refreshReachable();
+      syncUI();
+      if (onDone) onDone();
+    }, totalPauseMs);
+    craterDramaTimers.push(endId);
+  }
+
   function fireShotBeam(fromUnit, toUnit, color = "#fb923c") {
     state.shotBeam = {
       _id: ++state.shotSeq,
@@ -8160,6 +8400,7 @@
       return getDiscardCardGroups(unit, (cid) => !isRetrievalCard(cid)).length > 0;
     }
     if (card.kind === "movement") return getCardinalNeighbors(unit.row, unit.col).length > 0;
+    if (card.kind === "floor") return getFloorPlacementTiles(unit, card).length > 0;
     if (card.kind === "object") {
       if (card.objectKind === "scout_drone") return getScoutDronePlacementTiles(unit).length > 0;
       return getTileStonePlacementTiles(unit).length > 0;
@@ -8874,10 +9115,43 @@
       fireShotBeam(activeUnit, { row, col }, shotColor);
     }
 
+    const verb = via ? (asShot ? "fire" : "slam") : (asShot ? "fired" : "slammed");
+    const effClassTags = getEffectiveAttackClassTags(activeUnit, card, asShot);
+
+    // RPS CRATER Tile Rules:
+    // 1. REINFORCED TILE (SECURE) -> requires CRATER + BREACH!
+    if (prevTile === "metal" && !effClassTags.has("breach")) {
+      state.hitFx = { row, col, text: "NO SCRATCH!", fxType: "block", framesLeft: 48, maxFrames: 48 };
+      pushLog(`${activeUnit.name} ${via}${verb} ${card.name} (CRATER) at ${coordLabel(row, col)}${vanishNote} (Reinforced Tile) — ... not a scratch! (Requires BREACH + CRATER — e.g. fire a CRATER shot from a Fog Space!)`);
+      state.inspectedTile = { row, col };
+      showCraterDramaPopup("... not a scratch!");
+      return;
+    }
+
+    // 2. TRAINING MAT (DETECT) -> requires CRATER + SECURE!
+    if (prevTile === "training_mat" && !effClassTags.has("secure")) {
+      state.hitFx = { row, col, text: "ABSORBED!", fxType: "block", framesLeft: 48, maxFrames: 48 };
+      pushLog(`${activeUnit.name} ${via}${verb} ${card.name} (CRATER) at ${coordLabel(row, col)}${vanishNote} (Training Mat) — ... absorbed!? Too light! (Requires SECURE + CRATER.)`);
+      state.inspectedTile = { row, col };
+      showCraterDramaPopup("... absorbed!? Too light!");
+      return;
+    }
+
+    // 3. FOG SPACE (BREACH) -> requires CRATER + DETECT!
+    if (prevTile === "mist" && !effClassTags.has("detect")) {
+      state.hitFx = { row, col, text: "MISSED!", fxType: "dodge", framesLeft: 48, maxFrames: 48 };
+      pushLog(`${activeUnit.name} ${via}${verb} ${card.name} (CRATER) at ${coordLabel(row, col)}${vanishNote} (Fog Space) — ... it got lost!? (Requires DETECT + CRATER — e.g. deploy a Scout Drone!)`);
+      state.inspectedTile = { row, col };
+      showCraterDramaPopup("... it got lost!?");
+      return;
+    }
+
     const nextTile = getCraterResultTile(prevTile) || "void";
     const nextLabel = (TILE_META[nextTile] && TILE_META[nextTile].label) || "Void Space";
     state.grid[row][col] = nextTile;
-    state.crumbleTimers.delete(tileKey(row, col));
+    const tk = tileKey(row, col);
+    state.crumbleTimers.delete(tk);
+    const hadProtected = Boolean(state.protectedTiles && state.protectedTiles.delete(tk));
     const fxText = nextTile === "cracked"
       ? "CRACKED!"
       : nextTile === "ocean"
@@ -8887,7 +9161,6 @@
           : "CRATERED!";
     const fxType = nextTile === "ocean" ? "dodge" : nextTile === "void" ? "abyss" : "attack";
     state.hitFx = { row, col, text: fxText, fxType, framesLeft: 48, maxFrames: 48 };
-    const verb = asShot ? "fired" : "slammed";
     const resultVerb = nextTile === "cracked"
       ? "cracked"
       : nextTile === "ocean"
@@ -8896,7 +9169,7 @@
           ? "stripped"
           : "destroyed";
     const article = /^[AEIOU]/i.test(nextLabel) ? "an" : "a";
-    pushLog(`${activeUnit.name} ${via}${verb} ${card.name} (CRATER) at ${coordLabel(row, col)}${vanishNote} — ${resultVerb} the ${prevLabel} into ${article} ${nextLabel}!`);
+    pushLog(`${activeUnit.name} ${via}${verb} ${card.name} (CRATER) at ${coordLabel(row, col)}${vanishNote} — ${resultVerb} the ${prevLabel} into ${article} ${nextLabel}!${hadProtected ? " (Protected buff lost!)" : ""}`);
     state.inspectedTile = { row, col };
     refreshReachable();
     syncUI();
@@ -9140,6 +9413,10 @@
       return;
     }
 
+    if (card.kind === "floor") {
+      startFloorPlacement(cardId, { kind: "command", commandId: cardId });
+      return;
+    }
     if (card.kind === "object") {
       if (card.objectKind === "scout_drone") {
         startScoutDronePlacement({ kind: "command", commandId: cardId });
@@ -9224,6 +9501,10 @@
       return;
     }
 
+    if (card.kind === "floor") {
+      startFloorPlacement(cardId, { kind: "hand", handIndex });
+      return;
+    }
     if (card.kind === "object") {
       if (card.objectKind === "scout_drone") {
         startScoutDronePlacement({ kind: "hand", handIndex });
@@ -9341,6 +9622,10 @@
       return;
     }
 
+    if (card.kind === "floor") {
+      startFloorPlacement(cardId, { kind: "recall", discardIdx, retrievalSource: src });
+      return;
+    }
     if (card.kind === "object") {
       if (card.objectKind === "scout_drone") {
         startScoutDronePlacement({ kind: "recall", discardIdx, retrievalSource: src });
@@ -9433,6 +9718,10 @@
       return;
     }
 
+    if (card.kind === "floor") {
+      startFloorPlacement(cardId, { kind: "quick_draw", qdHandIdx, qdCommandId, fromRecall, deckIndex });
+      return;
+    }
     if (card.kind === "object") {
       if (card.objectKind === "scout_drone") {
         startScoutDronePlacement({ kind: "quick_draw", qdHandIdx, qdCommandId, fromRecall, deckIndex });
@@ -9789,6 +10078,9 @@
       badges.push(`<span class="card-tag-pill tag-melee">MELEE</span>`);
     }
     const huntedShot = Boolean(!isSlam && isShot && isTargetHunted(defender));
+    const effShotTags = (!isSlam && isShot) ? getEffectiveAttackClassTags(attacker, atkCard, true) : null;
+    if (effShotTags && effShotTags.has("breach") && getCardClassKey(atkCard) !== "breach") badges.push(`<span class="card-tag-pill tag-class-breach">BREACH (FOG)</span>`);
+    if (effShotTags && effShotTags.has("detect") && getCardClassKey(atkCard) !== "detect") badges.push(`<span class="card-tag-pill tag-class-detect">DETECT (DRONE)</span>`);
     if (!isSlam && isShot && atkCard.heavyShot) badges.push(`<span class="card-tag-pill tag-heavy">HEAVY</span>`);
     if (!isSlam && isShot && (atkCard.smartShot || huntedShot)) badges.push(`<span class="card-tag-pill tag-smart">SMART</span>`);
     if (!isSlam && (atkCard.homing || huntedShot)) badges.push(`<span class="card-tag-pill tag-homing">HOMING</span>`);
@@ -12084,6 +12376,9 @@
     state.quickStepRecallInfo = null;
     state.tileStonePlaceActive = false;
     state.tileStonePlaceSrc = null;
+    state.floorPlaceActive = false;
+    state.floorPlaceCardId = null;
+    state.floorPlaceSrc = null;
     state.dronePlaceActive = false;
     state.dronePlaceSrc = null;
     state.droneRepositionActive = false;
@@ -12094,6 +12389,7 @@
     state.palmApproach = null;
     state.actionConfirm = null;
     state.attackTargetChoice = null;
+    state.droneLockChoice = null;
     state.attackTargetSelect = null;
     state.retrievalSource = null;
     state.returnSelectedIndices = [];
@@ -12119,6 +12415,7 @@
     state.palmApproach = null;
     state.actionConfirm = null;
     state.attackTargetChoice = null;
+    state.droneLockChoice = null;
     state.attackTargetSelect = null;
     state.retrievalSource = null;
     state.returnSelectedIndices = [];
@@ -12240,6 +12537,21 @@
                 : card.crater
                   ? `▶ FIRE SHOT / CRATER (${formatMp(distHalf)}px${penTag}${isCmd ? " · CMD" : ""})`
                   : `▶ FIRE SHOT (${formatMp(distHalf)}px${penTag}${isCmd ? " · CMD" : ""})`;
+    } else if (card.kind === "floor") {
+      const canPlace = getFloorPlacementTiles(user, card).length > 0;
+      const floorMeta = TILE_META[card.floorTile] || { label: "Floor Tile" };
+      cardCls = " card-utility" + usedCls;
+      playable = !used && !isPractice && canPlace;
+      statCls = "utility";
+      statLine = `${floorMeta.label.toUpperCase()} · 2px · PROTECTED 3R`;
+      ctaColor = "#99f6e4";
+      ctaLabel = used
+        ? ctaUsed
+        : isPractice
+          ? "Reaction Only"
+          : canPlace
+            ? `▶ SELECT SPACE (${spendWord})`
+            : "No Non-Protected Space (2px)";
     } else if (card.kind === "object" && card.objectKind === "scout_drone") {
       const hasDrone = Boolean(getUnitScoutDrone(user.id));
       const canPlace = !hasDrone && getScoutDronePlacementTiles(user).length > 0;
@@ -12677,6 +12989,61 @@
 
         btn.addEventListener("click", () => {
           if (canAct && (isSelected || canSelectMore)) toggleStageDownload(idx);
+        });
+        grid.appendChild(btn);
+      });
+      return;
+    }
+
+    if (state.modalMode === "drone_lock_choice" && state.droneLockChoice) {
+      const dlc = state.droneLockChoice;
+      const drone = getUnitScoutDrone(user.id);
+      const spaceLbl = coordLabel(dlc.row, dlc.col);
+      dlBanner.classList.remove("hidden");
+      dlBanner.innerHTML = "";
+      const backBtn = document.createElement("button");
+      backBtn.type = "button";
+      backBtn.className = "qd-back-btn";
+      backBtn.textContent = "← Back to Battlefield";
+      backBtn.addEventListener("click", () => {
+        state.droneLockChoice = null;
+        closeCardModal();
+        state.droneLockActive = true;
+        refreshReachable();
+        syncUI();
+      });
+      const note = document.createElement("span");
+      note.textContent = `Multiple enemies occupy ${spaceLbl} — choose which target your Scout Drone locks onto!`;
+      dlBanner.appendChild(backBtn);
+      dlBanner.appendChild(note);
+
+      titleEl.textContent = `Scout Drone — Lock Target in ${spaceLbl}`;
+      subEl.textContent = "Select an enemy in this space to apply HUNT (incoming SHOTs become SMART & HOMING, and Hawk Knife can teleport directly onto them).";
+      grid.className = "deck-cards";
+
+      dlc.matches.forEach((tgt) => {
+        const isLocked = Boolean(drone && drone.lockedTargetId === tgt.id);
+        const isPh = isPhantasmObject(tgt);
+        const isDr = isScoutDroneObject(tgt);
+        const pillHtml = isPh
+          ? `<span class="card-tag-pill tag-phantasm">PHANTASM</span>`
+          : isDr
+            ? `<span class="card-tag-pill tag-drone">SCOUT DRONE</span>`
+            : `<span class="card-tag-pill tag-class-${getUnitClass(tgt).id}">${getUnitClass(tgt).name}</span>`;
+        const lockPill = isLocked ? `<span class="card-tag-pill tag-hunt">CURRENTLY LOCKED</span>` : "";
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "battle-card" + (isLocked ? " card-shot" : "");
+        btn.innerHTML = `
+          <div class="card-tags-row">${pillHtml}${lockPill}</div>
+          <span class="card-name">${tgt.name} (${spaceLbl})</span>
+          <span class="card-dmg-stat">${tgt.hp} / ${tgt.maxHp} HP</span>
+          <span class="card-desc">${isLocked ? "Already locked by your Scout Drone." : `Apply HUNT debuff to ${tgt.name} (${drone && drone.airborne ? "AIRBORNE" : "3px Low-Hover"} Lock).`}</span>
+          <span class="card-cta" style="color:#fda4af">▶ LOCK TARGET (HUNT)</span>
+        `;
+        btn.addEventListener("click", () => {
+          state.droneLockChoice = null;
+          applyDroneTargetLock(user, drone, tgt);
         });
         grid.appendChild(btn);
       });
@@ -13351,6 +13718,19 @@
             <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta" style="color:#a5f3fc">${canQuickStep ? "▶ MOVE FREE (RECALL)" : "No Open Space"}</span>
           `;
+        } else if (card.kind === "floor") {
+          const canPlace = getFloorPlacementTiles(user, card).length > 0;
+          const floorMeta = TILE_META[card.floorTile] || { label: "Floor Tile" };
+          btn.className = "battle-card card-utility";
+          btn.disabled = !canPlace;
+          btn.innerHTML = `
+            ${cardTagsHtml(card)}
+            <div class="card-tags-row">${countPill}</div>
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg-stat utility">${floorMeta.label.toUpperCase()} · 2px · PROTECTED 3R</span>
+            <span class="card-flavor">${card.flavor}</span>
+            <span class="card-cta" style="color:#99f6e4">${canPlace ? "▶ SELECT SPACE (RECALL)" : "No Non-Protected Space"}</span>
+          `;
         } else if (card.kind === "object" && card.objectKind === "scout_drone") {
           const hasDrone = Boolean(getUnitScoutDrone(user.id));
           const canPlace = !hasDrone && getScoutDronePlacementTiles(user).length > 0;
@@ -13538,6 +13918,19 @@
             <span class="card-dmg-stat dodge">0 MP STEP</span>
             <span class="card-flavor">${card.flavor}</span>
             <span class="card-cta" style="color:#a5f3fc">${canQuickStep ? "▶ MOVE FREE (QUICK DRAW)" : "No Open Space"}</span>
+          `;
+        } else if (card.kind === "floor") {
+          const canPlace = getFloorPlacementTiles(user, card).length > 0;
+          const floorMeta = TILE_META[card.floorTile] || { label: "Floor Tile" };
+          btn.className = "battle-card card-utility";
+          btn.disabled = !canPlace;
+          btn.innerHTML = `
+            ${cardTagsHtml(card)}
+            <div class="card-tags-row">${countPill}</div>
+            <span class="card-name">${card.name}</span>
+            <span class="card-dmg-stat utility">${floorMeta.label.toUpperCase()} · 2px · PROTECTED 3R</span>
+            <span class="card-flavor">${card.flavor}</span>
+            <span class="card-cta" style="color:#99f6e4">${canPlace ? "▶ SELECT SPACE (QUICK DRAW)" : "No Non-Protected Space"}</span>
           `;
         } else if (card.kind === "object" && card.objectKind === "scout_drone") {
           const hasDrone = Boolean(getUnitScoutDrone(user.id));
@@ -14628,7 +15021,13 @@
     net.lastRenderedClashId = 0;
     net.lastAppliedFxId = 0;
     net.lastAppliedShotId = 0;
+    net.lastAppliedDramaId = 0;
+    hideCraterDramaPopup();
     state.crumbleTimers.clear();
+    state.protectedTiles.clear();
+    state.floorPlaceActive = false;
+    state.floorPlaceCardId = null;
+    state.floorPlaceSrc = null;
     state.grid = state.baseGrid.map((row, r) => row.map((cell, c) => {
       if (cell === "cracked_crumbling") {
         state.crumbleTimers.set(tileKey(r, c), { row: r, col: c, roundsLeft: 2, target: "void", source: "cracked" });
@@ -14660,10 +15059,14 @@
     state.palmApproach = null;
     state.actionConfirm = null;
     state.attackTargetChoice = null;
+    state.droneLockChoice = null;
     state.attackTargetSelect = null;
     state.pushChoice = null;
     state.tileStonePlaceActive = false;
     state.tileStonePlaceSrc = null;
+    state.floorPlaceActive = false;
+    state.floorPlaceCardId = null;
+    state.floorPlaceSrc = null;
     state.dronePlaceActive = false;
     state.dronePlaceSrc = null;
     state.droneRepositionActive = false;
@@ -15102,6 +15505,9 @@
     const qsSet = new Set(qsNeighbors.map((n) => tileKey(n.row, n.col)));
     const tsPlaceOpts = state.tileStonePlaceActive ? getTileStonePlacementTiles(state.units[state.activeSide]) : [];
     const tsPlaceSet = new Set(tsPlaceOpts.map((n) => tileKey(n.row, n.col)));
+    const floorCard3D = state.floorPlaceActive ? BATTLE_CARDS[state.floorPlaceCardId] : null;
+    const floorPlaceOpts = (state.floorPlaceActive && floorCard3D) ? getFloorPlacementTiles(state.units[state.activeSide], floorCard3D) : [];
+    const floorPlaceSet = new Set(floorPlaceOpts.map((n) => tileKey(n.row, n.col)));
     const dronePlaceOpts = state.dronePlaceActive ? getScoutDronePlacementTiles(state.units[state.activeSide]) : [];
     const dronePlaceSet = new Set(dronePlaceOpts.map((n) => tileKey(n.row, n.col)));
     const activeDrone = (state.droneRepositionActive || state.droneLockActive) ? getUnitScoutDrone(state.activeSide) : null;
@@ -15199,6 +15605,11 @@
 
         // Per-tile highlights mapped onto the tile's top plane
         const hPts = octVerts3D(it.wx, it.wy, 22.0, 11.0).map(([x, y]) => proj.project(x, y, zTop + 0.2));
+        const protEntry = state.protectedTiles && state.protectedTiles.get(k);
+        if (protEntry) {
+          const pCols = getPaletteProtectedColors(protEntry.palKey);
+          fillPoly3D(hPts, pCols.fill, pCols.stroke, 2.0);
+        }
         const crEntry = state.crumbleTimers.get(k);
         if (crEntry) {
           fillPoly3D(hPts, null, crEntry.roundsLeft === 1 ? `rgba(255, 78, 92, ${cPulse.toFixed(2)})` : `rgba(255, 196, 64, ${cPulse.toFixed(2)})`, 1.6);
@@ -15229,6 +15640,10 @@
           const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
           const isMetal = tType === "metal";
           fillPoly3D(hPts, isHov ? "rgba(251, 191, 36, 0.46)" : isMetal ? "rgba(251, 191, 36, 0.28)" : "rgba(203, 213, 225, 0.26)", isHov ? "#fef3c7" : isMetal ? "#fbbf24" : "#e2e8f0", isHov ? 2.2 : 1.6);
+        } else if (state.floorPlaceActive && floorPlaceSet.has(k)) {
+          const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
+          const fPulse = 0.65 + 0.35 * Math.sin(state.tick * 0.22);
+          fillPoly3D(hPts, isHov ? "rgba(45, 212, 191, 0.50)" : `rgba(20, 184, 166, ${(0.24 * fPulse).toFixed(2)})`, isHov ? "#ccfbf1" : "#2dd4bf", isHov ? 2.4 : 1.7);
         } else if ((state.dronePlaceActive && dronePlaceSet.has(k)) || (state.droneRepositionActive && droneRepoSet.has(k))) {
           const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
           const dPulse = 0.65 + 0.35 * Math.sin(state.tick * 0.22);
@@ -15275,7 +15690,7 @@
           const mPulse = 0.65 + 0.35 * Math.sin(state.tick * 0.2);
           const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
           fillPoly3D(hPts, isHov ? "rgba(120, 195, 255, 0.42)" : `rgba(110, 175, 255, ${(0.24 * mPulse).toFixed(2)})`, isHov ? "#ffffff" : "#78c8ff", isHov ? 2.2 : 1.7);
-        } else if (!state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pendingAttack && !state.quickStepActive && !state.tileStonePlaceActive && !state.dronePlaceActive && !state.droneRepositionActive && !state.droneLockActive && !state.attackTargetSelect && !state.magnetChoice && !state.pushChoice) {
+        } else if (!state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pendingAttack && !state.quickStepActive && !state.tileStonePlaceActive && !state.floorPlaceActive && !state.dronePlaceActive && !state.droneRepositionActive && !state.droneLockActive && !state.attackTargetSelect && !state.magnetChoice && !state.pushChoice) {
           const actPal3D = getActivePaletteKey();
           if (state.showReachable && tutShowWalkable() && state.reachable.has(k)) {
             fillPoly3D(hPts, getPaletteAccentRgba(actPal3D, 0.18), getPaletteStrokeRgba(actPal3D, 0.78), 1.3);
@@ -16620,6 +17035,21 @@
       }
     }
 
+    // Protected floor highlights (darker version of owner player's color so not confused with walkable spaces)
+    if (state.protectedTiles && state.protectedTiles.size > 0) {
+      state.protectedTiles.forEach((entry) => {
+        const cx = ORIGIN_X + entry.col * CELL + CELL / 2;
+        const cy = ORIGIN_Y + entry.row * CELL + CELL / 2;
+        const pCols = getPaletteProtectedColors(entry.palKey);
+        drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.8, OCT_CUT - 0.4);
+        ctx.fillStyle = pCols.fill;
+        ctx.fill();
+        ctx.lineWidth = 2.0;
+        ctx.strokeStyle = pCols.stroke;
+        ctx.stroke();
+      });
+    }
+
     // Crumbling Cracked / Thin Ice countdown badges
     if (state.crumbleTimers.size > 0) {
       const cPulse = 0.55 + 0.45 * Math.sin(state.tick * 0.22);
@@ -16760,6 +17190,21 @@
         ctx.fill();
         ctx.lineWidth = isHov ? 2.6 : 1.9;
         ctx.strokeStyle = isHov ? "#fef3c7" : isMetal ? "#fbbf24" : "#cbd5e1";
+        ctx.stroke();
+      });
+    } else if (state.floorPlaceActive) {
+      const au = state.units[state.activeSide];
+      const fCard = BATTLE_CARDS[state.floorPlaceCardId];
+      const pulse = 0.65 + 0.35 * Math.sin(state.tick * 0.22);
+      getFloorPlacementTiles(au, fCard).forEach((t) => {
+        const cx = ORIGIN_X + t.col * CELL + CELL / 2;
+        const cy = ORIGIN_Y + t.row * CELL + CELL / 2;
+        const isHov = state.hoveredTile && state.hoveredTile.row === t.row && state.hoveredTile.col === t.col;
+        drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.6, OCT_CUT - 0.4);
+        ctx.fillStyle = isHov ? "rgba(45, 212, 191, 0.48)" : `rgba(20, 184, 166, ${(0.22 * pulse).toFixed(2)})`;
+        ctx.fill();
+        ctx.lineWidth = isHov ? 2.6 : 1.9;
+        ctx.strokeStyle = isHov ? "#ccfbf1" : "#2dd4bf";
         ctx.stroke();
       });
     } else if (state.droneLockActive) {
@@ -17021,7 +17466,7 @@
 
     // Hover / pending-move path preview (normal gameplay mode only)
     const previewTile2D = state.touchPendingMove || state.hoveredTile;
-    if (tutCanInspectBoard() && !state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pushChoice && !state.attackTargetSelect && !state.quickStepActive && !state.tileStonePlaceActive && !state.dronePlaceActive && !state.droneRepositionActive && !state.droneLockActive && previewTile2D) {
+    if (tutCanInspectBoard() && !state.busy && !state.winnerId && !isAnyModalOpen() && !isAdminBoardMode() && !state.pushChoice && !state.attackTargetSelect && !state.quickStepActive && !state.tileStonePlaceActive && !state.floorPlaceActive && !state.dronePlaceActive && !state.droneRepositionActive && !state.droneLockActive && previewTile2D) {
       const hKey = tileKey(previewTile2D.row, previewTile2D.col);
       const entry = tutCanMove() ? state.reachable.get(hKey) : null;
       const cx = ORIGIN_X + previewTile2D.col * CELL + CELL / 2;
@@ -17962,7 +18407,8 @@
       const showSkipPush = !showBackPalmCover && Boolean(state.pushChoice && !state.pushChoice.forced && isLocalPlayerSide(state.pushChoice.pusherId));
       const showCancelTarget = !showBackPalmCover && !showSkipPush && Boolean(state.attackTargetSelect);
       const showCancelDrone = !showBackPalmCover && !showSkipPush && !showCancelTarget && Boolean(state.dronePlaceActive || state.droneRepositionActive || state.droneLockActive);
-      skipPushBtn.classList.toggle("hidden", !(showBackPalmCover || showSkipPush || showCancelTarget || showCancelDrone));
+      const showCancelFloor = !showBackPalmCover && !showSkipPush && !showCancelTarget && !showCancelDrone && Boolean(state.floorPlaceActive);
+      skipPushBtn.classList.toggle("hidden", !(showBackPalmCover || showSkipPush || showCancelTarget || showCancelDrone || showCancelFloor));
       if (showBackPalmCover) {
         skipPushBtn.textContent = "← Back to Reactions";
       } else if (showSkipPush) {
@@ -17975,6 +18421,8 @@
         skipPushBtn.textContent = "Cancel Target";
       } else if (showCancelDrone) {
         skipPushBtn.textContent = state.dronePlaceActive ? "Cancel Deploy" : state.droneLockActive ? "Cancel Lock" : "Cancel Move";
+      } else if (showCancelFloor) {
+        skipPushBtn.textContent = "Cancel Floor";
       }
     }
 
@@ -18063,6 +18511,10 @@
     } else if (state.tileStonePlaceActive) {
       const onMetalNote = isOnTileType(activeUnit, "metal") ? " (+100 HP Reinforced bonus active!)" : " (Placing on a Reinforced Tile grants +100 HP!)";
       hint.innerHTML = `<strong>Place Tile Stone:</strong> Click any highlighted adjacent space to drop cover${onMetalNote} — or click elsewhere to cancel.`;
+    } else if (state.floorPlaceActive) {
+      const fc = BATTLE_CARDS[state.floorPlaceCardId];
+      const fm = fc && TILE_META[fc.floorTile];
+      hint.innerHTML = `<strong>${fc ? fc.name : "Floor Card"} (2px · Protected 3R):</strong> Click any highlighted space to transform it into a <strong>${fm ? fm.label : "new tile"}</strong> (immune to other FLOOR cards for 3 rounds) — or click elsewhere / <strong>Cancel Floor</strong>.`;
     } else if (state.dronePlaceActive) {
       hint.innerHTML = `<strong>Deploy Scout Drone (120 HP · Low Hover):</strong> Click any highlighted adjacent space to deploy behind cover — or click elsewhere / <strong>Cancel Deploy</strong>.`;
     } else if (state.droneLockActive) {
@@ -18566,6 +19018,11 @@
     const charsHere = unitsAt(row, col);
 
     const sections = [];
+    const protEntry = state.protectedTiles && state.protectedTiles.get(k);
+    if (protEntry) {
+      const protOwner = (state.units[protEntry.ownerId] && state.units[protEntry.ownerId].name) || (protEntry.ownerId === "p1" ? "Player 1" : "Player 2");
+      sections.push(`<div class="msp-badges msp-reveal"><span class="msp-badge protected">PROTECTED (${protOwner} · ${protEntry.roundsLeft} round${protEntry.roundsLeft === 1 ? "" : "s"} left — Immune to FLOOR cards)</span></div>`);
+    }
     if (crEntry) {
       sections.push(`<div class="msp-badges msp-reveal"><span class="msp-badge ${crEntry.roundsLeft === 1 ? "danger" : "warn"}">CRUMBLING: Collapses in ${crEntry.roundsLeft} round${crEntry.roundsLeft === 1 ? "" : "s"}</span></div>`);
     }
@@ -18611,6 +19068,7 @@
         if (lockedEntity && lockedEntity.hunted && lockedEntity.huntedSource === "drone") {
           dBadges.push(`<span class="msp-badge danger">LOCKED ON: ${lockedEntity.name} (HUNT)</span>`);
         }
+        dBadges.push(`<span class="msp-badge">DRONE LINK: Owner SHOTs gain DETECT tag</span>`);
         sections.push(`
           <div class="msp-card ${obj.ownerId || "p1"} msp-reveal">
             <div class="msp-card-top">
@@ -19053,6 +19511,18 @@
       }
       return;
     }
+    if (state.floorPlaceActive) {
+      state.touchPendingMove = null;
+      if (hit) executeFloorPlace(hit.row, hit.col);
+      else {
+        state.floorPlaceActive = false;
+        state.floorPlaceCardId = null;
+        state.floorPlaceSrc = null;
+        refreshReachable();
+        syncUI();
+      }
+      return;
+    }
     if (state.dronePlaceActive) {
       state.touchPendingMove = null;
       if (hit) executeScoutDronePlace(hit.row, hit.col);
@@ -19248,6 +19718,14 @@
       syncUI();
       return;
     }
+    if (state.floorPlaceActive) {
+      state.floorPlaceActive = false;
+      state.floorPlaceCardId = null;
+      state.floorPlaceSrc = null;
+      refreshReachable();
+      syncUI();
+      return;
+    }
     skipSolarPalmPush();
   });
 
@@ -19342,6 +19820,7 @@
       else if (state.modalMode === "action_confirm") { state.actionConfirm = null; state.modalMode = "hand"; renderCardModal(); }
       else if (isCardModalOpen()) { if (tutCanCloseCardModal()) closeCardModal(); }
       else if (state.tileStonePlaceActive) { state.tileStonePlaceActive = false; state.tileStonePlaceSrc = null; refreshReachable(); syncUI(); }
+      else if (state.floorPlaceActive) { state.floorPlaceActive = false; state.floorPlaceCardId = null; state.floorPlaceSrc = null; refreshReachable(); syncUI(); }
       else if (state.dronePlaceActive || state.droneRepositionActive || state.droneLockActive) { state.dronePlaceActive = false; state.dronePlaceSrc = null; state.droneRepositionActive = false; state.droneLockActive = false; refreshReachable(); syncUI(); }
       else if (state.objectPusherOpen && state.objectPusherTarget) { state.objectPusherTarget = null; state.objectPusherChoices = null; syncUI(); }
       else if (isAdminBoardMode()) { exitAdminBoardModes(); refreshReachable(); syncUI(); }
@@ -19524,6 +20003,8 @@
       restartRequester: net.restartRequester || null,
       restartSeq: net.restartSeq || 0,
       crumbleTimers: Array.from(state.crumbleTimers.values()).map((c) => ({ ...c })),
+      protectedTiles: Array.from(state.protectedTiles.values()).map((p) => ({ ...p })),
+      craterDrama: state.craterDrama ? { _id: state.craterDrama._id, text: state.craterDrama.text } : null,
       objects: state.objects.map((o) => ({ ...o })),
       magnetChoice: state.magnetChoice
         ? { unitId: state.magnetChoice.unitId, options: state.magnetChoice.options.map((m) => ({ row: m.row, col: m.col })) }
@@ -19640,6 +20121,10 @@
     (snap.crumbleTimers || []).forEach((c) => {
       state.crumbleTimers.set(tileKey(c.row, c.col), { ...c });
     });
+    state.protectedTiles.clear();
+    (snap.protectedTiles || []).forEach((p) => {
+      state.protectedTiles.set(tileKey(p.row, p.col), { ...p });
+    });
     state.objects = Array.isArray(snap.objects) ? snap.objects.map((o) => ({ ...o })) : [];
 
     ["p1", "p2"].forEach((uid) => {
@@ -19699,6 +20184,11 @@
         framesLeft: snap.hitFx.maxFrames,
         maxFrames: snap.hitFx.maxFrames
       };
+    }
+
+    if (snap.craterDrama && snap.craterDrama._id && snap.craterDrama._id !== net.lastAppliedDramaId) {
+      net.lastAppliedDramaId = snap.craterDrama._id;
+      showCraterDramaPopup(snap.craterDrama.text, null, { fromOnline: true });
     }
 
     state.log = Array.isArray(snap.log) ? [...snap.log] : [];
@@ -20033,6 +20523,11 @@
         state.tileStonePlaceActive = true;
         state.tileStonePlaceSrc = p.src || null;
         executeTileStonePlace(p.row, p.col);
+      } else if (action === "PLACE_FLOOR") {
+        state.floorPlaceActive = true;
+        state.floorPlaceCardId = p.cardId;
+        state.floorPlaceSrc = p.src || null;
+        executeFloorPlace(p.row, p.col);
       } else if (action === "PLACE_SCOUT_DRONE") {
         state.dronePlaceActive = true;
         state.dronePlaceSrc = p.src || null;
@@ -20040,6 +20535,13 @@
       } else if (action === "DRONE_REPOSITION") {
         state.droneRepositionActive = true;
         executeDroneReposition(p.row, p.col);
+      } else if (action === "DRONE_LOCK_TARGET") {
+        const au = state.units[state.activeSide];
+        const dr = getUnitScoutDrone(au && au.id);
+        const tgt = getDroneLockCandidates(au, dr).find((c) => c.id === p.targetId);
+        if (au && dr && tgt && !isCommandUsed(au, "drone_lock")) {
+          applyDroneTargetLock(au, dr, tgt);
+        }
       } else if (action === "CARD_RETURN") {
         state.retrievalSource = p.source || null;
         state.returnSelectedIndices = Array.isArray(p.indices) ? [...p.indices] : [];
@@ -21573,6 +22075,8 @@
     ];
     state.grid = state.baseGrid.map((r) => [...r]);
     state.crumbleTimers.clear();
+    state.protectedTiles.clear();
+    hideCraterDramaPopup();
     state.baseObjects = [];
     state.objects = [
       {

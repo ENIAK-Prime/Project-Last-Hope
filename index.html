@@ -4,12 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Project Last Hope — 5×5 Battle Prototype</title>
-  <link rel="stylesheet" href="styles.css?v=123" />
+  <link rel="stylesheet" href="styles.css?v=126" />
 </head>
 <body>
   <div class="viewport-wrap">
-    <!-- Unified widescreen game screen (shifts green <-> red by active player) -->
-    <div class="game-screen theme-p1" id="game-screen">
+    <!-- Unified widescreen game screen (shifts dynamically by active player palette; default P1=Green, P2=Red) -->
+    <div class="game-screen theme-green" id="game-screen">
       <!-- Matrix code backdrop spanning the entire game screen -->
       <canvas id="matrix-bg" aria-hidden="true"></canvas>
 
@@ -513,10 +513,13 @@
 
       <!-- Tutorial Spotlight Green Scanner Line Overlay -->
       <svg id="tut-guide-svg" class="mobile-inspect-svg tut-guide-svg" aria-hidden="true"></svg>
+
+      <!-- Dramatic Center-Screen Crater Failure Typewriter Popup ("... not a scratch!" / "... it got lost!?") -->
+      <div id="crater-drama-popup" class="crater-drama-popup" role="status" aria-live="polite" aria-hidden="true"></div>
     </div>
   </div>
 
   <script async src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-  <script src="battlefield.js?v=123"></script>
+  <script src="battlefield.js?v=126"></script>
 </body>
 </html>
