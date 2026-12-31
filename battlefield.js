@@ -437,15 +437,18 @@
       cardClass: "breach",
       kind: "melee",
       lungeHalf: 0,
-      teleportAnywhere: true, // Teleports into target's space anywhere on the battlefield (0 MP cost) + optional return on hit!
-      reactionKind: null,
+      teleportAnywhere: true, // Teleports into target's space anywhere on the battlefield with clear LOS (0 MP cost) + optional return on hit!
+      requiresLos: true,      // Must have Line of Sight to the target to teleport-strike (both offensively & as a DODGE reaction!)
+      reactionKind: "DODGE",
+      counterStyle: "RAPID",  // Offensive melee style is RAPID (GUARD counters like Solar Edge / Hawk Knife get +2!)
+      dodgeStrike: true,      // DODGE reaction (MBL): evades & teleports to attacker to deal full PHASING DMG (no return vs SHOT; fails vs AOE / Pushed Tile Stone / No LOS!)
       phasing: true,          // Ignores defense barriers; BLOCK shows PRB=??? (always succeeds for defender effect, still takes full HP DMG)
       statKey: "mbl",
       statLabel: "MBL",
       baseDmg: 25,
       perStat: 25,
       minDmg: 75,
-      flavor: "A large and ominous tech-scythe with neon trim etched all over it. A ruthless murderer's weapon."
+      flavor: "An ominous tech-scythe etched with neon grooves. It can teleport-strike to any target you can see!"
     },
     demon_time: {
       id: "demon_time",
@@ -1079,15 +1082,18 @@
       prbMode = "auto_fail";
       prbReason = (huntedShot && !atkCard.homing) ? "HUNTED" : "HOMING";
     } else if (effKind === "DODGE" && (atkCard.aoe || isStoneSlam)) {
-      // AOE attacks (including pushed Tile Stone slams!) can ONLY be dodged by moving OUT of the affected space(s) — in-space dodges like Demon Time fail!
+      // AOE attacks (including pushed Tile Stone slams!) can ONLY be dodged by moving OUT of the affected space(s) — in-space dodges (Demon Time) and Shadow Scythe (teleports in place vs Tile Stone / into AOE center) fail!
       const neighbors = getCardinalNeighbors(defender.row, defender.col);
-      const canEscapeAoe = !defCard.stationaryDodge && (isStoneSlam
+      const canEscapeAoe = !defCard.stationaryDodge && !defCard.dodgeStrike && (isStoneSlam
         ? neighbors.length > 0
         : neighbors.some((n) => calcGridDistHalf(attacker.row, attacker.col, n.row, n.col) > (atkCard.aoeRangeHalf || 4)));
       if (!canEscapeAoe) {
         prbMode = "auto_fail";
         prbReason = "AOE";
       }
+    } else if (effKind === "DODGE" && defCard.requiresLos && !hasLineOfSight(defender.row, defender.col, attacker.row, attacker.col, isPhantasmObject(attacker) ? attacker.id : null)) {
+      prbMode = "auto_fail";
+      prbReason = "NO_LOS";
     } else if (effKind === "BLOCK" && !isStoneSlam && atkCard.phasing) {
       prbMode = "phasing_block";
       prbReason = "PHASING";
@@ -1223,6 +1229,9 @@
       if (card.hasBarrier && copyKind !== "melee_only") pills.push(`<span class="card-tag-pill tag-barrier">BARRIER</span>`);
       if (card.reactionKind === "COUNTER" && card.counterStyle) {
         pills.push(`<span class="card-tag-pill style-${card.counterStyle.toLowerCase()}">COUNTER (${card.counterStyle})</span>`);
+      } else {
+        if (card.counterStyle) pills.push(`<span class="card-tag-pill style-${card.counterStyle.toLowerCase()}">${card.counterStyle}</span>`);
+        if (card.reactionKind === "DODGE") pills.push(`<span class="card-tag-pill tag-dodge">DODGE</span>`);
       }
       return `<div class="card-tags-row">${pills.join("")}</div>`;
     }
@@ -1778,7 +1787,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v131";
+  const BUILD_VERSION = "v134";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
   const TUTORIAL_VISITED_KEY = "plh_tutorial_visited_v1";
   const SANDBOX_TOUR_SEEN_KEY = "plh_sandbox_tour_seen_v1";
@@ -2935,6 +2944,9 @@
     }
     if (card.teleportAnywhere || (card.teleportOnHunted && isTargetHunted(target))) {
       const distHalf = calcGridDistHalf(attacker.row, attacker.col, target.row, target.col);
+      if (card.requiresLos && !hasLineOfSight(attacker.row, attacker.col, target.row, target.col)) {
+        return { canHit: false, isLunge: false, isTeleport: true, losBlocked: true, costHalf: distHalf, path: null };
+      }
       return { canHit: true, isLunge: false, isTeleport: true, costHalf: distHalf, path: null };
     }
     if (card.teleportByMp) {
@@ -2963,6 +2975,9 @@
     }
     if ((isDrone || isPhantasm) && (card.teleportAnywhere || (card.teleportOnHunted && isTargetHunted(obj)))) {
       const distHalf = calcGridDistHalf(attacker.row, attacker.col, obj.row, obj.col);
+      if (card.requiresLos && !hasLineOfSight(attacker.row, attacker.col, obj.row, obj.col, obj.id)) {
+        return { canHit: false, isLunge: false, isTeleport: distHalf > 0, losBlocked: true, costHalf: distHalf, path: null };
+      }
       return { canHit: true, isLunge: false, isTeleport: distHalf > 0, costHalf: distHalf, path: null, standRow: obj.row, standCol: obj.col };
     }
     const intangible = isObjectIntangible(obj) || isDrone || isPhantasm;
@@ -8624,7 +8639,7 @@
       }
     }
     const canPullEnemy = Boolean(card.canPull && !isEntityRooted(target) && strike.canHit && strike.isLunge && losClear);
-    return { canHit: strike.canHit, asShot: false, strike, losBlocked: false, canPullEnemy, pullOnly: false };
+    return { canHit: strike.canHit, asShot: false, strike, losBlocked: Boolean(strike.losBlocked), canPullEnemy, pullOnly: false };
   }
 
   function launchObjectAttackCard(cardId, src, objId, objMode = "attack") {
@@ -8726,7 +8741,8 @@
           const defStatVal = effectiveStat(obj, "tac");
           const matBonus = (!obj.airborne && tileAt(obj.row, obj.col) === "training_mat") ? 2 : 0;
           if (asShot) {
-            const calcBonus = phSpec.calcDeflectBonus || 2;
+            // HEAVY shots (e.g. Vulcan Shell) bypass Black Racer's +2 shot-deflect Calculation bonus AND still apply the -2 HEAVY penalty!
+            const calcBonus = card.heavyShot ? 0 : (phSpec.calcDeflectBonus || 2);
             const heavyPen = card.heavyShot ? -2 : 0;
             const rangePen = getShotRangePenalty(card, activeUnit, obj, true);
             const res = roll1d8Prb((defStatVal - atkStatVal) + calcBonus + heavyPen + matBonus + rangePen.defBonus);
@@ -10572,11 +10588,16 @@
           cardExtraCls += " card-dodge";
           const fogNote = !calc.prbMode && calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
           const rngNote = !calc.prbMode && calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
+          const strikeDmg = defCard.dodgeStrike ? calcCardDamage(defCard, defender, false) : 0;
           const dodgeDesc = defCard.stationaryDodge
             ? `MBL · Stationary DODGE (grants Demon Time until next turn on success!)`
-            : `MBL · Evade &amp; move 1 cardinal`;
+            : defCard.dodgeStrike
+              ? (isShot
+                  ? `MBL · Dodge, teleport to attacker &amp; deal <strong>${strikeDmg} PHASING DMG</strong> (no return)`
+                  : `MBL · Dodge &amp; strike attacker for <strong>${strikeDmg} PHASING DMG</strong>`)
+              : `MBL · Evade &amp; move 1 cardinal`;
           detailLine = `${prbRuleText(calc.prb, calc)}<br/>${dodgeDesc}${fogNote}${rngNote}`;
-          ctaText = cmdUsed ? cmdCtaUsed : `▶ DODGE (${spendLbl})`;
+          ctaText = cmdUsed ? cmdCtaUsed : (defCard.dodgeStrike ? `▶ DODGE STRIKE (${spendLbl})` : `▶ DODGE (${spendLbl})`);
         } else if (effReactKind === "BLOCK") {
           if (defCard.id === "tile_stone") {
             cardExtraCls += " card-object";
@@ -11053,11 +11074,16 @@
           cardExtraCls = " card-dodge";
           const fogNote = !calc.prbMode && calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
           const rngNote = !calc.prbMode && calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
+          const strikeDmg = defCard.dodgeStrike ? calcCardDamage(defCard, defender, false) : 0;
           const dodgeDesc = defCard.stationaryDodge
             ? `MBL · Stationary DODGE (grants Demon Time until next turn on success!)`
-            : `MBL · Evade &amp; move 1 cardinal`;
+            : defCard.dodgeStrike
+              ? (isShot
+                  ? `MBL · Dodge, teleport to attacker &amp; deal <strong>${strikeDmg} PHASING DMG</strong> (no return)`
+                  : `MBL · Dodge &amp; strike attacker for <strong>${strikeDmg} PHASING DMG</strong>`)
+              : `MBL · Evade &amp; move 1 cardinal`;
           detailLine = `${prbRuleText(calc.prb, calc)}<br/>${dodgeDesc}${fogNote}${rngNote}`;
-          ctaText = "▶ DODGE (QUICK DRAW)";
+          ctaText = defCard.dodgeStrike ? "▶ DODGE STRIKE (QUICK DRAW)" : "▶ DODGE (QUICK DRAW)";
         } else if (effReactKind === "BLOCK") {
           if (defCard.id === "tile_stone") {
             cardExtraCls = " card-object";
@@ -11317,11 +11343,16 @@
           cardExtraCls = " card-dodge";
           const fogNote = !calc.prbMode && calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
           const rngNote = !calc.prbMode && calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
+          const strikeDmg = defCard.dodgeStrike ? calcCardDamage(defCard, defender, false) : 0;
           const dodgeDesc = defCard.stationaryDodge
             ? `MBL · Stationary DODGE (grants Demon Time until next turn on success!)`
-            : `MBL · Evade &amp; move 1 cardinal`;
+            : defCard.dodgeStrike
+              ? (isShot
+                  ? `MBL · Dodge, teleport to attacker &amp; deal <strong>${strikeDmg} PHASING DMG</strong> (no return)`
+                  : `MBL · Dodge &amp; strike attacker for <strong>${strikeDmg} PHASING DMG</strong>`)
+              : `MBL · Evade &amp; move 1 cardinal`;
           detailLine = `${prbRuleText(calc.prb, calc)}<br/>${dodgeDesc}${fogNote}${rngNote}`;
-          ctaText = "▶ DODGE (RECALL)";
+          ctaText = defCard.dodgeStrike ? "▶ DODGE STRIKE (RECALL)" : "▶ DODGE (RECALL)";
         } else if (effReactKind === "BLOCK") {
           if (defCard.id === "tile_stone") {
             cardExtraCls = " card-object";
@@ -11984,6 +12015,35 @@
             : `Demon Time (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) DODGED! ${defender.name} evaded cleanly in place!`
         );
         state.hitFx = { row: defender.row, col: defender.col, text: justUnlocked ? "DEMON TIME!" : "DODGED!", fxType: "abyss", framesLeft: 46, maxFrames: 46 };
+      } else if (defCard.dodgeStrike) {
+        const moved = defender.row !== attacker.row || defender.col !== attacker.col;
+        const fromLbl = coordLabel(defender.row, defender.col);
+        const toLbl = coordLabel(attacker.row, attacker.col);
+        if (moved) {
+          breakTempBlockIfAny(defender, "teleported with Shadow Scythe");
+          cancelSiegeModeOnMove(defender, "teleported with Shadow Scythe");
+          defender.row = attacker.row;
+          defender.col = attacker.col;
+          defender.lastMoveDir = null;
+          syncDroneHuntLocks();
+          state.inspectedTile = { row: defender.row, col: defender.col };
+          if (isOnTileType(defender, "lava")) {
+            applyLavaDamage(defender, "teleported onto");
+          }
+          triggerCrumbleAt(defender.row, defender.col);
+          refreshReachable();
+          pushLog(`Shadow Scythe DODGE STRIKE (${formatPrb(calc.prb, calc)}, d8: ${rollSummary})! ${defender.name} evaded ${atkCard.name} and teleported ${fromLbl} → ${toLbl} (no return)!`);
+        } else {
+          pushLog(`Shadow Scythe DODGE STRIKE (${formatPrb(calc.prb, calc)}, d8: ${rollSummary})! ${defender.name} slipped past ${atkCard.name}!`);
+        }
+        if (defender.hp > 0 && !state.winnerId) {
+          applyDamageHit(defender, attacker, defCard, "counter", false, { skipPush: true, verbOverride: "dodge-struck with" });
+        } else {
+          if (resumePveAiQueueIfPending()) return;
+          refreshReachable();
+          syncUI();
+        }
+        return;
       } else {
         pushLog(`Quick Step (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) DODGED!`);
         state.hitFx = { row: defender.row, col: defender.col, text: "DODGED!", fxType: "dodge", framesLeft: 44, maxFrames: 44 };
@@ -12160,8 +12220,12 @@
               : calc.prbReason === "HOMING"
                 ? `Rolled ${r.val} — HOMING attacks cannot be dodged! Dodge fails!`
                 : calc.prbReason === "AOE"
-                  ? `Rolled ${r.val} — AOE requires moving out of the affected space! In-space dodge fails!`
-                  : `Rolled ${r.val} — Not safe. ${effReactKind} fails!`;
+                  ? (defCard.dodgeStrike && pa.isStoneSlam
+                      ? `Rolled ${r.val} — Tile Stone flagged as attacker — ${defCard.name} teleports in place! Dodge fails!`
+                      : `Rolled ${r.val} — AOE requires moving out of the affected space! In-space dodge fails!`)
+                  : calc.prbReason === "NO_LOS"
+                    ? `Rolled ${r.val} — Couldn't see the target! Couldn't teleport-dodge!`
+                    : `Rolled ${r.val} — Not safe. ${effReactKind} fails!`;
           showClashOutcome();
         }
       }
@@ -12177,7 +12241,7 @@
       const atkSourceName = pa.isStoneSlam ? "Pushed Tile Stone" : atkCard.name;
       actEl.innerHTML = "";
 
-      if (succeeded && effReactKind === "DODGE" && !defCard.stationaryDodge) {
+      if (succeeded && effReactKind === "DODGE" && !defCard.stationaryDodge && !defCard.dodgeStrike) {
         const rawNeighbors = getCardinalNeighbors(defender.row, defender.col);
         const neighbors = atkCard.aoe
           ? rawNeighbors.filter((n) => calcGridDistHalf(attacker.row, attacker.col, n.row, n.col) > (atkCard.aoeRangeHalf || 4))
@@ -12309,11 +12373,19 @@
         }
       } else if (succeeded && effReactKind === "DODGE") {
         outEl.className = "clash-outcome success";
-        outEl.textContent = defCard.stationaryDodge
-          ? (!defender.demonTime
-              ? `DEMON TIME DODGE SUCCESS! ${defender.name} evades in place & unlocks DEMON TIME until start of next turn!`
-              : `DEMON TIME DODGE SUCCESS! ${defender.name} avoids all damage in place!`)
-          : `DODGE SUCCESS! ${defender.name} avoids all damage!`;
+        if (defCard.dodgeStrike) {
+          const strikeDmg = calcCardDamage(defCard, defender, false);
+          const willTeleport = defender.row !== attacker.row || defender.col !== attacker.col;
+          outEl.textContent = willTeleport
+            ? `DODGE STRIKE SUCCESS! ${defender.name} evades ${atkSourceName}, teleports to ${coordLabel(attacker.row, attacker.col)}, and slices ${attacker.name} with ${defCard.name} for ${strikeDmg} PHASING DMG (no teleport back)!`
+            : `DODGE STRIKE SUCCESS! ${defender.name} slips past ${atkSourceName} and slices ${attacker.name} with ${defCard.name} for ${strikeDmg} PHASING DMG!`;
+        } else {
+          outEl.textContent = defCard.stationaryDodge
+            ? (!defender.demonTime
+                ? `DEMON TIME DODGE SUCCESS! ${defender.name} evades in place & unlocks DEMON TIME until start of next turn!`
+                : `DEMON TIME DODGE SUCCESS! ${defender.name} avoids all damage in place!`)
+            : `DODGE SUCCESS! ${defender.name} avoids all damage!`;
+        }
       } else if (!succeeded && effReactKind === "COUNTER" && defCard.counterStyle === "CRUSH") {
         const defDmg = calcCardDamage(defCard, defender, false);
         outEl.className = "clash-outcome failed";
@@ -12426,11 +12498,13 @@
 
     const verb = (opts && opts.reflectedName)
       ? `deflected ${opts.reflectedName} back with`
-      : fxType === "counter"
-        ? "countered with"
-        : isShot
-          ? "shot with"
-          : "hit with";
+      : (opts && opts.verbOverride)
+        ? opts.verbOverride
+        : fxType === "counter"
+          ? "countered with"
+          : isShot
+            ? "shot with"
+            : "hit with";
     if (phasedThrough) {
       pushLog(`${dealer.name} ${verb} ${card.name} (PHASING) — bypassed ${victim.name}'s ${effBuff} DEF barrier for ${finalDmg} direct HP DMG! (${victim.hp}/${victim.maxHp} HP)`);
     } else if (shatteredBarrier > 0) {
