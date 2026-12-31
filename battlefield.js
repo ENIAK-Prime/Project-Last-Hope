@@ -1778,7 +1778,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v126";
+  const BUILD_VERSION = "v127";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
   const TUTORIAL_VISITED_KEY = "plh_tutorial_visited_v1";
   const SANDBOX_TOUR_SEEN_KEY = "plh_sandbox_tour_seen_v1";
@@ -1894,40 +1894,59 @@
   }
 
   // Tutorial interaction lock helpers (single source of truth across HUD, modals & board)
+  function isBasicsTut() {
+    return Boolean(isTutorialMode() && state.tutorial && state.tutorial.id !== "battlefield");
+  }
+  function isBfTut() {
+    return Boolean(isTutorialMode() && state.tutorial && state.tutorial.id === "battlefield");
+  }
   function tutPart() {
     return (isTutorialMode() && state.tutorial) ? state.tutorial.part : 99;
   }
   function tutCanInspectBoard() {
     if (!isTutorialMode() || !state.tutorial) return true;
+    if (isBfTut()) {
+      // Battlefield tutorial allows Tile Inspection throughout (except during brief forced pauses / target selection!)
+      const p = state.tutorial.part;
+      return p !== 13 && p !== 13.5 && p !== 18.5;
+    }
     if (state.tutorial.wrongMovePopup || state.tutorial.waitingDeckAuto) return false;
     const p = state.tutorial.part;
     return (p >= 2 && p <= 16) || p >= 21;
   }
   function tutCanMove() {
     if (!isTutorialMode() || !state.tutorial) return true;
+    if (isBfTut()) return state.tutorial.part === 18;
     if (state.tutorial.wrongMovePopup || state.tutorial.waitingDeckAuto) return false;
     return state.tutorial.part === 4.5 || state.tutorial.part >= 21;
   }
   function tutShowWalkable() {
     if (!isTutorialMode() || !state.tutorial) return true;
+    if (isBfTut()) return state.tutorial.part === 18;
     const p = state.tutorial.part;
     return p === 4 || p === 4.5 || p >= 21;
   }
   function tutCanClickDeck() {
     if (!isTutorialMode() || !state.tutorial) return true;
+    if (isBfTut()) return state.tutorial.part === 19;
     return state.tutorial.part === 10 || state.tutorial.part >= 21;
   }
   function tutCanClickActions() {
     if (!isTutorialMode() || !state.tutorial) return true;
+    if (isBfTut()) return state.tutorial.part === 10;
     return state.tutorial.part >= 21;
   }
   function tutCanClickDiscard() {
     if (!isTutorialMode() || !state.tutorial) return true;
+    if (isBfTut()) return false;
     return state.tutorial.part >= 21;
   }
   function tutCanClickEndTurn() {
     if (!isTutorialMode() || !state.tutorial) return true;
     const p = state.tutorial.part;
+    if (isBfTut()) {
+      return p === 19 && state.units.p1 && state.units.p1.stagedDownloads.length > 0;
+    }
     if (p === 5) return true; // Trick step! Triggers Part 6 instead of ending turn
     if (p === 10) return state.units.p1 && state.units.p1.stagedDownloads.length > 0;
     return p >= 21;
@@ -1935,12 +1954,20 @@
   function tutCanCloseCardModal() {
     if (!isTutorialMode() || !state.tutorial) return true;
     const p = state.tutorial.part;
+    if (isBfTut()) {
+      if (p === 11 || p === 12) return false;
+      return true;
+    }
     if (p === 9 || p === 18) return false;
     return true;
   }
   function tutReactionLockMode() {
     if (!isTutorialMode() || !state.tutorial) return null;
     const p = state.tutorial.part;
+    if (isBfTut()) {
+      if (p === 20) return "only_solar_edge";
+      return null;
+    }
     if (p >= 13 && p <= 15) return "all";
     if (p === 16) return "only_brace";
     return null;
@@ -9173,6 +9200,7 @@
     state.inspectedTile = { row, col };
     refreshReachable();
     syncUI();
+    if (isBfTut()) onBfTutorialTileCratered(row, col);
   }
 
   function promptOrLaunchAttackCard(cardId, src) {
@@ -9223,6 +9251,10 @@
         closeCardModal();
         state.attackTargetSelect = { cardId, src, usedCopyKind, enemyInfo, objTargets, tiles, hasCrater: craterTiles.length > 0 };
         state.touchPendingMove = null;
+        if (isBfTut() && state.tutorial.part === 12) {
+          state.tutorial.part = 13;
+          renderTutorialBanner();
+        }
         hideCursorTooltip();
         refreshReachable();
         syncUI();
@@ -9259,6 +9291,7 @@
 
   function cancelAttackTargetSelect() {
     if (!state.attackTargetSelect) return;
+    if (isBfTut() && (state.tutorial.part === 13 || state.tutorial.part === 13.5)) return;
     state.attackTargetSelect = null;
     state.touchPendingMove = null;
     refreshReachable();
@@ -9269,6 +9302,7 @@
     const sel = state.attackTargetSelect;
     if (!sel) return;
     state.touchPendingMove = null;
+    if (isBfTut() && state.tutorial.part === 13.5) return;
     if (!hit) {
       cancelAttackTargetSelect();
       return;
@@ -9276,6 +9310,14 @@
     const entry = sel.tiles.get(tileKey(hit.row, hit.col));
     if (!entry) {
       cancelAttackTargetSelect();
+      return;
+    }
+    // Battlefield Tutorial Part 13: shooting the Training Dummy instead of an empty tile triggers the special teachable gag!
+    if (isBfTut() && state.tutorial.part === 13 && entry.enemy) {
+      state.tutorial.triedShootingDummy = true;
+      state.tutorial.part = 13.5;
+      renderTutorialBanner();
+      syncUI();
       return;
     }
     state.attackTargetSelect = null;
@@ -10740,6 +10782,27 @@
           try { takeBtn.scrollIntoView({ block: "nearest" }); } catch (_) {}
           renderTutorialPointerLines();
         }
+      } else if (tutLock === "only_solar_edge") {
+        let seBadge = null;
+        cards.forEach((b) => {
+          if (b.dataset.reactCardId === "solar_edge") {
+            b.disabled = false;
+            b.classList.add("tut-highlight");
+            const badge = b.querySelector(".prb-badge");
+            if (badge) {
+              badge.classList.add("tut-prb-highlight");
+              seBadge = badge;
+            }
+          } else {
+            b.disabled = true;
+            b.classList.add("tut-react-locked");
+          }
+        });
+        if (takeBtn) { takeBtn.disabled = true; takeBtn.classList.add("tut-react-locked"); }
+        if (seBadge) {
+          try { seBadge.scrollIntoView({ block: "nearest" }); } catch (_) {}
+        }
+        renderTutorialPointerLines();
       }
     }
   }
@@ -11315,8 +11378,11 @@
     const atkCard = BATTLE_CARDS[pa.atkCardId];
     const defCard = BATTLE_CARDS[defCardId];
     if (!defCard) return;
-    if (isTutorialMode() && state.tutorial && state.tutorial.part === 16 && pa.defenderId === "p1") {
+    if (isBasicsTut() && state.tutorial.part === 16 && pa.defenderId === "p1") {
       state.tutorial.part = 16.5;
+      renderTutorialBanner();
+    } else if (isBfTut() && state.tutorial.part === 20 && pa.defenderId === "p1") {
+      state.tutorial.part = 20.5;
       renderTutorialBanner();
     }
 
@@ -12396,6 +12462,16 @@
     state.touchPendingMove = null;
     state.touchEntityTooltipId = null;
     state.modalMode = mode;
+    if (mode === "hand" && isBfTut() && state.tutorial.part === 10) {
+      // Battlefield Tutorial Part 10 -> 11: auto-open Vulcan Shell's detail card so its CRATER tag is immediately spotlighted!
+      const vsIdx = viewerUnit.hand.findIndex((e) => handCardId(e) === "vulcan_buster");
+      if (vsIdx >= 0) {
+        state.actionConfirm = { kind: "hand", handIdx: vsIdx };
+        state.modalMode = "action_confirm";
+      }
+      state.tutorial.part = 11;
+      renderTutorialBanner();
+    }
     hideEntityTooltip();
     hideCursorTooltip();
     hideMobileSpacePopup(false);
@@ -13411,6 +13487,22 @@
         else playHandCard(ac.handIdx);
       });
 
+      if (isBfTut() && (state.tutorial.part === 11 || state.tutorial.part === 12)) {
+        // Battlefield Tutorial Parts 11 & 12: spotlight CRATER tag (Part 11) and unlock Use button (Part 12)
+        backTopBtn.disabled = true;
+        backTopBtn.style.opacity = "0.35";
+        cancelBtn.disabled = true;
+        cancelBtn.style.opacity = "0.35";
+        if (state.tutorial.part === 11) {
+          confirmBtn.disabled = true;
+          confirmBtn.style.opacity = "0.45";
+          const craterPill = panel.querySelector(".card-tag-pill.tag-crater");
+          if (craterPill) craterPill.classList.add("tut-prb-highlight");
+        } else if (state.tutorial.part === 12) {
+          confirmBtn.classList.add("tut-highlight");
+        }
+      }
+
       actionsRow.appendChild(cancelBtn);
       actionsRow.appendChild(confirmBtn);
       panel.appendChild(actionsRow);
@@ -13439,7 +13531,7 @@
       // --- TOP SECTION: Permanent Class Commands as compact Deck-style nametags ---
       const cmdGroup = document.createElement("div");
       cmdGroup.id = "tut-actions-cmd-group";
-      cmdGroup.className = "actions-group" + (isTutorialMode() && tutPart() === 18 ? " tut-section-highlight" : "");
+      cmdGroup.className = "actions-group" + (isBasicsTut() && tutPart() === 18 ? " tut-section-highlight" : "");
       const cmdHead = document.createElement("div");
       cmdHead.className = "actions-group-head commands-head";
       cmdHead.innerHTML = `<span>Commands · ${cls.name}</span><span class="actions-group-sub">Permanent · Locks next turn on use · Click to inspect &amp; confirm</span>`;
@@ -13484,7 +13576,7 @@
       // --- BOTTOM SECTION: Cards in Hand as compact Deck-style nametags ---
       const handGroup = document.createElement("div");
       handGroup.id = "tut-actions-hand-group";
-      handGroup.className = "actions-group" + (isTutorialMode() && tutPart() === 9 ? " tut-section-highlight" : "");
+      handGroup.className = "actions-group" + (isBasicsTut() && tutPart() === 9 ? " tut-section-highlight" : "");
       const handHead = document.createElement("div");
       handHead.className = "actions-group-head";
       handHead.innerHTML = `<span>Cards in Hand (${user.hand.length}/${HAND_MAX_SIZE})</span><span class="actions-group-sub">Click any card nametag to inspect &amp; confirm</span>`;
@@ -15706,9 +15798,26 @@
                 fillPoly3D(hPts, `rgba(74, 222, 128, ${(0.22 * bPulse).toFixed(2)})`, "#4ade80", 2.2);
               }
             }
-          } else if (isTutorialMode() && state.tutorial && (state.tutorial.part === 4 || state.tutorial.part === 4.5) && it.r === 3 && it.c === 2) {
+          } else if (isBasicsTut() && (state.tutorial.part === 4 || state.tutorial.part === 4.5) && it.r === 3 && it.c === 2) {
             const bPulse = 0.55 + 0.45 * Math.sin(state.tick * 0.18);
             fillPoly3D(hPts, `rgba(74, 222, 128, ${(0.26 * bPulse).toFixed(2)})`, "#4ade80", 2.4);
+          } else if (isBfTut()) {
+            const bfp = state.tutorial.part;
+            if (bfp === 7) {
+              // Nice yellow wave sweeping across the 5x5 battlefield!
+              const wavePos = ((state.tick * 0.14) % 10.5) - 1.25;
+              const dWave = Math.abs((it.r + it.c) - wavePos);
+              const wInt = Math.max(0, 1 - dWave / 2.2);
+              const alphaFill = (0.10 + 0.36 * wInt).toFixed(2);
+              const alphaStroke = (0.35 + 0.65 * wInt).toFixed(2);
+              fillPoly3D(hPts, `rgba(250, 204, 21, ${alphaFill})`, `rgba(254, 240, 138, ${alphaStroke})`, 1.4 + 1.4 * wInt);
+            } else {
+              const bfSpot = getBfTutorialSpotlightTile();
+              if (bfSpot && bfSpot.row === it.r && bfSpot.col === it.c) {
+                const bPulse = 0.55 + 0.45 * Math.sin(state.tick * 0.18);
+                fillPoly3D(hPts, `rgba(74, 222, 128, ${(0.28 * bPulse).toFixed(2)})`, "#4ade80", 2.5);
+              }
+            }
           }
           if (tutCanInspectBoard() && state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c) {
             if (tutCanMove() && state.reachable.has(k)) {
@@ -17451,7 +17560,7 @@
             ctx.stroke();
           }
         });
-      } else if (isTutorialMode() && state.tutorial && (state.tutorial.part === 4 || state.tutorial.part === 4.5)) {
+      } else if (isBasicsTut() && (state.tutorial.part === 4 || state.tutorial.part === 4.5)) {
         const cx = ORIGIN_X + 2 * CELL + CELL / 2;
         const cy = ORIGIN_Y + 3 * CELL + CELL / 2;
         const bPulse = 0.55 + 0.45 * Math.sin(state.tick * 0.18);
@@ -17461,6 +17570,38 @@
         ctx.lineWidth = 2.4;
         ctx.strokeStyle = "#4ade80";
         ctx.stroke();
+      } else if (isBfTut()) {
+        const bfp = state.tutorial.part;
+        if (bfp === 7) {
+          const wavePos = ((state.tick * 0.14) % 10.5) - 1.25;
+          for (let r = 0; r < GRID_SIZE; r++) {
+            for (let c = 0; c < GRID_SIZE; c++) {
+              const dWave = Math.abs((r + c) - wavePos);
+              const wInt = Math.max(0, 1 - dWave / 2.2);
+              const cx = ORIGIN_X + c * CELL + CELL / 2;
+              const cy = ORIGIN_Y + r * CELL + CELL / 2;
+              drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.6, OCT_CUT - 0.4);
+              ctx.fillStyle = `rgba(250, 204, 21, ${(0.10 + 0.36 * wInt).toFixed(2)})`;
+              ctx.fill();
+              ctx.lineWidth = 1.4 + 1.4 * wInt;
+              ctx.strokeStyle = `rgba(254, 240, 138, ${(0.35 + 0.65 * wInt).toFixed(2)})`;
+              ctx.stroke();
+            }
+          }
+        } else {
+          const bfSpot = getBfTutorialSpotlightTile();
+          if (bfSpot) {
+            const cx = ORIGIN_X + bfSpot.col * CELL + CELL / 2;
+            const cy = ORIGIN_Y + bfSpot.row * CELL + CELL / 2;
+            const bPulse = 0.55 + 0.45 * Math.sin(state.tick * 0.18);
+            drawOctagonPath(ctx, cx, cy, CELL / 2 - 1.5, OCT_CUT - 0.4);
+            ctx.fillStyle = `rgba(74, 222, 128, ${(0.28 * bPulse).toFixed(2)})`;
+            ctx.fill();
+            ctx.lineWidth = 2.4;
+            ctx.strokeStyle = "#4ade80";
+            ctx.stroke();
+          }
+        }
       }
     }
 
@@ -18198,7 +18339,7 @@
     if (hubHeaderEl) hubHeaderEl.classList.toggle("hidden", !isMenuMode());
     if (hubLockPillEl) hubLockPillEl.classList.toggle("hidden", !isMenuMode() || hasVisitedTutorial());
     // Trigger Tutorial Part 22 Victory Reward BEFORE computing banner visibility so it is NEVER left hidden!
-    if (isTutorialMode() && state.tutorial && state.winnerId === "p1" && !state.tutorial.rewardShown) {
+    if (isBasicsTut() && state.winnerId === "p1" && !state.tutorial.rewardShown) {
       unlockPaletteSwap();
       state.tutorial.part = 22;
       state.tutorial.dismissed21 = false;
@@ -18207,7 +18348,7 @@
     }
     const tutBannerEl = document.getElementById("tutorial-banner");
     if (tutBannerEl) {
-      const showTut = isTutorialMode() && state.tutorial && !(state.tutorial.part === 21 && state.tutorial.dismissed21);
+      const showTut = isTutorialMode() && state.tutorial && !(isBasicsTut() && state.tutorial.part === 21 && state.tutorial.dismissed21);
       tutBannerEl.classList.toggle("hidden", !showTut);
     }
     syncTutorialBannerHost();
@@ -18380,7 +18521,7 @@
       dlStatus.innerHTML = "";
     }
 
-    const needDL = canAct && mustDownloadToEndTurn(activeUnit) && !(isTutorialMode() && tutPart() === 5);
+    const needDL = canAct && mustDownloadToEndTurn(activeUnit) && !(isBasicsTut() && tutPart() === 5);
     const endBtn = document.getElementById("btn-end-turn");
     const endDisabled = locked || !canAct || needDL || !tutCanClickEndTurn();
     endBtn.classList.toggle("is-disabled", endDisabled);
@@ -18388,12 +18529,14 @@
 
     // Tutorial HUD spotlight highlights & modal close lock
     const tp = tutPart();
-    const waitDeckAuto = Boolean(isTutorialMode() && state.tutorial && state.tutorial.waitingDeckAuto);
-    endBtn.classList.toggle("tut-highlight", isTutorialMode() && tp === 5);
-    endBtn.classList.toggle("tut-highlight-locked", isTutorialMode() && tp === 6);
-    deckBtn.classList.toggle("tut-highlight", isTutorialMode() && (tp === 7 || waitDeckAuto));
-    handBtn.classList.toggle("tut-highlight", isTutorialMode() && tp === 8);
-    discardBtn.classList.toggle("tut-highlight", isTutorialMode() && (tp === 19 || tp === 20));
+    const waitDeckAuto = Boolean(isBasicsTut() && state.tutorial.waitingDeckAuto);
+    const bfNeedDl = Boolean(isBfTut() && tp === 19 && activeUnit.stagedDownloads.length === 0);
+    const bfReadyEnd = Boolean(isBfTut() && tp === 19 && activeUnit.stagedDownloads.length > 0);
+    endBtn.classList.toggle("tut-highlight", (isBasicsTut() && tp === 5) || bfReadyEnd);
+    endBtn.classList.toggle("tut-highlight-locked", isBasicsTut() && tp === 6);
+    deckBtn.classList.toggle("tut-highlight", (isBasicsTut() && (tp === 7 || waitDeckAuto)) || bfNeedDl);
+    handBtn.classList.toggle("tut-highlight", (isBasicsTut() && tp === 8) || (isBfTut() && tp === 10));
+    discardBtn.classList.toggle("tut-highlight", isBasicsTut() && (tp === 19 || tp === 20));
     const closeDeckBtnEl = document.getElementById("btn-close-deck");
     if (closeDeckBtnEl) {
       const lockClose = !tutCanCloseCardModal();
@@ -18405,7 +18548,8 @@
     if (skipPushBtn) {
       const showBackPalmCover = isPalmStoneBoardPickActive();
       const showSkipPush = !showBackPalmCover && Boolean(state.pushChoice && !state.pushChoice.forced && isLocalPlayerSide(state.pushChoice.pusherId));
-      const showCancelTarget = !showBackPalmCover && !showSkipPush && Boolean(state.attackTargetSelect);
+      const bfLockCrater = isBfTut() && (tp === 13 || tp === 13.5);
+      const showCancelTarget = !showBackPalmCover && !showSkipPush && !bfLockCrater && Boolean(state.attackTargetSelect);
       const showCancelDrone = !showBackPalmCover && !showSkipPush && !showCancelTarget && Boolean(state.dronePlaceActive || state.droneRepositionActive || state.droneLockActive);
       const showCancelFloor = !showBackPalmCover && !showSkipPush && !showCancelTarget && !showCancelDrone && Boolean(state.floorPlaceActive);
       skipPushBtn.classList.toggle("hidden", !(showBackPalmCover || showSkipPush || showCancelTarget || showCancelDrone || showCancelFloor));
@@ -19830,7 +19974,7 @@
   const btnEndEl = document.getElementById("btn-end-turn");
   btnEndEl.addEventListener("click", () => {
     if (!isMyTurn() || !areOnlineClassesReady() || !tutCanClickEndTurn()) return;
-    if (isTutorialMode() && tutPart() === 5) {
+    if (isBasicsTut() && tutPart() === 5) {
       // Trick step! Clicking End Turn pulls up Part 6 instead of ending the turn
       state.tutorial.part = 6;
       renderTutorialBanner();
@@ -22008,6 +22152,7 @@
           <div class="mc-actions">
             <button type="button" id="btn-mc-cancel" class="mc-btn">← Back to Hub</button>
             <button type="button" id="btn-mc-enter" class="mc-btn primary">Basics of Gameplay</button>
+            <button type="button" id="btn-mc-battlefield" class="mc-btn primary">The Battlefield</button>
             <button type="button" id="btn-mc-mystery" class="mc-btn" disabled title="Locked — future tutorial lesson">???</button>
           </div>
         `;
@@ -22023,7 +22168,14 @@
       }
       const cancelBtn = document.getElementById("btn-mc-cancel");
       const enterBtn = document.getElementById("btn-mc-enter");
+      const bfTutBtn = document.getElementById("btn-mc-battlefield");
       if (cancelBtn) cancelBtn.addEventListener("click", () => closeModeConfirmModal(true));
+      if (bfTutBtn) {
+        bfTutBtn.addEventListener("click", () => {
+          closeModeConfirmModal(false);
+          enterBattlefieldTutorial();
+        });
+      }
       if (enterBtn && !enterBtn.disabled) {
         enterBtn.addEventListener("click", () => {
           const chosen = modeKey;
@@ -22200,6 +22352,57 @@
     22: { badge: "BONUS UNLOCKED · COLOR PALETTE!", body: "Heeey not bad. Just for sticking around and beating the tutorial AI, I'll let you swap your color pallette in the menu by clicking your guy in the center. Go ahead. Try it out.", next: false, rewardEnd: true }
   };
 
+  // --- How to Play: Lesson 2 — "The Battlefield" Scripted Tutorial ---
+  const TUTORIAL_BF_PARTS = {
+    1:    { badge: "THE BATTLEFIELD · PART 1/30",  body: "Welcome back! Thanks for continuing to play our game!", next: true },
+    2:    { badge: "THE BATTLEFIELD · PART 2/30",  body: "If you're here, it means you must've cleared the tutorial covering the basics, and beat the training AI.", next: true },
+    3:    { badge: "THE BATTLEFIELD · PART 3/30",  body: "... you DID... beat the Training Dummy, right? You didn't just... LEAVE... right?", next: true },
+    4:    { badge: "THE BATTLEFIELD · ...",        body: "...", compact: true, next: false },
+    5:    { badge: "THE BATTLEFIELD · PART 5/30",  body: "No reason... don't worry about it.", next: true },
+    6:    { badge: "THE BATTLEFIELD · PART 6/30",  body: "Anyway, now that you know the basics, it's time for you to learn a bit more about the battlefield.", next: true },
+    7:    { badge: "THE BATTLEFIELD · PART 7/30",  body: "Battlefields, as you can see, are made up of <strong>TILE SPACES</strong>.", next: true },
+    8:    { badge: "THE BATTLEFIELD · PART 8/30",  body: "In this tutorial, I'm going to teach you about some of these different tiles so you can think a bit more strategically when you're fighting.", next: true },
+    9:    { badge: "THE BATTLEFIELD · PART 9/30",  body: "This tile-type is called <strong>CONCRETE</strong>. It's the most basic-bits floor type, and it's only special effect is that destroying it will transform it into a <strong>CRACKED</strong> tile.", next: true },
+    10:   { badge: "THE BATTLEFIELD · PART 10/30", body: "Go to your cards.", next: false },
+    11:   { badge: "THE BATTLEFIELD · PART 11/30", body: "<strong>Vulcan Shell</strong> has the <strong>CRATER</strong> tag. Any card that has the <strong>CRATER</strong> tag can be used to <strong>DESTROY</strong> floor tiles, and is allowed to select empty tile spaces to do so.", next: true },
+    12:   { badge: "THE BATTLEFIELD · PART 12/30", body: "Let's try it out!", next: false },
+    13:   { badge: "THE BATTLEFIELD · PART 13/30", body: "Just like when you move, go ahead and click a highlighted space to <strong>CRATER</strong> (aka <strong>DESTROY</strong>) that tile!", next: false },
+    13.5: { badge: "HOLD ON!",                     body: "Tempting, but we're trying to destroy a tile, here! It's good to note, though, that if you target a space with an enemy in it, the attack only hits them, and not the tile. So you HAVE to target an empty space if you want to destroy the tile!", warn: true, tryCraterAgain: true },
+    14:   { badge: "THE BATTLEFIELD · PART 14/30", body: "By the way, this ONLY works if you target an empty space. If you target a space with an enemy in it, the enemy will take the hit instead, and the tile under their feet will be completely unaffected. Keep that in mind if you're trying to specifically destroy a tile. Anyway...", next: true },
+    15:   { badge: "THE BATTLEFIELD · PART 15/30", body: "This is a <strong>CRACKED</strong> tile. It's special property is very similar to that very cool game you've probably played before but which we won't mention to avoid legal trouble, ok?", next: true },
+    16:   { badge: "THE BATTLEFIELD · PART 16/30", body: "If you HAVE played that game, as you can expect, it begins to crumble underneath your feet if you ended your turn on it (or to be more specific, if you START your turn on it), but you'll always have a chance to get away before it shatters and turns into a <strong>VOID SPACE</strong> (or \"hole\").", next: true },
+    17:   { badge: "THE BATTLEFIELD · PART 17/30", body: "But there's WAY more to battlefields than cracks and holes!", next: true },
+    18:   { badge: "THE BATTLEFIELD · PART 18/30", body: "This is a <strong>Training Mat</strong> tile! It's meant to help out <strong>DETECT</strong> types the most, but it can help you, too! Go ahead and move there.", next: false },
+    18.5: { badge: "OH COME ON!",                  body: "... we're not doing that again!!!", warn: true, compact: true, next: false },
+    19:   { badge: "THE BATTLEFIELD · PART 19/30", body: "I've put a <strong>Solar Edge</strong> in your hand for the next part. Pick some cards to download and end your turn!", next: false },
+    20:   { badge: "THE BATTLEFIELD · PART 20/30", body: "See that? <strong>PRB+2</strong>. That means you have a significant advantage and you're more likely to succeed. Go ahead and use it!", next: false },
+    20.5: { badge: "THE BATTLEFIELD · CLASH!",     body: "Watch the guaranteed <strong>8</strong> roll deflect Solar Arrow, then click <strong>Continue</strong>!", compact: true, next: false },
+    21:   { badge: "THE BATTLEFIELD · PART 21/30", body: "You get a <strong>PROBABILITY</strong> boost to all <strong>COUNTERS</strong> when standing on a Training Mat! It's a <strong>+2</strong> to whatever PRB rating that reaction would normally have, so some of those -2's will become =0, and so on and so forth.", next: true },
+    22:   { badge: "THE BATTLEFIELD · PART 22/30", body: "And that's not the only one.", next: true },
+    23:   { badge: "THE BATTLEFIELD · PART 23/30", body: "We also have <strong>REINFORCED TILES</strong>, which grant <strong>+2 PRB</strong> to <strong>BLOCK</strong> reactions like \"Brace for Impact\"...", next: true },
+    24:   { badge: "THE BATTLEFIELD · PART 24/30", body: "And <strong>FOG SPACES</strong>, which grant <strong>+2 PRB</strong> to <strong>DODGE</strong> reactions like \"Quick Step\".", next: true },
+    25:   { badge: "THE BATTLEFIELD · PART 25/30", body: "<strong>Magnet Tiles</strong>, which will draw you into them if you end your turn directly north, south, east or <strong>WEST</strong> of them...", next: true },
+    26:   { badge: "THE BATTLEFIELD · PART 26/30", body: "<strong>Ice Tiles</strong>, which will slide you over an additional space after you end your turn on one...", next: true },
+    27:   { badge: "THE BATTLEFIELD · PART 27/30", body: "And <strong>DARK TILES</strong>. Which... uh... they don't really do anything yet because I have no idea what they SHOULD do...", next: true },
+    28:   { badge: "THE BATTLEFIELD · PART 28/30", body: "... but they look pretty cool, right?", next: true },
+    29:   { badge: "THE BATTLEFIELD · PART 29/30", body: "Anyway, don't forget! If you ever want to know what a tile does, you can always click and <strong>INSPECT</strong> it to get EVERYTHING you need to know!", next: true },
+    30:   { badge: "THE BATTLEFIELD · COMPLETE!",  body: "Pay attention to the battlefield! There are tricks and traps there waiting for you to spring on your foes... or for THEM to spring on YOU!", next: false, bfEnd: true }
+  };
+
+  function getBfTutorialSpotlightTile() {
+    if (!isBfTut()) return null;
+    const p = state.tutorial.part;
+    if (p === 9) return { row: 2, col: 2 };  // C3 (Concrete)
+    if (p === 15) return state.tutorial.crateredTile || { row: 2, col: 2 };
+    if (p === 18) return { row: 4, col: 2 }; // E3 (Training Mat)
+    if (p === 23) return { row: 4, col: 3 }; // E4 (Reinforced)
+    if (p === 24) return { row: 4, col: 1 }; // E2 (Fog Space)
+    if (p === 25) return { row: 4, col: 4 }; // E5 (Magnet)
+    if (p === 26) return { row: 4, col: 0 }; // E1 (Ice)
+    if (p === 27) return { row: 3, col: 2 }; // D3 (Dark Tile)
+    return null;
+  }
+
   function syncTutorialBannerHost() {
     const tutBannerEl = document.getElementById("tutorial-banner");
     if (!tutBannerEl) return;
@@ -22246,7 +22449,7 @@
       return;
     }
     const tut = state.tutorial;
-    if (tut.wrongMovePopup || (tut.part === 21 && tut.dismissed21) || tut.part >= 21) {
+    if (isBasicsTut() && (tut.wrongMovePopup || (tut.part === 21 && tut.dismissed21) || tut.part >= 21)) {
       clearTutorialPointerLines();
       return;
     }
@@ -22262,7 +22465,7 @@
     }
 
     const p = state.tutorial.part;
-    const waitDeck = Boolean(state.tutorial.waitingDeckAuto);
+    const waitDeck = Boolean(isBasicsTut() && state.tutorial.waitingDeckAuto);
     const targets = [];
 
     const pushElemTarget = (el, color = "#4ade80", glow = "rgba(34, 197, 94, 0.34)") => {
@@ -22273,7 +22476,24 @@
       targets.push({ x: r.left + r.width * 0.5, y: r.top + r.height * 0.5, rect: r, color, glow });
     };
 
-    if (waitDeck) {
+    if (isBfTut()) {
+      const bfSpot = getBfTutorialSpotlightTile();
+      if (bfSpot) {
+        const pt = getTileScreenCenter(bfSpot.row, bfSpot.col);
+        if (pt) targets.push({ x: pt.x, y: pt.y, rect: null, color: "#4ade80", glow: "rgba(34, 197, 94, 0.34)" });
+      } else if (p === 10) {
+        pushElemTarget(document.getElementById("btn-hand"));
+      } else if (p === 11) {
+        pushElemTarget(document.querySelector("#deck-cards .card-tag-pill.tag-crater"));
+      } else if (p === 12) {
+        pushElemTarget(document.getElementById("btn-confirm-action"));
+      } else if (p === 19) {
+        const staged = state.units.p1 && state.units.p1.stagedDownloads.length > 0;
+        pushElemTarget(document.getElementById(staged ? "btn-end-turn" : "btn-deck"));
+      } else if (p === 20) {
+        document.querySelectorAll("#react-body .prb-badge.tut-prb-highlight").forEach((el) => pushElemTarget(el));
+      }
+    } else if (waitDeck) {
       pushElemTarget(document.getElementById("btn-deck"));
     } else if (p === 4 || p === 4.5) {
       const pt = getTileScreenCenter(3, 2); // D3
@@ -22411,8 +22631,11 @@
       return;
     }
 
-    const cur = TUTORIAL_PARTS[tut.part] || TUTORIAL_PARTS[1];
+    const cur = isBfTut()
+      ? (TUTORIAL_BF_PARTS[tut.part] || TUTORIAL_BF_PARTS[1])
+      : (TUTORIAL_PARTS[tut.part] || TUTORIAL_PARTS[1]);
     if (cur.compact) bannerEl.classList.add("tut-compact");
+    if (cur.warn) bannerEl.classList.add("tut-warn");
     badgeEl.textContent = cur.badge;
     bodyEl.innerHTML = cur.body;
 
@@ -22421,6 +22644,22 @@
       actEl.classList.remove("hidden");
       const nBtn = document.getElementById("btn-tut-next");
       if (nBtn) nBtn.addEventListener("click", advanceTutorialPart);
+    } else if (cur.tryCraterAgain) {
+      actEl.innerHTML = `<button type="button" id="btn-tut-try-crater" class="tut-action-btn">Try Again →</button>`;
+      actEl.classList.remove("hidden");
+      const retryBtn = document.getElementById("btn-tut-try-crater");
+      if (retryBtn) {
+        retryBtn.addEventListener("click", () => {
+          tut.part = 13;
+          renderTutorialBanner();
+          syncUI();
+        });
+      }
+    } else if (cur.bfEnd) {
+      actEl.innerHTML = `<button type="button" id="btn-tut-end" class="tut-action-btn">END TUTORIAL</button>`;
+      actEl.classList.remove("hidden");
+      const endBtn = document.getElementById("btn-tut-end");
+      if (endBtn) endBtn.addEventListener("click", () => { markTutorialVisited(); enterMainMenu(); });
     } else if (cur.sparringEnd) {
       actEl.innerHTML = `
         <button type="button" id="btn-tut-spar" class="tut-action-btn">Keep Fighting AI</button>
@@ -22442,8 +22681,208 @@
     }
   }
 
+  function advanceBfTutorialPart() {
+    if (!isBfTut()) return;
+    const tut = state.tutorial;
+    const p = tut.part;
+
+    if (p === 1 || p === 2) {
+      tut.part = p + 1;
+      renderTutorialBanner();
+      syncUI();
+      return;
+    }
+    if (p === 3) {
+      // "..." auto-plays next message after 1 second!
+      tut.part = 4;
+      renderTutorialBanner();
+      syncUI();
+      scheduleTimeout(() => {
+        if (!isBfTut() || state.tutorial.part !== 4) return;
+        state.tutorial.part = 5;
+        renderTutorialBanner();
+        syncUI();
+      }, state.animate ? 1000 : 120);
+      return;
+    }
+    if (p === 5 || p === 6 || p === 7 || p === 8) {
+      tut.part = p + 1;
+      renderTutorialBanner();
+      syncUI();
+      return;
+    }
+    if (p === 9) {
+      // Add Vulcan Shell to P1's hand, unlock & highlight ACTIONS with green scan-line!
+      state.units.p1.hand.push({ id: "vulcan_buster" });
+      pushLog("[Tutorial] Added Vulcan Shell (CRATER) to Player 1's Hand!");
+      tut.part = 10;
+      renderTutorialBanner();
+      syncUI();
+      return;
+    }
+    if (p === 11) {
+      // Unlock Vulcan Shell's Use button ("Let's try it out!")
+      tut.part = 12;
+      renderCardModal();
+      renderTutorialBanner();
+      syncUI();
+      return;
+    }
+    if (p === 14 || p === 15 || p === 16) {
+      tut.part = p + 1;
+      renderTutorialBanner();
+      syncUI();
+      return;
+    }
+    if (p === 17) {
+      // Transform space E3 (4,2) into a Training Mat and let player move there!
+      state.grid[4][2] = "training_mat";
+      state.crumbleTimers.delete(tileKey(4, 2));
+      state.hitFx = { row: 4, col: 2, text: "TRAINING MAT!", fxType: "counter", framesLeft: 44, maxFrames: 44 };
+      pushLog("[Tutorial] Space E3 transformed into a Training Mat!");
+      state.units.p1.mpHalf = Math.max(state.units.p1.mpHalf, 4);
+      state.mpSpentThisTurnHalf = 0;
+      tut.part = 18;
+      refreshReachable();
+      renderTutorialBanner();
+      syncUI();
+      return;
+    }
+    if (p === 21) {
+      tut.part = 22;
+      renderTutorialBanner();
+      syncUI();
+      return;
+    }
+    if (p === 22) {
+      // E4 (4,3) -> Reinforced Tile
+      state.grid[4][3] = "metal";
+      state.crumbleTimers.delete(tileKey(4, 3));
+      state.hitFx = { row: 4, col: 3, text: "REINFORCED!", fxType: "block", framesLeft: 44, maxFrames: 44 };
+      pushLog("[Tutorial] Space E4 transformed into a Reinforced Tile!");
+      tut.part = 23;
+      renderTutorialBanner();
+      syncUI();
+      return;
+    }
+    if (p === 23) {
+      // E2 (4,1) -> Fog Space
+      state.grid[4][1] = "mist";
+      state.crumbleTimers.delete(tileKey(4, 1));
+      state.hitFx = { row: 4, col: 1, text: "FOG SPACE!", fxType: "dodge", framesLeft: 44, maxFrames: 44 };
+      pushLog("[Tutorial] Space E2 transformed into a Fog Space!");
+      tut.part = 24;
+      renderTutorialBanner();
+      syncUI();
+      return;
+    }
+    if (p === 24) {
+      // E5 (4,4) -> Magnet Tile
+      state.grid[4][4] = "magnet";
+      state.crumbleTimers.delete(tileKey(4, 4));
+      state.hitFx = { row: 4, col: 4, text: "MAGNET TILE!", fxType: "dodge", framesLeft: 44, maxFrames: 44 };
+      pushLog("[Tutorial] Space E5 transformed into a Magnet Tile!");
+      tut.part = 25;
+      renderTutorialBanner();
+      syncUI();
+      return;
+    }
+    if (p === 25) {
+      // E1 (4,0) -> Ice Tile
+      state.grid[4][0] = "ice";
+      state.crumbleTimers.delete(tileKey(4, 0));
+      state.hitFx = { row: 4, col: 0, text: "ICE TILE!", fxType: "dodge", framesLeft: 44, maxFrames: 44 };
+      pushLog("[Tutorial] Space E1 transformed into an Ice Tile!");
+      tut.part = 26;
+      renderTutorialBanner();
+      syncUI();
+      return;
+    }
+    if (p === 26) {
+      // D3 (3,2) -> Dark Tile
+      state.grid[3][2] = "dark";
+      state.crumbleTimers.delete(tileKey(3, 2));
+      state.hitFx = { row: 3, col: 2, text: "DARK TILE!", fxType: "abyss", framesLeft: 44, maxFrames: 44 };
+      pushLog("[Tutorial] Space D3 transformed into a Dark Tile!");
+      tut.part = 27;
+      renderTutorialBanner();
+      syncUI();
+      return;
+    }
+    if (p === 27 || p === 28 || p === 29) {
+      tut.part = p + 1;
+      renderTutorialBanner();
+      syncUI();
+      return;
+    }
+  }
+
+  function onBfTutorialTileCratered(row, col) {
+    if (!isBfTut() || state.tutorial.part !== 13) return;
+    state.tutorial.crateredTile = { row, col };
+    // Play Special Message (Part 14) ONLY if player did NOT try to shoot the Training Dummy!
+    state.tutorial.part = state.tutorial.triedShootingDummy ? 15 : 14;
+    renderTutorialBanner();
+    syncUI();
+  }
+
+  function enterBattlefieldTutorial() {
+    closeSandboxTour(false);
+    closeModeConfirmModal(false);
+    closeGauntletModals();
+    clearScheduledTimeouts();
+    if (isOnline()) leaveOnlineMatch();
+    closeMpModal();
+    hideMobileSpacePopup(true);
+    markTutorialVisited();
+
+    state.appMode = "tutorial";
+    state.gameMode = "pvp";
+    state.pveMode = false;
+    state.gauntlet = null;
+    state.tutorial = {
+      id: "battlefield",
+      part: 1,
+      wrongMovePopup: false,
+      forceRoll: null,
+      waitingDeckAuto: false,
+      triedShootingDummy: false,
+      crateredTile: null
+    };
+    GRID_SIZE = 5;
+    lastProj3D = null;
+    getBoardFrameSprite(GRID_SIZE);
+
+    state.battlefieldName = "The Battlefield";
+    state.baseGrid = Array.from({ length: 5 }, () => Array(5).fill("concrete"));
+    state.baseObjects = [];
+    // P1 at D3 (row 3, col 2), Training Dummy at B3 (row 1, col 2)
+    state.spawns = { p1: { row: 3, col: 2 }, p2: { row: 1, col: 2 } };
+    state.selectedClasses.p1 = "tester";
+    state.selectedClasses.p2 = "detect";
+    state.selectedDecks.p1 = "standard";
+    resizeBattlefieldCanvas();
+    resetBattlefield();
+    // Set P1 TAC=5 for this tutorial so Solar Edge (5 TAC) vs DETECT's Solar Arrow (5 TAC) + Training Mat (+2) shows exact PRB+2!
+    state.units.p1.stats.tac = 5;
+    beginTurnDownloadBudget(state.units.p1);
+    state.units.p2.name = "Training Dummy";
+    state.units.p1.mpHalf = 4;
+    state.log = [
+      "The Battlefield Tutorial: Learn how tile spaces, CRATER attacks, and terrain bonuses shape combat!"
+    ];
+    renderLog();
+    refreshReachable();
+    renderTutorialBanner();
+    syncUI();
+  }
+
   function advanceTutorialPart() {
     if (!isTutorialMode() || !state.tutorial) return;
+    if (isBfTut()) {
+      advanceBfTutorialPart();
+      return;
+    }
     const tut = state.tutorial;
     const p = tut.part;
 
@@ -22596,6 +23035,7 @@
     state.pveMode = false;
     state.gauntlet = null;
     state.tutorial = {
+      id: "basics",
       part: 1,
       wrongMovePopup: false,
       forceRoll: null,
@@ -22637,7 +23077,38 @@
 
   function onTutorialPlayerMoved(row, col) {
     if (!isTutorialMode() || !state.tutorial) return;
-    if (state.tutorial.part === 4.5) {
+    if (isBfTut() && state.tutorial.part === 18) {
+      const enterPart19 = () => {
+        if (!isBfTut()) return;
+        state.units.p1.hand.push({ id: "solar_edge" });
+        pushLog("[Tutorial] Added Solar Edge to Player 1's Hand!");
+        state.tutorial.part = 19;
+        refreshReachable();
+        renderTutorialBanner();
+        syncUI();
+      };
+      if (row === 4 && col === 2) {
+        pushLog("[Tutorial] Nice! Moved onto the Training Mat at E3.");
+        enterPart19();
+      } else {
+        // "... we're not doing that again!!!" for 2s, then force-move player onto E3!
+        state.tutorial.part = 18.5;
+        refreshReachable();
+        renderTutorialBanner();
+        syncUI();
+        scheduleTimeout(() => {
+          if (!isBfTut() || state.tutorial.part !== 18.5) return;
+          state.units.p1.row = 4;
+          state.units.p1.col = 2;
+          state.units.p1.lastMoveDir = null;
+          state.hitFx = { row: 4, col: 2, text: "E3!", fxType: "counter", framesLeft: 38, maxFrames: 38 };
+          pushLog("[Tutorial] Moved Player 1 onto the Training Mat at E3.");
+          enterPart19();
+        }, state.animate ? 2000 : 120);
+      }
+      return;
+    }
+    if (isBasicsTut() && state.tutorial.part === 4.5) {
       if (row === 3 && col === 2) {
         // Player moved to D3!
         state.tutorial.part = 5;
@@ -22783,6 +23254,34 @@
   function onTutorialTurnChanged() {
     if (!isTutorialMode() || !state.tutorial) return;
     const tut = state.tutorial;
+    if (isBfTut()) {
+      if (state.activeSide === "p2" && tut.part === 19) {
+        // Training Dummy attacks with Solar Arrow from B3 -> E3! Pause on REACTION screen with Solar Edge PRB+2!
+        const p2 = state.units.p2;
+        const p1 = state.units.p1;
+        tut.part = 20;
+        tut.forceRoll = "p1_success";
+        scheduleTimeout(() => {
+          if (!isBfTut() || state.activeSide !== "p2" || state.tutorial.part !== 20) return;
+          markCommandUsed(p2, "solar_arrow");
+          fireShotBeam(p2, p1, "#fde047");
+          pushLog("[Tutorial] Training Dummy fired Solar Arrow at Player 1!");
+          openReactionPrompt("p2", "p1", "solar_arrow", { isShot: true });
+          renderTutorialBanner();
+          syncUI();
+        }, state.animate ? 520 : 60);
+        renderTutorialBanner();
+        syncUI();
+        return;
+      }
+      if (state.activeSide === "p1" && tut.part === 20.5) {
+        tut.part = 21;
+        tut.forceRoll = null;
+        renderTutorialBanner();
+        syncUI();
+      }
+      return;
+    }
     if (state.activeSide === "p2") {
       if (tut.part === 10) {
         // Part 10 -> Part 11: atmosphere flips to P2's turn, AI waits for player to read Part 11!
@@ -22808,7 +23307,21 @@
   function onTutorialReactionResolved() {
     if (!isTutorialMode() || !state.tutorial) return false;
     const tut = state.tutorial;
-    if (tut.part === 16.5 && state.activeSide === "p2") {
+    if (isBfTut() && tut.part === 20.5 && state.activeSide === "p2") {
+      // Player finished Part 20 Solar Edge Deflect clash -> Training Dummy ends P2's turn cleanly back to Part 21!
+      tut.forceRoll = null;
+      const p2 = state.units.p2;
+      tutorialAiQueueDownloads(p2, ["solar_arrow"]);
+      pushLog("[Tutorial] Training Dummy ended its turn.");
+      scheduleTimeout(() => {
+        if (isBfTut() && state.activeSide === "p2" && !state.busy && !state.pendingAttack) {
+          endActiveTurn(true);
+        }
+      }, state.animate ? 500 : 60);
+      syncUI();
+      return true;
+    }
+    if (isBasicsTut() && tut.part === 16.5 && state.activeSide === "p2") {
       // Player finished Part 16 Brace clash -> Training AI downloads 2 Quick Draws & ends P2's turn!
       tut.forceRoll = null;
       const p2 = state.units.p2;
