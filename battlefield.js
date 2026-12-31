@@ -798,6 +798,7 @@
     if (copyKind === "shot_only") return null;
     if (defCard.id === "solar_palm") {
       if (reactMode === "palm_block") return "BLOCK";
+      if (reactMode === "palm_grapple_dodge") return "DODGE";
     }
     if (defCard.blockVsShot && pa && pa.isShot) {
       return copyKind === "melee_only" ? null : "BLOCK";
@@ -987,13 +988,14 @@
     const canCloseCounterShot = (a) => Boolean(a && d && calcGridDistHalf(a.row, a.col, d.row, d.col) <= siegeBonus);
     if (defCard.id === "solar_palm") {
       if (reactMode === "palm_block") return Boolean(d && getSolarPalmBlockPlans(pa, d).length > 0);
+      if (reactMode === "palm_grapple_dodge") return Boolean(d && getSolarPalmGrappleDodgePlans(pa, d).length > 0);
       if (reactMode === "counter") {
         if (!pa.isShot) return true;
         return canCloseCounterShot(getCombatUnitById(pa.attackerId));
       }
-      // General check (e.g., Quick Draw / Recall eligibility): usable if Counter (or Stop Stone) or Pull Cover is available!
+      // General check (e.g., Quick Draw / Recall eligibility): usable if Counter (or Stop Stone), Pull Cover, or Grapple Dodge is available!
       const canCounter = !pa.isShot || canCloseCounterShot(getCombatUnitById(pa.attackerId));
-      return canCounter || Boolean(d && getSolarPalmBlockPlans(pa, d).length > 0);
+      return canCounter || Boolean(d && (getSolarPalmBlockPlans(pa, d).length > 0 || getSolarPalmGrappleDodgePlans(pa, d).length > 0));
     }
     const effKind = getEffectiveReactionKind(defCard, pa, copyKind, reactMode);
     if (!effKind) return false;
@@ -1083,10 +1085,15 @@
       prbReason = (huntedShot && !atkCard.homing) ? "HUNTED" : "HOMING";
     } else if (effKind === "DODGE" && (atkCard.aoe || isStoneSlam)) {
       // AOE attacks (including pushed Tile Stone slams!) can ONLY be dodged by moving OUT of the affected space(s) — in-space dodges (Demon Time) and Shadow Scythe (teleports in place vs Tile Stone / into AOE center) fail!
-      const neighbors = getCardinalNeighbors(defender.row, defender.col);
-      const canEscapeAoe = !defCard.stationaryDodge && !defCard.dodgeStrike && (isStoneSlam
-        ? neighbors.length > 0
-        : neighbors.some((n) => calcGridDistHalf(attacker.row, attacker.col, n.row, n.col) > (atkCard.aoeRangeHalf || 4)));
+      let canEscapeAoe = false;
+      if (reactMode === "palm_grapple_dodge") {
+        canEscapeAoe = Boolean(state.pendingAttack && getSolarPalmGrappleDodgePlans(state.pendingAttack, defender).length > 0);
+      } else {
+        const neighbors = getCardinalNeighbors(defender.row, defender.col);
+        canEscapeAoe = !defCard.stationaryDodge && !defCard.dodgeStrike && (isStoneSlam
+          ? neighbors.length > 0
+          : neighbors.some((n) => calcGridDistHalf(attacker.row, attacker.col, n.row, n.col) > (atkCard.aoeRangeHalf || 4)));
+      }
       if (!canEscapeAoe) {
         prbMode = "auto_fail";
         prbReason = "AOE";
@@ -1597,7 +1604,7 @@
       const baseObjects = [];
       if (Array.isArray(parsed.baseObjects)) {
         parsed.baseObjects.forEach((o) => {
-          if (!o || o.kind !== "tile_stone") return;
+          if (!o || (o.kind !== "tile_stone" && o.kind !== "tree" && o.kind !== "boulder")) return;
           if (!Number.isInteger(o.row) || !Number.isInteger(o.col) || o.row < 0 || o.row >= size || o.col < 0 || o.col >= size) return;
           const k = `${o.row},${o.col}`;
           if (seenObj.has(k)) return;
@@ -1605,12 +1612,20 @@
           const actualCell = rawCell === "cracked_crumbling" ? "cracked" : rawCell === "thin_ice_crumbling" ? "thin_ice" : rawCell;
           if (actualCell === "void" || actualCell === "cloud") return;
           seenObj.add(k);
-          const mimicTile = (o.mimicTile && TILE_META[o.mimicTile] && o.mimicTile !== "half" && o.mimicTile !== "void" && o.mimicTile !== "cloud")
-            ? o.mimicTile
-            : actualCell;
-          const reinforcedBonus = mimicTile === "metal" || actualCell === "metal";
-          const hp = Number.isFinite(o.hp) && o.hp > 0 ? Math.round(o.hp) : (200 + (reinforcedBonus ? 100 : 0));
-          baseObjects.push({ kind: "tile_stone", row: o.row, col: o.col, mimicTile, reinforcedBonus, hp });
+          if (o.kind === "tree") {
+            const lush = actualCell === "earth" || actualCell === "ocean";
+            baseObjects.push({ kind: "tree", row: o.row, col: o.col, species: o.species === "pine" || o.species === "oak" ? o.species : null, dry: !lush, hp: lush ? 300 : 150 });
+          } else if (o.kind === "boulder") {
+            const mossy = actualCell === "earth" || actualCell === "ocean";
+            baseObjects.push({ kind: "boulder", row: o.row, col: o.col, variant: o.variant === "basalt" || o.variant === "spire" ? o.variant : null, mossy, hp: 200 });
+          } else {
+            const mimicTile = (o.mimicTile && TILE_META[o.mimicTile] && o.mimicTile !== "half" && o.mimicTile !== "void" && o.mimicTile !== "cloud")
+              ? o.mimicTile
+              : actualCell;
+            const reinforcedBonus = mimicTile === "metal" || actualCell === "metal";
+            const hp = Number.isFinite(o.hp) && o.hp > 0 ? Math.round(o.hp) : (200 + (reinforcedBonus ? 100 : 0));
+            baseObjects.push({ kind: "tile_stone", row: o.row, col: o.col, mimicTile, reinforcedBonus, hp });
+          }
         });
       }
       return {
@@ -1738,7 +1753,8 @@
     basePhantasms: [],         // saved Phantasm spawn blueprints for PvE Reset Battlefield
     pveAiQueue: null,          // pending Phantasm object IDs acting during Phantasm Turn
     pveAiPaused: false,        // paused while Player 1 resolves a Reaction to a Phantasm attack
-    objects: [],               // Battlefield objects (Tile Stones, Scout Drones & Phantasms)
+    objects: [],               // Battlefield objects (Tile Stones, Trees, Boulders, Scout Drones & Phantasms)
+    debris: [],                // Purely aesthetic 2-round debris: [{ id, kind: "stump"|"rubble", variant, row, col, roundsLeft }]
     objectAnim: null,          // { objId, path, segIdx, progress, speed, onDone }
     objSeq: 0,
     shotBeam: null,            // { _id, fromRow, fromCol, toRow, toCol, color, framesLeft, maxFrames }
@@ -1787,7 +1803,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v134";
+  const BUILD_VERSION = "v135";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
   const TUTORIAL_VISITED_KEY = "plh_tutorial_visited_v1";
   const SANDBOX_TOUR_SEEN_KEY = "plh_sandbox_tour_seen_v1";
@@ -2429,8 +2445,152 @@
     return null;
   }
 
-  function isStructureObject(obj) {
+  function isTileStoneObject(obj) {
     return Boolean(obj && obj.kind === "tile_stone");
+  }
+
+  function isTreeObject(obj) {
+    return Boolean(obj && obj.kind === "tree");
+  }
+
+  function isBoulderObject(obj) {
+    return Boolean(obj && obj.kind === "boulder");
+  }
+
+  function isStructureObject(obj) {
+    return Boolean(obj && (obj.kind === "tile_stone" || obj.kind === "tree" || obj.kind === "boulder"));
+  }
+
+  function isObjectRooted(obj) {
+    return Boolean(obj && (obj.rooted || obj.kind === "tree" || obj.kind === "boulder"));
+  }
+
+  function getStructureDisplayName(obj) {
+    if (!obj) return "Structure";
+    if (isTreeObject(obj)) return obj.dry ? "Dry Tree" : "Tree";
+    if (isBoulderObject(obj)) return obj.mossy ? "Mossy Boulder" : "Boulder";
+    return obj.name || "Tile Stone";
+  }
+
+  function makeTreeObject(row, col, species = null) {
+    const tType = tileAt(row, col);
+    const lush = isNourishingFloor(tType);
+    const hp = lush ? 300 : 150;
+    const sp = (species === "oak" || species === "pine") ? species : getTreeSpeciesAt(row, col);
+    return {
+      id: `obj_${++state.objSeq}`,
+      kind: "tree",
+      name: lush ? "Tree" : "Dry Tree",
+      species: sp,
+      dry: !lush,
+      rooted: true,
+      massive: true,
+      ownerId: null,
+      row,
+      col,
+      hp,
+      maxHp: hp
+    };
+  }
+
+  function makeBoulderObject(row, col, variant = null) {
+    const tType = tileAt(row, col);
+    const mossy = isNourishingFloor(tType);
+    const vr = (variant === "spire" || variant === "basalt") ? variant : getBoulderVariantAt(row, col);
+    return {
+      id: `obj_${++state.objSeq}`,
+      kind: "boulder",
+      name: mossy ? "Mossy Boulder" : "Boulder",
+      variant: vr,
+      mossy,
+      rooted: true,
+      massive: true,
+      ownerId: null,
+      row,
+      col,
+      hp: 200,
+      maxHp: 200
+    };
+  }
+
+  function spawnStructureDebris(obj) {
+    if (!obj) return;
+    if (isTreeObject(obj)) {
+      state.debris = state.debris.filter((d) => !(d.row === obj.row && d.col === obj.col));
+      state.debris.push({
+        id: `deb_${++state.objSeq}`,
+        kind: "stump",
+        variant: obj.species || getTreeSpeciesAt(obj.row, obj.col),
+        row: obj.row,
+        col: obj.col,
+        roundsLeft: 2
+      });
+    } else if (isBoulderObject(obj)) {
+      state.debris = state.debris.filter((d) => !(d.row === obj.row && d.col === obj.col));
+      state.debris.push({
+        id: `deb_${++state.objSeq}`,
+        kind: "rubble",
+        variant: obj.variant || getBoulderVariantAt(obj.row, obj.col),
+        row: obj.row,
+        col: obj.col,
+        roundsLeft: 2
+      });
+    }
+  }
+
+  function tickDebris() {
+    if (!state.debris || state.debris.length === 0) return;
+    const next = [];
+    state.debris.forEach((d) => {
+      d.roundsLeft--;
+      if (d.roundsLeft > 0) next.push(d);
+    });
+    state.debris = next;
+  }
+
+  // Sync Tree Lush<->Dry HP (300 <-> 150 preserving damage taken!) & Boulder Plain<->Mossy aesthetic whenever tiles change!
+  function syncStructureFloorStates(logChanges = true) {
+    if (!state.objects || state.objects.length === 0) return;
+    const collapsed = [];
+    state.objects.forEach((obj) => {
+      const tType = tileAt(obj.row, obj.col);
+      const nourishing = isNourishingFloor(tType);
+      if (isTreeObject(obj)) {
+        const wantDry = !nourishing;
+        if (Boolean(obj.dry) !== wantDry) {
+          const dmgTaken = Math.max(0, (obj.maxHp || (obj.dry ? 150 : 300)) - obj.hp);
+          obj.dry = wantDry;
+          obj.maxHp = wantDry ? 150 : 300;
+          obj.name = wantDry ? "Dry Tree" : "Tree";
+          if (wantDry) {
+            obj.hp = Math.max(0, 150 - dmgTaken);
+            if (obj.hp <= 0) {
+              collapsed.push(obj);
+            } else if (logChanges) {
+              pushLog(`The Tree at ${coordLabel(obj.row, obj.col)} dried out on ${TILE_META[tType].label} → Dry Tree (${obj.hp}/${obj.maxHp} HP)!`);
+            }
+          } else {
+            obj.hp = Math.max(1, Math.min(300, 300 - dmgTaken));
+            if (logChanges) {
+              pushLog(`The Dry Tree at ${coordLabel(obj.row, obj.col)} drank from ${TILE_META[tType].label} → Lush Tree (${obj.hp}/${obj.maxHp} HP)!`);
+            }
+          }
+        }
+      } else if (isBoulderObject(obj)) {
+        obj.mossy = nourishing;
+        obj.name = nourishing ? "Mossy Boulder" : "Boulder";
+      }
+    });
+    if (collapsed.length > 0) {
+      const deadIds = new Set(collapsed.map((o) => o.id));
+      state.objects = state.objects.filter((o) => !deadIds.has(o.id));
+      collapsed.forEach((o) => {
+        spawnStructureDebris(o);
+        if (logChanges) {
+          pushLog(`The damaged Tree at ${coordLabel(o.row, o.col)} dried out and collapsed into a Stump!`);
+        }
+      });
+    }
   }
 
   function isObjectIntangible(obj) {
@@ -2609,7 +2769,7 @@
       if (Math.max(Math.abs(attacker.row - defender.row), Math.abs(attacker.col - defender.col)) <= 1) return [];
       const maxPullHalf = 4 + siegeRangeBonusHalf(defender);
       state.objects.forEach((stone) => {
-        if (!isStructureObject(stone)) return;
+        if (!isStructureObject(stone) || isObjectRooted(stone)) return;
         const distHalf = calcGridDistHalf(defender.row, defender.col, stone.row, stone.col);
         if (distHalf === 0 || distHalf > maxPullHalf) return;
         if (!hasLineOfSight(defender.row, defender.col, stone.row, stone.col, stone.id)) return;
@@ -2665,7 +2825,7 @@
       const bounceC = placeC + stepC;
       const maxPullHalf = 4 + siegeRangeBonusHalf(defender);
       state.objects.forEach((stone) => {
-        if (!isStructureObject(stone)) return;
+        if (!isStructureObject(stone) || isObjectRooted(stone)) return;
         if (stone.row === placeR && stone.col === placeC) return;
         const distHalf = calcGridDistHalf(defender.row, defender.col, stone.row, stone.col);
         if (distHalf === 0 || distHalf > maxPullHalf) return;
@@ -2689,6 +2849,47 @@
     return [];
   }
 
+  // Solar Palm Reactive GRAPPLE DODGE: pull yourself to an open space adjacent to a ROOTED structure (Tree / Boulder)!
+  // Must actually leave defender's current space, and for AOE attacks must land outside the AOE radius.
+  function getSolarPalmGrappleDodgePlans(pa, defender) {
+    if (!pa || !defender || !state.objects.length) return [];
+    const attacker = getCombatUnitById(pa.attackerId);
+    const atkCard = BATTLE_CARDS[pa.atkCardId];
+    const maxPullHalf = 4 + siegeRangeBonusHalf(defender);
+    const isAoe = Boolean(!pa.isStoneSlam && atkCard && atkCard.aoe && attacker);
+    const aoeRangeHalf = (atkCard && atkCard.aoeRangeHalf) || 4;
+    const plans = [];
+
+    state.objects.forEach((obj) => {
+      if (!isObjectRooted(obj)) return;
+      const distHalf = calcGridDistHalf(defender.row, defender.col, obj.row, obj.col);
+      if (distHalf === 0 || distHalf > maxPullHalf) return;
+      if (!hasLineOfSight(defender.row, defender.col, obj.row, obj.col, obj.id)) return;
+
+      const landingTiles = [];
+      for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
+          if (dr === 0 && dc === 0) continue;
+          const nr = obj.row + dr, nc = obj.col + dc;
+          if (nr < 0 || nr >= GRID_SIZE || nc < 0 || nc >= GRID_SIZE) continue;
+          if (nr === defender.row && nc === defender.col) continue; // Must leave current space!
+          if (tileAt(nr, nc) === "void" || isMassiveAt(nr, nc)) continue;
+          if (isAoe && calcGridDistHalf(attacker.row, attacker.col, nr, nc) <= aoeRangeHalf) continue;
+          landingTiles.push({ row: nr, col: nc });
+        }
+      }
+      if (landingTiles.length > 0) {
+        plans.push({
+          stone: obj,
+          stoneId: obj.id,
+          mode: "grapple_dodge",
+          landingTiles
+        });
+      }
+    });
+    return plans;
+  }
+
   function getTileStonePlacementTiles(user) {
     const out = [];
     for (let dr = -1; dr <= 1; dr++) {
@@ -2705,6 +2906,7 @@
   }
 
   function getTileStonePushOptions(obj, pusher = null) {
+    if (isObjectRooted(obj)) return [];
     const out = [];
     if (pusher) {
       const maxPushHalf = 6 + siegeRangeBonusHalf(pusher);
@@ -3018,7 +3220,7 @@
     return { canHit: false, isLunge: false, costHalf: Infinity, path: null };
   }
 
-  // Solar Palm PULL (Reel) eligibility on a Tile Stone or Phantasm (within 2px normally, 4px in Siege Mode; clear LOS)
+  // Solar Palm PULL (Reel) eligibility on a Tile Stone, Phantasm, or ROOTED Structure (Grapple-Pull!)
   function getPalmPullInfoForObject(user, obj) {
     const isPhantasm = isPhantasmObject(obj);
     if (!isStructureObject(obj) && !isPhantasm) return null;
@@ -3030,6 +3232,40 @@
       const pullPath = findLungePath(user, obj, maxPullHalf);
       if (!pullPath) return null;
       return { distHalf, landRow: user.row, landCol: user.col, path: [...pullPath.path].reverse() };
+    }
+    // ROOTED structure (Tree / Boulder): pulling it instead GRAPPLES the user adjacent to it!
+    if (isObjectRooted(obj)) {
+      const cheb = Math.max(Math.abs(user.row - obj.row), Math.abs(user.col - obj.col));
+      if (cheb <= 1) return null; // Already adjacent — punch instead of grapple!
+      const stepR = Math.sign(user.row - obj.row);
+      const stepC = Math.sign(user.col - obj.col);
+      let landR = obj.row + stepR;
+      let landC = obj.col + stepC;
+      const isWalkableSpot = (r, c) => r >= 0 && r < GRID_SIZE && c >= 0 && c < GRID_SIZE && !isMassiveAt(r, c);
+      if (!isWalkableSpot(landR, landC)) {
+        // Fallback: pick the closest open adjacent tile to the user
+        let best = null;
+        for (let dr = -1; dr <= 1; dr++) {
+          for (let dc = -1; dc <= 1; dc++) {
+            if (dr === 0 && dc === 0) continue;
+            const nr = obj.row + dr, nc = obj.col + dc;
+            if (!isWalkableSpot(nr, nc)) continue;
+            const d = calcGridDistHalf(user.row, user.col, nr, nc);
+            if (!best || d < best.d) best = { r: nr, c: nc, d };
+          }
+        }
+        if (!best) return null;
+        landR = best.r;
+        landC = best.c;
+      }
+      if (landR === user.row && landC === user.col) return null;
+      return {
+        distHalf,
+        landRow: landR,
+        landCol: landC,
+        isGrapple: true,
+        path: [{ row: user.row, col: user.col }, { row: landR, col: landC }]
+      };
     }
     if (Math.max(Math.abs(user.row - obj.row), Math.abs(user.col - obj.col)) <= 1) {
       const userTile = tileAt(user.row, user.col);
@@ -6114,12 +6350,388 @@
     return c;
   }
 
+  // ---------------------------------------------------------------------------
+  // High-Detail Rooted Structure Sprite Bakers: Trees (Oak & Pine: Lush/Dry/Stump)
+  // and Boulders (Craggy Spire & Layered Basalt: Plain/Mossy/Loose Rubble)
+  // ---------------------------------------------------------------------------
+  function coordMixHash(row, col, seed) {
+    let h = Math.imul((col + 17) | 0, 374761393) ^ Math.imul((row + 31) | 0, 668265263) ^ Math.imul(seed | 0, 1442695041);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    h = (h ^ (h >>> 16)) >>> 0;
+    return h / 4294967296;
+  }
+
+  function getTreeSpeciesAt(row, col) {
+    return coordMixHash(row, col, 777) < 0.5 ? "oak" : "pine";
+  }
+
+  function getBoulderVariantAt(row, col) {
+    return coordMixHash(row, col, 913) < 0.5 ? "spire" : "basalt";
+  }
+
+  function isNourishingFloor(tileType) {
+    return tileType === "earth" || tileType === "ocean";
+  }
+
+  function bakeRootedStructureSprites() {
+    const BARK_LUSH = ["#120904","#241309","#3a2010","#52301a","#6d4426","#8c5d37","#ad7c52"].map(hexToRgb);
+    const BARK_DRY  = ["#14100d","#26201b","#3d332b","#57493d","#736252","#917f6d","#b09e8c"].map(hexToRgb);
+    const LEAF_OAK  = ["#091a06","#132e0b","#1e4a12","#306e1c","#4a9627","#72bf37","#aae85a"].map(hexToRgb);
+    const LEAF_PINE = ["#05140e","#0b261b","#123d2b","#1c5c40","#2b8058","#43a873","#75d49c"].map(hexToRgb);
+    const MOSS      = ["#0f2409","#1c3e0f","#2e6018","#468723","#67ad2f","#93d445"].map(hexToRgb);
+    const HEARTWOOD = ["#6e4826","#996c3e","#c29660","#e3c38f"].map(hexToRgb);
+    const ROCK      = ["#14161c","#272b34","#3e434f","#585e6c","#747b8a","#949ba9","#b5bcc9","#d6dce6"].map(hexToRgb);
+    const ROCK_WARM = ["#181411","#2d2621","#453c34","#60554b","#7c7064","#9c9082","#bdb2a3","#dbd2c5"].map(hexToRgb);
+    const pickR = (ramp, v) => ramp[Math.max(0, Math.min(ramp.length - 1, Math.floor(v * ramp.length)))];
+    const setAlphaPx = (d, w, x, y, rgb, a = 255) => {
+      const xi = Math.round(x), yi = Math.round(y);
+      if (xi < 0 || yi < 0 || xi >= w) return;
+      const i = (yi * w + xi) * 4;
+      if (i < 0 || i + 3 >= d.length) return;
+      if (a < 255) {
+        const sa = a / 255, da = d[i + 3] / 255, outA = sa + da * (1 - sa);
+        if (outA <= 0) return;
+        d[i] = Math.round((rgb[0] * sa + d[i] * da * (1 - sa)) / outA);
+        d[i + 1] = Math.round((rgb[1] * sa + d[i + 1] * da * (1 - sa)) / outA);
+        d[i + 2] = Math.round((rgb[2] * sa + d[i + 2] * da * (1 - sa)) / outA);
+        d[i + 3] = Math.round(outA * 255);
+      } else {
+        d[i] = rgb[0]; d[i + 1] = rgb[1]; d[i + 2] = rgb[2]; d[i + 3] = 255;
+      }
+    };
+    const addOut = (d, w, h, outCol) => {
+      const src = new Uint8ClampedArray(d);
+      for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+        if (src[(y * w + x) * 4 + 3] > 0) continue;
+        if (src[((y - 1) * w + x) * 4 + 3] > 180 || src[((y + 1) * w + x) * 4 + 3] > 180 ||
+            src[(y * w + (x - 1)) * 4 + 3] > 180 || src[(y * w + (x + 1)) * 4 + 3] > 180) {
+          setAlphaPx(d, w, x, y, outCol);
+        }
+      }
+    };
+    const inPoly = (px, py, pts) => {
+      let ins = false;
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+        const xi = pts[i][0], yi = pts[i][1], xj = pts[j][0], yj = pts[j][1];
+        if (((yi > py) !== (yj > py)) && (px < (xj - xi) * (py - yi) / (yj - yi + 1e-6) + xi)) ins = !ins;
+      }
+      return ins;
+    };
+    const barkPx = (d, w, x, y, cx, hw, ramp, seed, isDry) => {
+      const nx = (x - cx) / Math.max(1, hw);
+      const groove = Math.sin(x * 1.15 + smoothNoise2D(x, y, 5.5, seed) * 3.8) * 0.16;
+      const grain = (smoothNoise2D(x * 1.8, y * 0.45, 4.0, seed + 7) - 0.5) * 0.28;
+      const grit = (hash2D(x, y, seed + 19) - 0.5) * 0.10;
+      const light = 0.56 - nx * 0.34 + groove + grain + grit;
+      if (!isDry && nx < -0.25 && smoothNoise2D(x, y, 4.5, seed + 91) > 0.68) {
+        setAlphaPx(d, w, x, y, pickR(MOSS, 0.35 + hash2D(x, y, seed + 99) * 0.65));
+      } else {
+        setAlphaPx(d, w, x, y, pickR(ramp, light));
+      }
+    };
+    const leafCluster = (d, w, h, cx, cy, rx, ry, ramp, seed, blossom = false) => {
+      const x0 = Math.max(1, Math.floor(cx - rx - 2)), x1 = Math.min(w - 2, Math.ceil(cx + rx + 2));
+      const y0 = Math.max(1, Math.floor(cy - ry - 2)), y1 = Math.min(h - 2, Math.ceil(cy + ry + 2));
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        const dx = (x - cx) / rx, dy = (y - cy) / ry;
+        const nEdge = (smoothNoise2D(x, y, 3.8, seed) - 0.5) * 0.52 + (hash2D(x, y, seed + 5) - 0.5) * 0.22;
+        const dist = Math.hypot(dx, dy) + nEdge;
+        if (dist > 0.98) continue;
+        const leafN = (smoothNoise2D(x, y, 2.7, seed + 17) - 0.5) * 0.36;
+        const dither = ((x + y) & 1) ? 0.05 : -0.05;
+        const shade = 0.56 - dx * 0.26 - dy * 0.32 - dist * 0.14 + leafN + dither;
+        if (blossom && shade > 0.78 && hash2D(x, y, seed + 141) > 0.93) setAlphaPx(d, w, x, y, hexToRgb("#ffb3d9"));
+        else setAlphaPx(d, w, x, y, pickR(ramp, shade));
+      }
+    };
+    const curvedBranch = (d, w, h, x0, y0, cx1, cy1, x1, y1, r0, r1, ramp, seed, isDry) => {
+      const steps = Math.max(10, Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 2.4));
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps, omt = 1 - t;
+        const bx = omt * omt * x0 + 2 * omt * t * cx1 + t * t * x1;
+        const by = omt * omt * y0 + 2 * omt * t * cy1 + t * t * y1;
+        const r = r0 + (r1 - r0) * t;
+        for (let oy = -Math.ceil(r); oy <= Math.ceil(r); oy++) {
+          for (let ox = -Math.ceil(r); ox <= Math.ceil(r); ox++) {
+            if (ox * ox + oy * oy <= r * r + 0.22) {
+              const px = Math.round(bx + ox), py = Math.round(by + oy);
+              if (px > 0 && px < w - 1 && py > 0 && py < h - 1) barkPx(d, w, px, py, bx, Math.max(1.1, r), ramp, seed, isDry);
+            }
+          }
+        }
+      }
+    };
+    const thickBranch = (d, w, h, x0, y0, x1, y1, r0, r1, ramp, seed, isDry) =>
+      curvedBranch(d, w, h, x0, y0, (x0 + x1) * 0.5, (y0 + y1) * 0.5, x1, y1, r0, r1, ramp, seed, isDry);
+
+    const bakeOneTree = (species, mode, swayPx = 0) => {
+      const W = 76, H = 112;
+      const c = makeCanvas(W, H), ctx = c.getContext("2d"), img = ctx.createImageData(W, H), d = img.data;
+      const cx = 38, baseY = 100;
+      const isDry = mode === "dry";
+      const ramp = isDry ? BARK_DRY : BARK_LUSH;
+
+      if (mode === "stump") {
+        thickBranch(d, W, H, cx - 3, baseY - 7, cx - 15, baseY + 1, 4.2, 1.5, BARK_LUSH, 21, false);
+        thickBranch(d, W, H, cx + 3, baseY - 7, cx + 16, baseY + 1, 4.2, 1.5, BARK_LUSH, 23, false);
+        thickBranch(d, W, H, cx - 1, baseY - 5, cx - 7, baseY + 4, 3.6, 1.6, BARK_LUSH, 25, false);
+        thickBranch(d, W, H, cx + 2, baseY - 5, cx + 8, baseY + 4, 3.4, 1.5, BARK_LUSH, 27, false);
+        for (let y = baseY - 16; y <= baseY; y++) {
+          const t = (y - (baseY - 16)) / 16, hw = (species === "pine" ? 5.6 : 6.6) + t * t * 3.8;
+          for (let x = Math.round(cx - hw); x <= Math.round(cx + hw); x++) barkPx(d, W, x, y, cx, hw, BARK_LUSH, 31, false);
+        }
+        for (let y = baseY - 19; y <= baseY - 13; y++) for (let x = cx - 7; x <= cx + 7; x++) {
+          const r = Math.hypot((x - cx) / (species === "pine" ? 6.2 : 7.2), (y - (baseY - 16)) / 3.0);
+          if (r <= 1.0) setAlphaPx(d, W, x, y, pickR(HEARTWOOD, 0.72 - r * 0.28 + (Math.sin(r * 13) > 0.25 ? 0.12 : -0.10)));
+        }
+        addOut(d, W, H, hexToRgb("#0d0704"));
+        ctx.putImageData(img, 0, 0);
+        return c;
+      }
+
+      if (species === "oak") {
+        thickBranch(d, W, H, cx - 4, baseY - 10, cx - 17, baseY + 2, 4.4, 1.5, ramp, 11, isDry);
+        thickBranch(d, W, H, cx + 4, baseY - 10, cx + 17, baseY + 2, 4.4, 1.5, ramp, 12, isDry);
+        thickBranch(d, W, H, cx - 1, baseY - 8, cx - 9, baseY + 5, 3.8, 1.6, ramp, 13, isDry);
+        thickBranch(d, W, H, cx + 2, baseY - 8, cx + 9, baseY + 5, 3.6, 1.5, ramp, 14, isDry);
+        for (let y = baseY - 46; y <= baseY; y++) {
+          const t = (y - (baseY - 46)) / 46, bend = Math.sin(t * Math.PI) * -1.8;
+          const hw = 5.4 + Math.pow(t, 2.2) * 5.2 + (t < 0.18 ? (0.18 - t) * 8 : 0);
+          for (let x = Math.round(cx + bend - hw); x <= Math.round(cx + bend + hw); x++) barkPx(d, W, x, y, cx + bend, hw, ramp, 15, isDry);
+        }
+        curvedBranch(d, W, H, cx - 2, baseY - 42, cx - 13, baseY - 50, cx - 25, baseY - 64, 4.0, 1.0, ramp, 16, isDry);
+        curvedBranch(d, W, H, cx + 2, baseY - 43, cx + 15, baseY - 51, cx + 26, baseY - 65, 3.8, 1.0, ramp, 17, isDry);
+        curvedBranch(d, W, H, cx, baseY - 45, cx - 2, baseY - 62, cx - 6, baseY - 84, 3.6, 0.9, ramp, 18, isDry);
+        if (isDry) {
+          curvedBranch(d, W, H, cx - 12, baseY - 51, cx - 16, baseY - 62, cx - 19, baseY - 76, 2.1, 0.7, ramp, 19, true);
+          curvedBranch(d, W, H, cx - 17, baseY - 56, cx - 24, baseY - 58, cx - 30, baseY - 62, 1.6, 0.6, ramp, 20, true);
+          curvedBranch(d, W, H, cx - 16, baseY - 66, cx - 21, baseY - 72, cx - 25, baseY - 79, 1.3, 0.5, ramp, 21, true);
+          curvedBranch(d, W, H, cx + 12, baseY - 52, cx + 14, baseY - 64, cx + 18, baseY - 78, 2.1, 0.7, ramp, 22, true);
+          curvedBranch(d, W, H, cx + 18, baseY - 57, cx + 24, baseY - 59, cx + 30, baseY - 63, 1.6, 0.6, ramp, 23, true);
+          curvedBranch(d, W, H, cx + 15, baseY - 68, cx + 21, baseY - 74, cx + 25, baseY - 80, 1.2, 0.5, ramp, 24, true);
+          curvedBranch(d, W, H, cx - 1, baseY - 58, cx + 7, baseY - 68, cx + 11, baseY - 84, 2.3, 0.7, ramp, 25, true);
+          curvedBranch(d, W, H, cx - 3, baseY - 68, cx - 10, baseY - 76, cx - 14, baseY - 88, 1.6, 0.6, ramp, 26, true);
+          curvedBranch(d, W, H, cx + 6, baseY - 71, cx + 3, baseY - 80, cx + 2, baseY - 91, 1.5, 0.5, ramp, 27, true);
+        } else {
+          const sx = swayPx;
+          leafCluster(d, W, H, cx - 17 + sx, baseY - 55, 16, 13, LEAF_OAK, 41, true);
+          leafCluster(d, W, H, cx + 17 + sx, baseY - 54, 16, 13, LEAF_OAK, 42, false);
+          leafCluster(d, W, H, cx + sx, baseY - 58, 19, 14, LEAF_OAK, 43, false);
+          leafCluster(d, W, H, cx - 11 + sx, baseY - 71, 16, 14, LEAF_OAK, 44, true);
+          leafCluster(d, W, H, cx + 11 + sx, baseY - 70, 15, 13, LEAF_OAK, 45, false);
+          leafCluster(d, W, H, cx + sx, baseY - 82, 16, 12, LEAF_OAK, 46, true);
+        }
+      } else {
+        thickBranch(d, W, H, cx - 3, baseY - 8, cx - 15, baseY + 2, 3.8, 1.3, ramp, 51, isDry);
+        thickBranch(d, W, H, cx + 3, baseY - 8, cx + 15, baseY + 2, 3.8, 1.3, ramp, 52, isDry);
+        thickBranch(d, W, H, cx, baseY - 6, cx - 5, baseY + 5, 3.2, 1.3, ramp, 53, isDry);
+        thickBranch(d, W, H, cx, baseY - 6, cx + 6, baseY + 5, 3.2, 1.3, ramp, 54, isDry);
+        for (let y = baseY - (isDry ? 91 : 64); y <= baseY; y++) {
+          const t = (y - (baseY - 91)) / 91, hw = 1.1 + Math.pow(Math.max(0, t), 1.35) * 6.0;
+          for (let x = Math.round(cx - hw); x <= Math.round(cx + hw); x++) barkPx(d, W, x, y, cx, hw, ramp, 55, isDry);
+        }
+        if (isDry) {
+          const tiers = [
+            { y: baseY - 27, spanL: 23, spanR: 22, liftL: 8, liftR: 7, r0: 2.4 },
+            { y: baseY - 41, spanL: 19, spanR: 20, liftL: 8, liftR: 9, r0: 2.2 },
+            { y: baseY - 55, spanL: 16, spanR: 15, liftL: 7, liftR: 8, r0: 1.9 },
+            { y: baseY - 68, spanL: 12, spanR: 12, liftL: 6, liftR: 6, r0: 1.6 },
+            { y: baseY - 80, spanL: 8,  spanR: 8,  liftL: 5, liftR: 5, r0: 1.2 }
+          ];
+          tiers.forEach((tr, idx) => {
+            curvedBranch(d, W, H, cx - 1, tr.y, cx - tr.spanL * 0.55, tr.y - tr.liftL * 0.2, cx - tr.spanL, tr.y - tr.liftL, tr.r0, 0.65, ramp, 60 + idx, true);
+            if (idx < 3) curvedBranch(d, W, H, cx - tr.spanL * 0.52, tr.y - tr.liftL * 0.35, cx - tr.spanL * 0.72, tr.y - tr.liftL * 0.8, cx - tr.spanL * 0.84, tr.y - tr.liftL - 5, 1.3, 0.55, ramp, 65 + idx, true);
+            curvedBranch(d, W, H, cx + 1, tr.y - 2, cx + tr.spanR * 0.55, tr.y - 2 - tr.liftR * 0.2, cx + tr.spanR, tr.y - 2 - tr.liftR, tr.r0, 0.65, ramp, 70 + idx, true);
+            if (idx < 3) curvedBranch(d, W, H, cx + tr.spanR * 0.5, tr.y - 2 - tr.liftR * 0.35, cx + tr.spanR * 0.7, tr.y - 2 - tr.liftR * 0.85, cx + tr.spanR * 0.82, tr.y - 2 - tr.liftR - 5, 1.3, 0.55, ramp, 75 + idx, true);
+          });
+          curvedBranch(d, W, H, cx, baseY - 86, cx - 3, baseY - 90, cx - 5, baseY - 94, 1.0, 0.5, ramp, 82, true);
+          curvedBranch(d, W, H, cx, baseY - 87, cx + 3, baseY - 91, cx + 4, baseY - 95, 1.0, 0.5, ramp, 83, true);
+        } else {
+          const tiers = [
+            { y: baseY - 28, span: 25, h: 16, sw: swayPx * 0.3 },
+            { y: baseY - 42, span: 22, h: 15, sw: swayPx * 0.5 },
+            { y: baseY - 56, span: 18, h: 14, sw: swayPx * 0.7 },
+            { y: baseY - 70, span: 13, h: 13, sw: swayPx * 0.9 },
+            { y: baseY - 83, span: 8,  h: 12, sw: swayPx * 1.1 }
+          ];
+          tiers.forEach((tr, ti) => {
+            for (let row = 0; row < tr.h; row++) {
+              const frac = row / tr.h, hw = Math.max(2, Math.round(tr.span * (0.25 + frac * 0.85)));
+              const y = tr.y - tr.h + row;
+              for (let x = Math.round(cx + tr.sw - hw); x <= Math.round(cx + tr.sw + hw); x++) {
+                if (row > tr.h - 3 && Math.sin((x - cx) * 0.7 + ti * 2) * 1.8 < -0.5) continue;
+                const nx = (x - (cx + tr.sw)) / Math.max(1, hw);
+                const needle = (smoothNoise2D(x * 1.4, y * 1.4, 2.5, 100 + ti) - 0.5) * 0.34;
+                setAlphaPx(d, W, x, y, pickR(LEAF_PINE, 0.58 - nx * 0.25 - frac * 0.28 + needle + (((x + y) & 1) ? 0.05 : -0.05)));
+              }
+            }
+          });
+          leafCluster(d, W, H, cx + swayPx, baseY - 94, 4, 6, LEAF_PINE, 119, false);
+        }
+      }
+      addOut(d, W, H, hexToRgb("#080c07"));
+      ctx.putImageData(img, 0, 0);
+      return c;
+    };
+
+    const paintRockMass = (d, W, H, poly, ridgeFn, ramp, seed, mossy, mossBias = 0, isStrata = false) => {
+      let minX = W, maxX = 0, minY = H, maxY = 0;
+      poly.forEach(([x, y]) => { if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; });
+      minX = Math.max(1, Math.floor(minX)); maxX = Math.min(W - 2, Math.ceil(maxX));
+      minY = Math.max(1, Math.floor(minY)); maxY = Math.min(H - 2, Math.ceil(maxY));
+      for (let y = minY; y <= maxY; y++) for (let x = minX; x <= maxX; x++) {
+        if (!inPoly(x, y, poly)) continue;
+        const ridgeX = ridgeFn(y), side = x < ridgeX ? 1 : -1;
+        const yFrac = (y - minY) / Math.max(1, maxY - minY), distRidge = Math.abs(x - ridgeX);
+        let shade = side > 0 ? (0.72 - yFrac * 0.24) : (0.34 - yFrac * 0.16);
+        if (distRidge < 2.2) shade += (side > 0 ? 0.16 : -0.06);
+        if (!inPoly(x - 1, y - 1, poly) && side > 0) shade += 0.18;
+        if (!inPoly(x, y - 2, poly)) shade += 0.14;
+        if (yFrac > 0.80) shade -= (yFrac - 0.80) * 1.1;
+        const grain = (smoothNoise2D(x, y, 4.4, seed) - 0.5) * 0.22 + (hash2D(x, y, seed + 13) - 0.5) * 0.12;
+        let crack = 0;
+        if (isStrata) {
+          const band = Math.sin((y + x * 0.18 + smoothNoise2D(x, y, 6.0, seed + 5) * 4.0) * 0.62);
+          if (band < -0.78) crack = -0.34; else if (band > 0.72 && side > 0) crack = 0.12;
+        } else {
+          if (Math.abs(Math.sin(x * 0.24 + y * 0.16 + smoothNoise2D(x, y, 5.2, seed + 9) * 3.2)) < 0.09) crack = -0.30;
+        }
+        const dither = ((x + y) & 1) ? 0.03 : -0.03;
+        if (mossy) {
+          const mossN = smoothNoise2D(x, y, 4.2, seed + 77), hang = Math.sin(x * 0.65 + seed) * 0.10;
+          const ledge = (!inPoly(x, y - 3, poly) || !inPoly(x - 2, y - 2, poly));
+          const cap = yFrac < (0.36 + mossBias + hang) && mossN > (side > 0 ? 0.34 : 0.52);
+          const lower = yFrac > 0.52 && yFrac < 0.85 && side > 0 && mossN > 0.66;
+          if ((ledge && mossN > 0.26) || cap || lower) {
+            setAlphaPx(d, W, x, y, pickR(MOSS, 0.54 + (side > 0 ? 0.20 : -0.18) - yFrac * 0.20 + (smoothNoise2D(x, y, 2.5, seed + 88) - 0.5) * 0.35 + dither));
+            continue;
+          }
+        }
+        setAlphaPx(d, W, x, y, pickR(ramp, shade + grain + crack + dither));
+      }
+    };
+
+    const bakeOneBoulder = (variant, mossy) => {
+      const W = 76, H = 88;
+      const c = makeCanvas(W, H), ctx = c.getContext("2d"), img = ctx.createImageData(W, H), d = img.data;
+      const cx = 38, baseY = 74;
+      const ramp = variant === "basalt" ? ROCK_WARM : ROCK;
+      if (variant === "spire") {
+        paintRockMass(d, W, H, [[cx+6,baseY-2],[cx+10,baseY-26],[cx+20,baseY-34],[cx+26,baseY-16],[cx+25,baseY],[cx+13,baseY+4]], (y) => cx + 17 - (baseY - y) * 0.08, ramp, 31, mossy, -0.04, false);
+        paintRockMass(d, W, H, [[cx-22,baseY-1],[cx-20,baseY-22],[cx-12,baseY-44],[cx-2,baseY-62],[cx+6,baseY-56],[cx+15,baseY-34],[cx+19,baseY-10],[cx+12,baseY+4],[cx-8,baseY+5]], (y) => cx - 2 + (baseY - y) * 0.04, ramp, 17, mossy, 0.05, false);
+        paintRockMass(d, W, H, [[cx-26,baseY+1],[cx-21,baseY-13],[cx-12,baseY-16],[cx-7,baseY-4],[cx-12,baseY+5],[cx-22,baseY+4]], () => cx - 16, ramp, 43, mossy, 0.02, false);
+      } else {
+        paintRockMass(d, W, H, [[cx-24,baseY-2],[cx-22,baseY-28],[cx-10,baseY-42],[cx+2,baseY-34],[cx-2,baseY+2]], () => cx - 13, ramp, 61, mossy, 0.02, true);
+        paintRockMass(d, W, H, [[cx-16,baseY+2],[cx-14,baseY-26],[cx-5,baseY-52],[cx+7,baseY-60],[cx+18,baseY-48],[cx+23,baseY-20],[cx+21,baseY],[cx+6,baseY+6],[cx-10,baseY+5]], (y) => cx + 5 - (baseY - y) * 0.05, ramp, 53, mossy, 0.04, true);
+        paintRockMass(d, W, H, [[cx-10,baseY+5],[cx-6,baseY-14],[cx+6,baseY-17],[cx+14,baseY-6],[cx+11,baseY+6]], () => cx + 3, ramp, 67, mossy, -0.02, true);
+      }
+      addOut(d, W, H, hexToRgb("#090b0f"));
+      ctx.putImageData(img, 0, 0);
+      return c;
+    };
+
+    const paintLooseRock = (d, W, H, poly, ramp, seed, flatTopRatio = 0.52) => {
+      let minX = W, maxX = 0, minY = H, maxY = 0;
+      poly.forEach(([x, y]) => { if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; });
+      const bw = Math.max(1, maxX - minX), bh = Math.max(1, maxY - minY), midX = (minX + maxX) * 0.5, splitY = minY + bh * flatTopRatio;
+      const shCx = midX + 1.2, shCy = maxY - 0.5, shRx = bw * 0.54, shRy = Math.max(1.8, bh * 0.28);
+      for (let y = Math.floor(shCy - shRy - 1); y <= Math.ceil(shCy + shRy + 1); y++) {
+        for (let x = Math.floor(shCx - shRx - 1); x <= Math.ceil(shCx + shRx + 1); x++) {
+          const dist = Math.hypot((x - shCx) / Math.max(1, shRx), (y - shCy) / Math.max(1, shRy));
+          if (dist < 1.0 && !inPoly(x, y, poly)) setAlphaPx(d, W, x, y, [5, 7, 10], Math.round((1 - dist) * 145));
+        }
+      }
+      const outCol = hexToRgb("#090b10");
+      for (let y = Math.max(1, Math.floor(minY) - 1); y <= Math.min(H - 2, Math.ceil(maxY) + 1); y++) {
+        for (let x = Math.max(1, Math.floor(minX) - 1); x <= Math.min(W - 2, Math.ceil(maxX) + 1); x++) {
+          if (inPoly(x, y, poly)) continue;
+          if (inPoly(x - 1, y, poly) || inPoly(x + 1, y, poly) || inPoly(x, y - 1, poly) || inPoly(x, y + 1, poly)) setAlphaPx(d, W, x, y, outCol);
+        }
+      }
+      for (let y = Math.max(1, Math.floor(minY)); y <= Math.min(H - 2, Math.ceil(maxY)); y++) {
+        for (let x = Math.max(1, Math.floor(minX)); x <= Math.min(W - 2, Math.ceil(maxX)); x++) {
+          if (!inPoly(x, y, poly)) continue;
+          const isTop = y < splitY + Math.sin((x - minX) * 0.45 + seed) * 1.3;
+          const nx = (x - midX) / (bw * 0.5), ny = (y - minY) / bh;
+          let sh = isTop ? (0.78 - nx * 0.14 - ny * 0.12) : (nx < 0.05 ? (0.48 - ny * 0.16) : (0.28 - ny * 0.12));
+          if (Math.abs(y - splitY) < 1.1 && nx < 0.35) sh += 0.12;
+          if (!inPoly(x, y + 1, poly)) sh -= 0.24;
+          const grain = (smoothNoise2D(x, y, 3.2, seed) - 0.5) * 0.18 + (hash2D(x, y, seed + 7) - 0.5) * 0.12;
+          setAlphaPx(d, W, x, y, pickR(ramp, sh + grain));
+        }
+      }
+    };
+
+    const bakeLooseRubble = (isWarm) => {
+      const W = 124, H = 78;
+      const c = makeCanvas(W, H), ctx = c.getContext("2d"), img = ctx.createImageData(W, H), d = img.data;
+      const cx = 62, cy = 42, ramp = isWarm ? ROCK_WARM : ROCK;
+      for (let y = 14; y < H - 10; y++) for (let x = 14; x < W - 14; x++) {
+        const dist = Math.hypot((x - cx) / 42, (y - cy) / 20) + (smoothNoise2D(x, y, 7, isWarm ? 9 : 3) - 0.5) * 0.35;
+        if (dist < 0.85 && hash2D(x, y, 41) > 0.42) setAlphaPx(d, W, x, y, ramp[2], Math.round((0.85 - dist) * 75));
+      }
+      const stones = isWarm ? [
+        { flat: 0.58, poly: [[cx-10,cy-22],[cx+4,cy-25],[cx+12,cy-20],[cx+9,cy-14],[cx-5,cy-13],[cx-13,cy-17]] },
+        { flat: 0.48, poly: [[cx-34,cy-11],[cx-21,cy-17],[cx-12,cy-11],[cx-17,cy-5],[cx-32,cy-4]] },
+        { flat: 0.45, poly: [[cx+14,cy-16],[cx+27,cy-19],[cx+36,cy-11],[cx+33,cy-4],[cx+20,cy-3],[cx+12,cy-9]] },
+        { flat: 0.44, poly: [[cx-18,cy-8],[cx-6,cy-16],[cx+7,cy-13],[cx+11,cy-4],[cx+4,cy+3],[cx-12,cy+2],[cx-19,cy-2]] },
+        { flat: 0.52, poly: [[cx-50,cy-1],[cx-41,cy-6],[cx-31,cy-3],[cx-30,cy+3],[cx-39,cy+6],[cx-49,cy+4]] },
+        { flat: 0.62, poly: [[cx+4,cy-3],[cx+19,cy-9],[cx+31,cy-3],[cx+27,cy+5],[cx+11,cy+6],[cx+2,cy+2]] },
+        { flat: 0.48, poly: [[cx+35,cy+1],[cx+44,cy-3],[cx+52,cy+2],[cx+49,cy+8],[cx+38,cy+8],[cx+33,cy+5]] },
+        { flat: 0.46, poly: [[cx-30,cy+4],[cx-19,cy-2],[cx-9,cy+2],[cx-8,cy+10],[cx-19,cy+13],[cx-29,cy+10]] },
+        { flat: 0.60, poly: [[cx-8,cy+9],[cx+4,cy+4],[cx+16,cy+7],[cx+18,cy+14],[cx+5,cy+18],[cx-7,cy+15]] },
+        { flat: 0.54, poly: [[cx+20,cy+9],[cx+29,cy+6],[cx+35,cy+11],[cx+28,cy+16],[cx+19,cy+14]] }
+      ] : [
+        { flat: 0.50, poly: [[cx-6,cy-23],[cx+7,cy-26],[cx+16,cy-20],[cx+12,cy-13],[cx-3,cy-14],[cx-9,cy-18]] },
+        { flat: 0.62, poly: [[cx-37,cy-9],[cx-24,cy-16],[cx-11,cy-12],[cx-12,cy-5],[cx-26,cy-2],[cx-36,cy-4]] },
+        { flat: 0.50, poly: [[cx+12,cy-14],[cx+25,cy-18],[cx+37,cy-12],[cx+35,cy-5],[cx+21,cy-2],[cx+11,cy-7]] },
+        { flat: 0.42, poly: [[cx-15,cy-6],[cx-4,cy-17],[cx+10,cy-12],[cx+13,cy-3],[cx+5,cy+4],[cx-11,cy+3],[cx-17,cy-1]] },
+        { flat: 0.52, poly: [[cx-49,cy+2],[cx-39,cy-5],[cx-30,cy-1],[cx-32,cy+6],[cx-43,cy+7],[cx-50,cy+5]] },
+        { flat: 0.46, poly: [[cx+6,cy-1],[cx+17,cy-8],[cx+29,cy-3],[cx+30,cy+6],[cx+18,cy+9],[cx+6,cy+5]] },
+        { flat: 0.50, poly: [[cx+36,cy+3],[cx+46,cy-2],[cx+53,cy+3],[cx+48,cy+9],[cx+38,cy+9]] },
+        { flat: 0.54, poly: [[cx-28,cy+5],[cx-16,cy-1],[cx-5,cy+4],[cx-7,cy+12],[cx-20,cy+13],[cx-29,cy+10]] },
+        { flat: 0.58, poly: [[cx-6,cy+10],[cx+7,cy+5],[cx+18,cy+10],[cx+14,cy+18],[cx-2,cy+19],[cx-8,cy+15]] },
+        { flat: 0.48, poly: [[cx+21,cy+11],[cx+30,cy+8],[cx+35,cy+13],[cx+29,cy+17],[cx+21,cy+15]] }
+      ];
+      stones.forEach((st, idx) => paintLooseRock(d, W, H, st.poly, ramp, (isWarm ? 300 : 120) + idx * 17, st.flat));
+      const pebbles = isWarm
+        ? [[cx-25,cy-19,4,3],[cx+22,cy-22,4,3],[cx-42,cy-8,5,3],[cx+41,cy-6,4,3],[cx-35,cy+12,5,3],[cx+36,cy+14,4,3],[cx-15,cy+17,5,3],[cx+15,cy+18,4,3],[cx-55,cy+3,4,2],[cx+54,cy+4,4,2],[cx-2,cy+20,4,3]]
+        : [[cx-21,cy-20,4,3],[cx+20,cy-21,5,3],[cx-43,cy-6,4,3],[cx+42,cy-5,5,3],[cx-36,cy+11,5,3],[cx+38,cy+13,4,3],[cx-14,cy+17,4,3],[cx+17,cy+19,4,2],[cx-54,cy+4,4,2],[cx+55,cy+5,3,2],[cx-4,cy+21,4,2]];
+      pebbles.forEach(([px0, py0, pw, ph], idx) => {
+        for (let dx = 0; dx < pw; dx++) setAlphaPx(d, W, px0 + dx + 1, py0 + ph, [5, 7, 10], 130);
+        for (let dy = -1; dy <= ph; dy++) for (let dx = -1; dx <= pw; dx++) {
+          if ((dx >= 0 && dx < pw && dy >= 0 && dy < ph) || ((dx === -1 || dx === pw) && (dy === -1 || dy === ph))) continue;
+          setAlphaPx(d, W, px0 + dx, py0 + dy, hexToRgb("#0a0c11"), 220);
+        }
+        for (let dy = 0; dy < ph; dy++) for (let dx = 0; dx < pw; dx++) {
+          setAlphaPx(d, W, px0 + dx, py0 + dy, pickR(ramp, (dy === 0 ? 0.72 : 0.34) - (dx / Math.max(1, pw)) * 0.2 + (hash2D(px0 + dx, py0 + dy, 500 + idx) - 0.5) * 0.15));
+        }
+      });
+      ctx.putImageData(img, 0, 0);
+      return c;
+    };
+
+    return {
+      trees: {
+        oak: { lush: [-1, 0, 1, 0].map((sw) => bakeOneTree("oak", "lush", sw)), dry: bakeOneTree("oak", "dry", 0), stump: bakeOneTree("oak", "stump", 0) },
+        pine: { lush: [-1, 0, 1, 0].map((sw) => bakeOneTree("pine", "lush", sw)), dry: bakeOneTree("pine", "dry", 0), stump: bakeOneTree("pine", "stump", 0) }
+      },
+      boulders: {
+        spire: { plain: bakeOneBoulder("spire", false), mossy: bakeOneBoulder("spire", true), rubble: bakeLooseRubble(false) },
+        basalt: { plain: bakeOneBoulder("basalt", false), mossy: bakeOneBoulder("basalt", true), rubble: bakeLooseRubble(true) }
+      }
+    };
+  }
+
   const ZERO_IDX = { lava: 0, coal: 0, circuit: 0, magnet: 0, ocean: 0, mist: 0, fan: 0, dark: 0, cloud: 0, sand: 0, earth: 0 };
+  const rootedSprites = bakeRootedStructureSprites();
 
   const sprites = {
     boardFrames: { 5: bakeBoardFrame(5) },
     concrete: bakeConcreteTile(),
     tileStone: null,
+    trees: rootedSprites.trees,
+    boulders: rootedSprites.boulders,
     droneP1Frames: bakeScoutDroneFrames(false),
     droneP2Frames: bakeScoutDroneFrames(true),
     ghostWingFrames: bakeGhostWingFrames("front"),
@@ -6303,6 +6915,7 @@
 
   function tickCrumbleTimers() {
     tickProtectedTiles();
+    tickDebris();
     if (state.crumbleTimers.size === 0) return;
     let changed = false;
     state.crumbleTimers.forEach((entry, key) => {
@@ -6324,6 +6937,7 @@
         }
       }
     });
+    if (changed) syncStructureFloorStates(true);
   }
 
   function applyLavaDamage(unit, reasonText) {
@@ -7872,17 +8486,19 @@
           impact.objs.forEach((hitO) => {
             const hitIsPhantasm = isPhantasmObject(hitO);
             const hitIsDrone = isScoutDroneObject(hitO);
-            const hitIsStone = !hitIsPhantasm && !hitIsDrone;
+            const hitIsRooted = isObjectRooted(hitO);
+            const hitIsStone = isTileStoneObject(hitO);
             if (hitIsPhantasm) anyPhantasmHit = true;
-            const objLbl = hitIsPhantasm ? hitO.name : hitIsDrone ? hitO.name : "Tile Stone";
+            const objLbl = hitIsPhantasm ? hitO.name : hitIsDrone ? hitO.name : getStructureDisplayName(hitO);
             const aoeTag = multiCount > 1 ? " AOE" : "";
 
             if (!noDamage) hitO.hp = Math.max(0, hitO.hp - crushDmg);
             if (!noDamage && hitO.hp <= 0) {
               if (hitIsDrone) clearDroneHuntLock(hitO, "crushed by Tile Stone");
               state.objects = state.objects.filter((o) => o.id !== hitO.id);
-              pushLog(`${objLbl} at ${coordLabel(impact.row, impact.col)} took ${crushDmg}${aoeTag} collision DMG and was ${hitIsPhantasm ? "DEFEATED" : hitIsDrone ? "DESTROYED" : "SHATTERED"}!`);
-            } else if (impact.displaceTo) {
+              spawnStructureDebris(hitO);
+              pushLog(`${objLbl} at ${coordLabel(impact.row, impact.col)} took ${crushDmg}${aoeTag} collision DMG and was ${hitIsPhantasm ? "DEFEATED" : hitIsDrone ? "DESTROYED" : isTreeObject(hitO) ? "FELLED (left a Stump!)" : isBoulderObject(hitO) ? "SMASHED (left Rubble!)" : "SHATTERED"}!`);
+            } else if (impact.displaceTo && !hitIsRooted) {
               const dispTile = tileAt(impact.displaceTo.row, impact.displaceTo.col);
               const oldLbl = coordLabel(hitO.row, hitO.col);
               const dispLbl = coordLabel(impact.displaceTo.row, impact.displaceTo.col);
@@ -7892,6 +8508,7 @@
                 state.objects = state.objects.filter((o) => o.id !== hitO.id);
                 state.grid[impact.displaceTo.row][impact.displaceTo.col] = dMimic;
                 state.crumbleTimers.delete(tileKey(impact.displaceTo.row, impact.displaceTo.col));
+                syncStructureFloorStates(true);
                 pushLog(`Tile Stone at ${oldLbl} was shoved into Void Space ${dispLbl}, vanished, and transformed it into a ${dLabel}!`);
               } else if (hitIsStone && dispTile === "cloud") {
                 state.objects = state.objects.filter((o) => o.id !== hitO.id);
@@ -7909,7 +8526,7 @@
                 pushLog(`${objLbl} at ${coordLabel(impact.row, impact.col)} took ${crushDmg}${aoeTag} collision DMG (${hitO.hp}/${hitO.maxHp} HP)!`);
               }
             } else if (!noDamage) {
-              pushLog(`${objLbl} at ${coordLabel(impact.row, impact.col)} took ${crushDmg}${aoeTag} collision DMG (${hitO.hp}/${hitO.maxHp} HP)!`);
+              pushLog(`${objLbl} at ${coordLabel(impact.row, impact.col)} took ${crushDmg}${aoeTag} collision DMG (${hitO.hp}/${hitO.maxHp} HP${hitIsRooted ? " · ROOTED!" : ""})!`);
             }
           });
           if (!noDamage) {
@@ -7996,6 +8613,36 @@
         pushLog(`${pusher.name} jumped out ${fromLabel} → ${toLabel} with ${pc.cardName || "Solar Fangs"}!`);
         state.inspectedTile = { row, col };
         syncDroneHuntLocks();
+        refreshReachable();
+        syncUI();
+      });
+      return;
+    }
+    if (pc.pushKind === "grapple_dodge") {
+      breakTempBlockIfAny(pusher, "grapple-dodged with Solar Palm");
+      cancelSiegeModeOnMove(pusher, "grapple-dodged with Solar Palm");
+      const fromLabel = coordLabel(pusher.row, pusher.col);
+      const toLabel = coordLabel(row, col);
+      const anchor = objectById(pc.stoneId);
+      const anchorName = anchor ? getStructureDisplayName(anchor) : "Rooted Structure";
+      const anchorCoord = anchor ? coordLabel(anchor.row, anchor.col) : "";
+      const savedSlam = pc.stoneSlamPa || null;
+      const prbTag = pc.prbText ? ` (${pc.prbText}, d8: ${pc.rollSummary || "?"})` : "";
+      pushLog(`Solar Palm GRAPPLE DODGE${prbTag}! ${pusher.name} grappled off ${anchorName}${anchorCoord ? ` (${anchorCoord})` : ""} ${fromLabel} → ${toLabel}!`);
+      state.hitFx = { row, col, text: "GRAPPLE DODGE!", fxType: "dodge", framesLeft: 44, maxFrames: 44 };
+      animateUnitAlongPath(pusher.id, [{ row: pusher.row, col: pusher.col }, { row, col }], 0.16, () => {
+        state.inspectedTile = { row, col };
+        if (isOnTileType(pusher, "lava")) {
+          applyLavaDamage(pusher, "grappled onto");
+        }
+        triggerCrumbleAt(row, col);
+        syncDroneHuntLocks();
+        if (savedSlam) {
+          finalizeTileStoneSlam(savedSlam, "dodge");
+          return;
+        }
+        if (resumePveAiQueueIfPending()) return;
+        if (onTutorialReactionResolved()) return;
         refreshReachable();
         syncUI();
       });
@@ -8444,6 +9091,7 @@
     const nextMeta = TILE_META[nextTile] || { label: nextTile };
     state.grid[row][col] = nextTile;
     state.crumbleTimers.delete(k);
+    syncStructureFloorStates(true);
     const ownerPalKey = activeUnit.id === "p1" ? P1_PAL_KEY : P2_PAL_KEY;
     state.protectedTiles.set(k, {
       row,
@@ -8928,36 +9576,62 @@
       return;
     }
 
-    // Solar Palm against Tile Stone: 0 DMG — PUSH or PULL!
+    // Solar Palm against Structures: Tile Stone (0 DMG PUSH/PULL) or ROOTED Tree/Boulder (GRAPPLE on PULL, or Melee Strike when adjacent!)
     if (card.id === "solar_palm") {
-      if (objMode === "pull") {
+      if (isObjectRooted(obj)) {
         const pullInfo = getPalmPullInfoForObject(activeUnit, obj);
-        if (!pullInfo) { refreshReachable(); syncUI(); return; }
-        resolveTileStoneSlide(activeUnit, obj, pullInfo.landRow, pullInfo.landCol, "pulled", { offerPushAfterPull: true });
+        if (objMode === "pull" || (pullInfo && pullInfo.isGrapple)) {
+          if (!pullInfo || !pullInfo.isGrapple) { refreshReachable(); syncUI(); return; }
+          const fromLbl = coordLabel(activeUnit.row, activeUnit.col);
+          const toLbl = coordLabel(pullInfo.landRow, pullInfo.landCol);
+          const objLbl = getStructureDisplayName(obj);
+          breakTempBlockIfAny(activeUnit, "grappled with Solar Palm");
+          cancelSiegeModeOnMove(activeUnit, "grappled with Solar Palm");
+          animateUnitAlongPath(activeUnit.id, pullInfo.path, 0.24, () => {
+            syncDroneHuntLocks();
+            state.inspectedTile = { row: activeUnit.row, col: activeUnit.col };
+            state.hitFx = { row: activeUnit.row, col: activeUnit.col, text: "GRAPPLED!", fxType: "dodge", framesLeft: 44, maxFrames: 44 };
+            pushLog(`${activeUnit.name} ${via}pulled on ROOTED ${objLbl} (${coordLabel(obj.row, obj.col)}) with Solar Palm — grappled ${fromLbl} → ${toLbl}!`);
+            if (isOnTileType(activeUnit, "lava")) {
+              applyLavaDamage(activeUnit, "grappled onto");
+            }
+            triggerCrumbleAt(activeUnit.row, activeUnit.col);
+            refreshReachable();
+            syncUI();
+          });
+          return;
+        }
+        // Adjacent Solar Palm on a ROOTED Tree/Boulder falls through to deal normal melee damage!
+      } else {
+        if (objMode === "pull") {
+          const pullInfo = getPalmPullInfoForObject(activeUnit, obj);
+          if (!pullInfo) { refreshReachable(); syncUI(); return; }
+          resolveTileStoneSlide(activeUnit, obj, pullInfo.landRow, pullInfo.landCol, "pulled", { offerPushAfterPull: true });
+          return;
+        }
+        const strike = getMeleeStrikeInfoForObject(activeUnit, obj, card);
+        const didLunge = Boolean(strike.canHit && strike.isLunge && strike.path);
+        const openPush = () => {
+          const opts = getTileStonePushOptions(obj, activeUnit);
+          if (opts.length === 0) { refreshReachable(); syncUI(); return; }
+          pushLog(`${activeUnit.name} ${via}struck Tile Stone at ${coordLabel(obj.row, obj.col)} with Solar Palm (0 DMG) — choose PUSH direction!`);
+          state.pushChoice = {
+            pushKind: "tile_stone",
+            pusherId: activeUnit.id,
+            stoneId: obj.id,
+            options: opts,
+            followIntoTile: didLunge ? { row: obj.row, col: obj.col } : null
+          };
+          refreshReachable();
+          syncUI();
+        };
+        if (didLunge) {
+          animateUnitAlongPath(activeUnit.id, strike.path, 0.22, openPush);
+        } else {
+          openPush();
+        }
         return;
       }
-      const strike = getMeleeStrikeInfoForObject(activeUnit, obj, card);
-      const didLunge = Boolean(strike.canHit && strike.isLunge && strike.path);
-      const openPush = () => {
-        const opts = getTileStonePushOptions(obj, activeUnit);
-        if (opts.length === 0) { refreshReachable(); syncUI(); return; }
-        pushLog(`${activeUnit.name} ${via}struck Tile Stone at ${coordLabel(obj.row, obj.col)} with Solar Palm (0 DMG) — choose PUSH direction!`);
-        state.pushChoice = {
-          pushKind: "tile_stone",
-          pusherId: activeUnit.id,
-          stoneId: obj.id,
-          options: opts,
-          followIntoTile: didLunge ? { row: obj.row, col: obj.col } : null
-        };
-        refreshReachable();
-        syncUI();
-      };
-      if (didLunge) {
-        animateUnitAlongPath(activeUnit.id, strike.path, 0.22, openPush);
-      } else {
-        openPush();
-      }
-      return;
     }
 
     // Standard Melee / Shot attack against a Tile Stone or enemy Scout Drone!
@@ -9057,13 +9731,17 @@
     const dealToStone = () => {
       obj.hp = Math.max(0, obj.hp - dmg);
       const lbl = coordLabel(obj.row, obj.col);
+      const sName = getStructureDisplayName(obj);
       if (obj.hp <= 0) {
         state.objects = state.objects.filter((o) => o.id !== obj.id);
-        state.hitFx = { row: obj.row, col: obj.col, text: "SHATTERED!", fxType: "attack", framesLeft: 48, maxFrames: 48 };
-        pushLog(`${activeUnit.name} ${via}destroyed the Tile Stone at ${lbl} with ${card.name} (${dmg} DMG)!${fangsNote}`);
+        spawnStructureDebris(obj);
+        const fxWord = isTreeObject(obj) ? "FELLED!" : isBoulderObject(obj) ? "SMASHED!" : "SHATTERED!";
+        const debrisNote = isTreeObject(obj) ? " (left a Stump for 2R!)" : isBoulderObject(obj) ? " (left Rubble for 2R!)" : "";
+        state.hitFx = { row: obj.row, col: obj.col, text: fxWord, fxType: "attack", framesLeft: 48, maxFrames: 48 };
+        pushLog(`${activeUnit.name} ${via}destroyed the ${sName} at ${lbl} with ${card.name} (${dmg} DMG)${debrisNote}!${fangsNote}`);
       } else {
         state.hitFx = { row: obj.row, col: obj.col, text: `-${dmg} HP`, fxType: "attack", framesLeft: 44, maxFrames: 44 };
-        pushLog(`${activeUnit.name} ${via}hit Tile Stone at ${lbl} with ${card.name} for ${dmg} DMG (${obj.hp}/${obj.maxHp} HP left).${fangsNote}`);
+        pushLog(`${activeUnit.name} ${via}hit ${sName} at ${lbl} with ${card.name} for ${dmg} DMG (${obj.hp}/${obj.maxHp} HP left).${fangsNote}`);
       }
       refreshReachable();
       syncUI();
@@ -9297,6 +9975,7 @@
     state.grid[row][col] = nextTile;
     const tk = tileKey(row, col);
     state.crumbleTimers.delete(tk);
+    syncStructureFloorStates(true);
     const hadProtected = Boolean(state.protectedTiles && state.protectedTiles.delete(tk));
     const fxText = nextTile === "cracked"
       ? "CRACKED!"
@@ -10286,7 +10965,9 @@
     }
     const pick = pa.palmStonePick;
     const defender = state.units[pa.defenderId];
-    const plans = (pick.plans && pick.plans.length) ? pick.plans : getSolarPalmBlockPlans(pa, defender);
+    const plans = (pick.plans && pick.plans.length)
+      ? pick.plans
+      : (pick.reactMode === "palm_grapple_dodge" ? getSolarPalmGrappleDodgePlans(pa, defender) : getSolarPalmBlockPlans(pa, defender));
     const chosenPlan = plans.find((p) => p.stone && p.stone.row === hit.row && p.stone.col === hit.col);
     if (!chosenPlan) {
       cancelPalmStoneBoardPick();
@@ -10357,6 +11038,14 @@
     const launchWithMode = (reactMode, plans) => {
       if (cmdUsed || !plans.length) return;
       const baseSpecial = opts.baseSpecialInfo ? { ...opts.baseSpecialInfo } : (isCmd ? { kind: "command", commandId: "solar_palm" } : { kind: "hand" });
+      if (reactMode === "palm_grapple_dodge" && plans.length === 1) {
+        startReactionClash("solar_palm", opts.handIdx !== undefined ? opts.handIdx : null, {
+          ...baseSpecial,
+          reactMode,
+          stoneId: plans[0].stoneId
+        });
+        return;
+      }
       pa.palmStonePick = {
         reactMode,
         handIdx: opts.handIdx !== undefined ? opts.handIdx : null,
@@ -10397,6 +11086,37 @@
       `;
       btn.addEventListener("click", () => launchWithMode("palm_block", blockPlans));
       out.push(btn);
+    }
+
+    // 2. DODGE (Grapple off a ROOTED Tree / Boulder within 2px + LOS — manually pick an adjacent landing space on success!)
+    const grapplePlans = getSolarPalmGrappleDodgePlans(pa, defender);
+    if (grapplePlans.length > 0) {
+      const gCalc = computeReactionPrb(attacker, atkCard, defender, defCard, isShot, copyKind, "palm_grapple_dodge");
+      const gPrbClass = gCalc.prbMode ? "mystery" : (gCalc.prb > 0 ? "pos" : gCalc.prb < 0 ? "neg" : "neu");
+      const fogNote = !gCalc.prbMode && gCalc.tileBonus > 0 ? ` · <strong>${gCalc.tileBonusLabel}</strong>` : "";
+      const gRngNote = !gCalc.prbMode && gCalc.rangeBonus > 0 ? ` · <strong>${gCalc.rangeBonusLabel}</strong>` : "";
+      const gPreview = grapplePlans.length === 1
+        ? `Grapple off <strong>${getStructureDisplayName(grapplePlans[0].stone)} (${coordLabel(grapplePlans[0].stone.row, grapplePlans[0].stone.col)})</strong> — pick from <strong>${grapplePlans[0].landingTiles.length}</strong> adjacent ${grapplePlans[0].landingTiles.length === 1 ? "space" : "spaces"} on success!`
+        : `Choose 1 of <strong>${grapplePlans.length} Rooted structures</strong> to GRAPPLE to (pick adjacent landing space on success)`;
+      const gBtn = document.createElement("button");
+      gBtn.type = "button";
+      gBtn.className = "battle-card card-object" + cardBaseCls;
+      gBtn.disabled = cmdUsed;
+      gBtn.innerHTML = `
+        <div class="card-tags-row">
+          ${extraPrefixPill}
+          <span class="card-tag-pill tag-class-memory">MEMORY</span>
+          <span class="card-tag-pill tag-pull">GRAPPLE</span>
+          <span class="card-tag-pill tag-dodge">DODGE</span>
+        </div>
+        ${badgeRow}
+        <span class="card-name">Solar Palm · Grapple Dodge</span>
+        <span class="prb-badge ${gPrbClass}">${formatPrb(gCalc.prb, gCalc)}</span>
+        <span class="card-desc">${prbRuleText(gCalc.prb, gCalc)}<br/>MBL · ${gPreview}${fogNote}${gRngNote}</span>
+        <span class="card-cta" style="color:#7dd3fc">${cmdUsed ? cmdCtaUsed : grapplePlans.length > 1 ? `▶ PICK TARGET TO GRAPPLE (${spendLbl})` : `▶ GRAPPLE DODGE (${spendLbl})`}</span>
+      `;
+      gBtn.addEventListener("click", () => launchWithMode("palm_grapple_dodge", grapplePlans));
+      out.push(gBtn);
     }
 
     return out;
@@ -11532,6 +12252,7 @@
     const onTrainingMat = isOnTileType(defender, "training_mat");
 
     let palmBlockPlan = null;
+    let palmGrapplePlan = null;
     if (defCardId === "solar_palm" && reactMode === "palm_block") {
       const bPlans = getSolarPalmBlockPlans(pa, defender);
       const picked = bPlans.find((p) => p.stoneId === chosenStoneId) || bPlans[0];
@@ -11543,6 +12264,16 @@
         placeCol: picked.placeCol,
         bounceRow: picked.bounceRow,
         bounceCol: picked.bounceCol
+      };
+    } else if (defCardId === "solar_palm" && reactMode === "palm_grapple_dodge") {
+      const gPlans = getSolarPalmGrappleDodgePlans(pa, defender);
+      const picked = gPlans.find((p) => p.stoneId === chosenStoneId) || gPlans[0];
+      if (!picked) return;
+      palmGrapplePlan = {
+        structureId: picked.stoneId,
+        structureName: getStructureDisplayName(picked.stone),
+        structureCoord: coordLabel(picked.stone.row, picked.stone.col),
+        landingTiles: picked.landingTiles.map((t) => ({ row: t.row, col: t.col }))
       };
     }
 
@@ -11733,7 +12464,8 @@
       gainedPractice,
       stonePlan,
       palmBlockPlan,
-      stoneId: palmBlockPlan ? palmBlockPlan.stoneId : null,
+      palmGrapplePlan,
+      stoneId: palmBlockPlan ? palmBlockPlan.stoneId : (palmGrapplePlan ? palmGrapplePlan.structureId : null),
       rollSummary: rolls.map((r) => r.val).join("→")
     };
 
@@ -11796,6 +12528,9 @@
     const reactMode = pa.clash.reactMode || null;
     const atkDmg = isStoneSlam ? pa.slamDmg : calcCardDamage(atkCard, attacker, isShot);
     const savedPalmBlockPlan = pa.clash.palmBlockPlan ? { ...pa.clash.palmBlockPlan } : null;
+    const savedPalmGrapplePlan = pa.clash.palmGrapplePlan
+      ? { ...pa.clash.palmGrapplePlan, landingTiles: (pa.clash.palmGrapplePlan.landingTiles || []).map((t) => ({ row: t.row, col: t.col })) }
+      : null;
     const savedStoneId = pa.clash.stoneId || null;
     closeReactionOverlay();
 
@@ -12006,6 +12741,29 @@
       return;
     }
     if (succeeded && effReactKind === "DODGE") {
+      if (reactMode === "palm_grapple_dodge" && savedPalmGrapplePlan && savedPalmGrapplePlan.landingTiles.length > 0) {
+        state.pushChoice = {
+          pushKind: "grapple_dodge",
+          pusherId: defender.id,
+          targetId: null,
+          stoneId: savedPalmGrapplePlan.structureId,
+          forced: true,
+          cardName: "Solar Palm",
+          prbText: formatPrb(calc.prb, calc),
+          rollSummary,
+          stoneSlamPa: savedSlamPa,
+          options: savedPalmGrapplePlan.landingTiles
+        };
+        if (isTutorialMode() && defender.id === "p2") {
+          const safeOpts = savedPalmGrapplePlan.landingTiles.filter((n) => !GAUNTLET_HARD_BLOCK_TILES.has(tileAt(n.row, n.col)));
+          const pool = safeOpts.length > 0 ? safeOpts : savedPalmGrapplePlan.landingTiles;
+          const pick = pool[Math.floor(Math.random() * pool.length)];
+          executeSolarPalmPush(pick.row, pick.col);
+          return;
+        }
+        syncUI();
+        return;
+      }
       if (defCard.stationaryDodge) {
         const justUnlocked = !defender.demonTime;
         defender.demonTime = true;
@@ -12241,7 +12999,7 @@
       const atkSourceName = pa.isStoneSlam ? "Pushed Tile Stone" : atkCard.name;
       actEl.innerHTML = "";
 
-      if (succeeded && effReactKind === "DODGE" && !defCard.stationaryDodge && !defCard.dodgeStrike) {
+      if (succeeded && effReactKind === "DODGE" && !defCard.stationaryDodge && !defCard.dodgeStrike && pa.clash.reactMode !== "palm_grapple_dodge") {
         const rawNeighbors = getCardinalNeighbors(defender.row, defender.col);
         const neighbors = atkCard.aoe
           ? rawNeighbors.filter((n) => calcGridDistHalf(attacker.row, attacker.col, n.row, n.col) > (atkCard.aoeRangeHalf || 4))
@@ -12373,7 +13131,12 @@
         }
       } else if (succeeded && effReactKind === "DODGE") {
         outEl.className = "clash-outcome success";
-        if (defCard.dodgeStrike) {
+        if (pa.clash.reactMode === "palm_grapple_dodge" && pa.clash.palmGrapplePlan) {
+          const gp = pa.clash.palmGrapplePlan;
+          outEl.textContent = isLocalPlayerSide(pa.defenderId)
+            ? `GRAPPLE DODGE SUCCESS! ${defender.name} avoids all damage! Choose a space adjacent to ${gp.structureName} (${gp.structureCoord}) to land!`
+            : `GRAPPLE DODGE SUCCESS! ${defender.name} avoids all damage — waiting for ${defender.name} to choose a landing space…`;
+        } else if (defCard.dodgeStrike) {
           const strikeDmg = calcCardDamage(defCard, defender, false);
           const willTeleport = defender.row !== attacker.row || defender.col !== attacker.col;
           outEl.textContent = willTeleport
@@ -12405,7 +13168,9 @@
       const contBtn = document.createElement("button");
       contBtn.type = "button";
       contBtn.className = "end-turn-btn";
-      contBtn.textContent = "Continue";
+      contBtn.textContent = (succeeded && effReactKind === "DODGE" && pa.clash.reactMode === "palm_grapple_dodge" && isLocalPlayerSide(pa.defenderId))
+        ? "▶ Choose Landing Space"
+        : "Continue";
       contBtn.addEventListener("click", () => resolveReactionContinue(false));
       actEl.appendChild(contBtn);
     }
@@ -13458,20 +14223,28 @@
           return;
         }
         const intang = isObjectIntangible(stone);
+        const rooted = isObjectRooted(stone);
+        const sName = getStructureDisplayName(stone);
         const mimicName = (TILE_META[stone.mimicTile || "concrete"] && TILE_META[stone.mimicTile || "concrete"].label) || "Concrete Tile";
-        const statePill = intang
+        const subMeta = isTreeObject(stone)
+          ? (stone.dry ? "Dry (Non-Soil/Ocean)" : "Lush (Soil/Ocean)")
+          : isBoulderObject(stone)
+            ? (stone.mossy ? "Mossy Natural Rock" : "Natural Rock")
+            : mimicName;
+        const statePill = (intang
           ? `<span class="card-tag-pill tag-intangible">INTANGIBLE</span>`
-          : `<span class="card-tag-pill tag-massive">MASSIVE</span>`;
+          : `<span class="card-tag-pill tag-massive">MASSIVE</span>`)
+          + (rooted ? `<span class="card-tag-pill tag-rooted">ROOTED</span>` : "");
         if (card.id === "solar_palm") {
-          if (ot.strike && ot.strike.canHit) {
+          if (ot.strike && ot.strike.canHit && !rooted) {
             const pushBtn = document.createElement("button");
             pushBtn.type = "button";
             pushBtn.className = "battle-card card-object";
             pushBtn.innerHTML = `
               <div class="card-tags-row"><span class="card-tag-pill tag-push">PUSH</span>${statePill}</div>
-              <span class="card-name">Push ${intang ? "Intangible " : ""}Tile Stone (${lbl})</span>
-              <span class="card-dmg-stat object">${stone.hp}/${stone.maxHp} HP · ${mimicName}</span>
-              <span class="card-desc">Shove this Tile Stone up to 2px (0 DMG)! ${intang ? "Becomes solid off Fog; fills Void Spaces or falls through Cloud Spaces." : `Deals up to ${Math.min(stone.hp, calcCardDamage(card, user, false))} DMG (capped by Solar Palm / Stone HP) to non-HEAVY targets it slams into (reactable).`}</span>
+              <span class="card-name">Push ${intang ? "Intangible " : ""}${sName} (${lbl})</span>
+              <span class="card-dmg-stat object">${stone.hp}/${stone.maxHp} HP · ${subMeta}</span>
+              <span class="card-desc">Shove this Tile Stone up to 3px (0 DMG)! ${intang ? "Becomes solid off Fog; fills Void Spaces or falls through Cloud Spaces." : `Deals up to ${Math.min(stone.hp, calcCardDamage(card, user, false))} DMG (capped by Solar Palm / Stone HP) to non-HEAVY targets it slams into (reactable).`}</span>
               <span class="card-cta" style="color:#fed7aa">▶ PUSH TILE STONE</span>
             `;
             pushBtn.addEventListener("click", () => {
@@ -13480,18 +14253,37 @@
               launchObjectAttackCard(cur.cardId, cur.src, stone.id, "push");
             });
             grid.appendChild(pushBtn);
+          } else if (ot.strike && ot.strike.canHit && rooted) {
+            const dmg = calcCardDamage(card, user, false);
+            const hitBtn = document.createElement("button");
+            hitBtn.type = "button";
+            hitBtn.className = "battle-card card-object";
+            hitBtn.innerHTML = `
+              <div class="card-tags-row"><span class="card-tag-pill tag-melee">STRIKE</span>${statePill}</div>
+              <span class="card-name">Strike ${sName} (${lbl})</span>
+              <span class="card-dmg-stat object">${stone.hp}/${stone.maxHp} HP · -${dmg} DMG</span>
+              <span class="card-desc">ROOTED structure cannot be pushed — punch it directly for ${dmg} DMG!</span>
+              <span class="card-cta">▶ STRIKE ${sName.toUpperCase()}</span>
+            `;
+            hitBtn.addEventListener("click", () => {
+              const cur = state.attackTargetChoice;
+              state.attackTargetChoice = null;
+              launchObjectAttackCard(cur.cardId, cur.src, stone.id, "attack");
+            });
+            grid.appendChild(hitBtn);
           }
           if (ot.pullInfo) {
+            const isGrapple = Boolean(ot.pullInfo.isGrapple);
             const pullBtn = document.createElement("button");
             pullBtn.type = "button";
             pullBtn.className = "battle-card card-object";
             pullBtn.style.borderColor = "rgba(232, 121, 249, 0.65)";
             pullBtn.innerHTML = `
-              <div class="card-tags-row"><span class="card-tag-pill tag-pull">PULL</span>${statePill}</div>
-              <span class="card-name">Pull ${intang ? "Intangible " : ""}Tile Stone (${lbl})</span>
-              <span class="card-dmg-stat object">${stone.hp}/${stone.maxHp} HP · ${mimicName}</span>
-              <span class="card-desc">Reel this Tile Stone to ${coordLabel(ot.pullInfo.landRow, ot.pullInfo.landCol)} (0 DMG)!</span>
-              <span class="card-cta" style="color:#f5d0fe">▶ PULL TILE STONE</span>
+              <div class="card-tags-row"><span class="card-tag-pill tag-pull">${isGrapple ? "GRAPPLE" : "PULL"}</span>${statePill}</div>
+              <span class="card-name">${isGrapple ? "Grapple to" : "Pull"} ${intang && !isGrapple ? "Intangible " : ""}${sName} (${lbl})</span>
+              <span class="card-dmg-stat object">${stone.hp}/${stone.maxHp} HP · ${subMeta}</span>
+              <span class="card-desc">${isGrapple ? `ROOTED structure won't budge — pulls YOU to ${coordLabel(ot.pullInfo.landRow, ot.pullInfo.landCol)} (0 MP)!` : `Reel this Tile Stone to ${coordLabel(ot.pullInfo.landRow, ot.pullInfo.landCol)} (0 DMG)!`}</span>
+              <span class="card-cta" style="color:#f5d0fe">▶ ${isGrapple ? `GRAPPLE TO ${sName.toUpperCase()}` : "PULL TILE STONE"}</span>
             `;
             pullBtn.addEventListener("click", () => {
               const cur = state.attackTargetChoice;
@@ -13507,10 +14299,10 @@
           oBtn.className = "battle-card card-object";
           oBtn.innerHTML = `
             <div class="card-tags-row"><span class="card-tag-pill tag-object">STRUCTURE</span>${statePill}</div>
-            <span class="card-name">Tile Stone (${lbl})</span>
+            <span class="card-name">${sName} (${lbl})</span>
             <span class="card-dmg-stat object">${stone.hp}/${stone.maxHp} HP · -${dmg} DMG</span>
-            <span class="card-desc">${dmg >= stone.hp ? "Destroys this Tile Stone immediately!" : `Reduces Tile Stone to ${stone.hp - dmg}/${stone.maxHp} HP.`} (Mimics ${mimicName})</span>
-            <span class="card-cta">▶ ${ot.asShot ? "SHOOT" : "STRIKE"} TILE STONE</span>
+            <span class="card-desc">${dmg >= stone.hp ? `Destroys this ${sName} immediately!` : `Reduces ${sName} to ${stone.hp - dmg}/${stone.maxHp} HP.`} (${subMeta})</span>
+            <span class="card-cta">▶ ${ot.asShot ? "SHOOT" : "STRIKE"} ${sName.toUpperCase()}</span>
           `;
           oBtn.addEventListener("click", () => {
             const cur = state.attackTargetChoice;
@@ -14686,7 +15478,9 @@
   // Admin Tools: Tile Painter, Object Placer & Entity Placer
   // ---------------------------------------------------------------------------
   const ADMIN_OBJECTS = [
-    { id: "tile_stone", label: "Tile Stone", short: "Tile Stone" }
+    { id: "tile_stone", label: "Tile Stone", short: "Tile Stone" },
+    { id: "tree",       label: "Tree (Rooted)", short: "Tree" },
+    { id: "boulder",    label: "Boulder (Rooted)", short: "Boulder" }
   ];
 
   function exitAdminBoardModes() {
@@ -14845,7 +15639,7 @@
   function getPushableTargetsAt(row, col) {
     const list = [];
     const obj = objectAt(row, col);
-    if (obj) {
+    if (obj && isTileStoneObject(obj)) {
       const intang = isObjectIntangible(obj) ? " · INTANGIBLE" : "";
       list.push({ kind: "object", id: obj.id, label: `Tile Stone${intang}`, row, col });
     }
@@ -14939,17 +15733,27 @@
       sctx.clearRect(0, 0, 24, 24);
       if (objMeta.id === "tile_stone") {
         sctx.drawImage(sprites.tileStone.top, 2, 2, 20, 20);
+      } else if (objMeta.id === "tree") {
+        sctx.drawImage(sprites.trees.oak.lush[1], 10, 8, 56, 98, 4, 1, 16, 22);
+      } else if (objMeta.id === "boulder") {
+        sctx.drawImage(sprites.boulders.spire.mossy, 10, 10, 56, 70, 3, 2, 18, 20);
       }
       const span = document.createElement("span");
       span.textContent = objMeta.short;
       btn.appendChild(c);
       btn.appendChild(span);
 
-      const onHover = (e) => showCustomTileTooltip(
-        "Tile Stone (STRUCTURE · MASSIVE)",
-        "Click an open space (except Void or Cloud Space) to place a Tile Stone mimicking that tile's surface (200 HP, or 300 HP on Reinforced; INTANGIBLE on Fog Space). Click an existing Tile Stone to remove it.",
-        e.clientX, e.clientY
-      );
+      const tipTitle = objMeta.id === "tree"
+        ? "Tree (STRUCTURE · ROOTED · MASSIVE)"
+        : objMeta.id === "boulder"
+          ? "Boulder (STRUCTURE · ROOTED · MASSIVE)"
+          : "Tile Stone (STRUCTURE · MASSIVE)";
+      const tipBody = objMeta.id === "tree"
+        ? "Click an open space (except Void or Cloud) to place a ROOTED Tree (300 HP Lush on Soil/Ocean; 150 HP Dry elsewhere; Oak/Pine by tile coord; leaves 2R Stump on destruction; Solar Palm Pull grapples you to it!). Click an existing object to remove."
+        : objMeta.id === "boulder"
+          ? "Click an open space (except Void or Cloud) to place a ROOTED Boulder (200 HP, cannot be reinforced; Mossy on Soil/Ocean; leaves 2R Rubble on destruction; Solar Palm Pull grapples you to it!). Click an existing object to remove."
+          : "Click an open space (except Void or Cloud Space) to place a Tile Stone mimicking that tile's surface (200 HP, or 300 HP on Reinforced; INTANGIBLE on Fog Space). Click an existing Tile Stone to remove it.";
+      const onHover = (e) => showCustomTileTooltip(tipTitle, tipBody, e.clientX, e.clientY);
       btn.addEventListener("mouseenter", onHover);
       btn.addEventListener("mousemove", onHover);
       btn.addEventListener("mouseleave", hideCursorTooltip);
@@ -14982,6 +15786,47 @@
     }
     if (tType !== "mist" && unitsAt(hit.row, hit.col).length > 0) {
       pushLog(`[Admin] Space ${coordLabel(hit.row, hit.col)} is occupied by a player.`);
+      return;
+    }
+    if (state.objectBrush === "tree") {
+      const treeObj = makeTreeObject(hit.row, hit.col);
+      state.objects.push(treeObj);
+      state.baseObjects = state.baseObjects.filter((o) => !(o.row === hit.row && o.col === hit.col));
+      state.baseObjects.push({
+        kind: "tree",
+        row: hit.row,
+        col: hit.col,
+        species: treeObj.species,
+        dry: treeObj.dry,
+        hp: treeObj.hp
+      });
+      savePersistedBattlefield();
+      const spLabel = treeObj.species === "pine" ? "Highland Pine" : "Wildwood Oak";
+      state.hitFx = { row: hit.row, col: hit.col, text: treeObj.dry ? `DRY TREE ${treeObj.hp}` : `TREE ${treeObj.hp}`, fxType: "counter", framesLeft: 36, maxFrames: 36 };
+      pushLog(`[Admin] Placed ${treeObj.name} (${spLabel}, ROOTED) at ${coordLabel(hit.row, hit.col)} (${treeObj.hp} HP) — saved to Map Editor.`);
+      state.inspectedTile = { row: hit.row, col: hit.col };
+      refreshReachable();
+      syncUI();
+      return;
+    }
+    if (state.objectBrush === "boulder") {
+      const bObj = makeBoulderObject(hit.row, hit.col);
+      state.objects.push(bObj);
+      state.baseObjects = state.baseObjects.filter((o) => !(o.row === hit.row && o.col === hit.col));
+      state.baseObjects.push({
+        kind: "boulder",
+        row: hit.row,
+        col: hit.col,
+        variant: bObj.variant,
+        mossy: bObj.mossy,
+        hp: 200
+      });
+      savePersistedBattlefield();
+      state.hitFx = { row: hit.row, col: hit.col, text: bObj.mossy ? "MOSSY 200HP" : "BOULDER 200HP", fxType: "block", framesLeft: 36, maxFrames: 36 };
+      pushLog(`[Admin] Placed ${bObj.name} (ROOTED) at ${coordLabel(hit.row, hit.col)} (200 HP) — saved to Map Editor.`);
+      state.inspectedTile = { row: hit.row, col: hit.col };
+      refreshReachable();
+      syncUI();
       return;
     }
     if (state.objectBrush === "tile_stone") {
@@ -15072,7 +15917,7 @@
     } else {
       state.crumbleTimers.delete(k);
     }
-    // Keep saved Map Editor Tile Stones consistent if the underlying tile is repainted
+    // Keep saved Map Editor Structures consistent if the underlying tile is repainted
     if (actualTile === "void" || actualTile === "cloud") {
       state.baseObjects = state.baseObjects.filter((o) => !(o.row === row && o.col === col));
       state.objects = state.objects.filter((o) => !(o.row === row && o.col === col));
@@ -15090,7 +15935,14 @@
           liveObj.hp = savedObj.hp;
           liveObj.maxHp = savedObj.hp;
         }
+      } else if (savedObj && savedObj.kind === "tree") {
+        const lush = isNourishingFloor(actualTile);
+        savedObj.dry = !lush;
+        savedObj.hp = lush ? 300 : 150;
+      } else if (savedObj && savedObj.kind === "boulder") {
+        savedObj.mossy = isNourishingFloor(actualTile);
       }
+      syncStructureFloorStates(true);
     }
     savePersistedBattlefield();
     state.inspectedTile = { row, col };
@@ -15343,10 +16195,20 @@
     state.pveAiQueue = null;
     state.pveAiPaused = false;
     state.objects = [];
+    state.debris = [];
     state.baseObjects.forEach((bo) => {
-      if (!bo || bo.kind !== "tile_stone") return;
+      if (!bo) return;
       const tType = tileAt(bo.row, bo.col);
       if (tType === "void" || tType === "cloud") return;
+      if (bo.kind === "tree") {
+        state.objects.push(makeTreeObject(bo.row, bo.col, bo.species || null));
+        return;
+      }
+      if (bo.kind === "boulder") {
+        state.objects.push(makeBoulderObject(bo.row, bo.col, bo.variant || null));
+        return;
+      }
+      if (bo.kind !== "tile_stone") return;
       const onMetal = tType === "metal" || !!bo.reinforcedBonus;
       const mimicTile = (bo.mimicTile && TILE_META[bo.mimicTile] && bo.mimicTile !== "half" && bo.mimicTile !== "void" && bo.mimicTile !== "cloud")
         ? bo.mimicTile
@@ -15786,10 +16648,13 @@
     const droneLockSet = new Set(droneLockOpts.map((t) => tileKey(t.row, t.col)));
     const atkTargetTiles = state.attackTargetSelect ? state.attackTargetSelect.tiles : null;
     const palmPickActive = isPalmStoneBoardPickActive();
+    const palmPickIsGrapple = Boolean(palmPickActive && state.pendingAttack.palmStonePick.reactMode === "palm_grapple_dodge");
     const palmCoverPlans = palmPickActive
       ? ((state.pendingAttack.palmStonePick.plans && state.pendingAttack.palmStonePick.plans.length)
           ? state.pendingAttack.palmStonePick.plans
-          : getSolarPalmBlockPlans(state.pendingAttack, state.units[state.pendingAttack.defenderId]))
+          : (palmPickIsGrapple
+              ? getSolarPalmGrappleDodgePlans(state.pendingAttack, state.units[state.pendingAttack.defenderId])
+              : getSolarPalmBlockPlans(state.pendingAttack, state.units[state.pendingAttack.defenderId])))
       : null;
     const palmStoneMap = palmCoverPlans ? new Map(palmCoverPlans.map((p) => [tileKey(p.stone.row, p.stone.col), p])) : null;
     const palmHoveredPlan = (palmStoneMap && state.hoveredTile)
@@ -15797,9 +16662,11 @@
       : null;
     const palmCoverSet = palmCoverPlans
       ? new Set(
-          palmHoveredPlan
-            ? [tileKey(palmHoveredPlan.placeRow, palmHoveredPlan.placeCol)]
-            : palmCoverPlans.map((p) => tileKey(p.placeRow, p.placeCol))
+          palmPickIsGrapple
+            ? (palmHoveredPlan ? palmHoveredPlan.landingTiles : palmCoverPlans.flatMap((p) => p.landingTiles)).map((t) => tileKey(t.row, t.col))
+            : (palmHoveredPlan
+                ? [tileKey(palmHoveredPlan.placeRow, palmHoveredPlan.placeCol)]
+                : palmCoverPlans.map((p) => tileKey(p.placeRow, p.placeCol)))
         )
       : null;
     const magOptSet = state.magnetChoice ? new Set(state.magnetChoice.options.map((m) => tileKey(m.row, m.col))) : null;
@@ -15947,13 +16814,16 @@
           const pPulse = 0.65 + 0.35 * Math.sin(state.tick * 0.22);
           const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
           const isReturn = state.pushChoice && state.pushChoice.pushKind === "teleport_return";
+          const isGrapple = state.pushChoice && state.pushChoice.pushKind === "grapple_dodge";
           fillPoly3D(
             hPts,
-            isReturn
-              ? (isHov ? "rgba(244, 63, 94, 0.52)" : `rgba(244, 63, 94, ${(0.26 * pPulse).toFixed(2)})`)
-              : (isHov ? "rgba(251, 146, 60, 0.48)" : `rgba(251, 146, 60, ${(0.24 * pPulse).toFixed(2)})`),
-            isReturn ? (isHov ? "#ffe4e6" : "#fb7185") : (isHov ? "#fff7ed" : "#fb923c"),
-            isHov ? 2.4 : 1.8
+            isGrapple
+              ? (isHov ? "rgba(56, 189, 248, 0.56)" : `rgba(56, 189, 248, ${(0.28 * pPulse).toFixed(2)})`)
+              : isReturn
+                ? (isHov ? "rgba(244, 63, 94, 0.52)" : `rgba(244, 63, 94, ${(0.26 * pPulse).toFixed(2)})`)
+                : (isHov ? "rgba(251, 146, 60, 0.48)" : `rgba(251, 146, 60, ${(0.24 * pPulse).toFixed(2)})`),
+            isGrapple ? (isHov ? "#f0f9ff" : "#38bdf8") : isReturn ? (isHov ? "#ffe4e6" : "#fb7185") : (isHov ? "#fff7ed" : "#fb923c"),
+            isHov ? 2.5 : 1.9
           );
         } else if (magOptSet && magOptSet.has(k)) {
           const mPulse = 0.65 + 0.35 * Math.sin(state.tick * 0.2);
@@ -16218,7 +17088,81 @@
       }
     }
 
+    function drawTree3D(obj, wx, wy, zFloor) {
+      const sp = obj.species === "pine" ? "pine" : "oak";
+      const treeSet = sprites.trees[sp] || sprites.trees.oak;
+      const seed = (obj.row * 7 + obj.col * 13) & 3;
+      const swayIdx = state.animate ? (Math.floor(state.tick / 22) + seed) % treeSet.lush.length : 1;
+      const img = obj.dry ? treeSet.dry : treeSet.lush[swayIdx];
+      const intangible = isObjectIntangible(obj);
+      const groundP = proj.project(wx, wy, zFloor + 0.2);
+      const pxScale = snapPxScale(groundP.k);
+      // ~2 Tile Stones tall (cubeH = 34 -> sprite ~76px tall in world pixel scale!)
+      const drawW = snapDev(54 * pxScale);
+      const drawH = snapDev(80 * pxScale);
+
+      ctx.save();
+      if (intangible) ctx.globalAlpha = 0.48;
+      ctx.fillStyle = intangible ? "rgba(56, 189, 248, 0.22)" : "rgba(3, 6, 12, 0.44)";
+      ctx.beginPath();
+      ctx.ellipse(groundP.x, groundP.y + 1.5 * pxScale, 16.5 * pxScale, 6.2 * pxScale, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(img, snapDev(groundP.x - drawW * 0.5), snapDev(groundP.y - drawH * 0.89), drawW, drawH);
+      ctx.restore();
+    }
+
+    function drawBoulder3D(obj, wx, wy, zFloor) {
+      const vr = obj.variant === "basalt" ? "basalt" : "spire";
+      const bSet = sprites.boulders[vr] || sprites.boulders.spire;
+      const img = obj.mossy ? bSet.mossy : bSet.plain;
+      const intangible = isObjectIntangible(obj);
+      const groundP = proj.project(wx, wy, zFloor + 0.2);
+      const pxScale = snapPxScale(groundP.k);
+      const drawW = snapDev(52 * pxScale);
+      const drawH = snapDev(60 * pxScale);
+
+      ctx.save();
+      if (intangible) ctx.globalAlpha = 0.48;
+      ctx.fillStyle = intangible ? "rgba(56, 189, 248, 0.22)" : "rgba(3, 6, 12, 0.48)";
+      ctx.beginPath();
+      ctx.ellipse(groundP.x, groundP.y + 2.0 * pxScale, 18.0 * pxScale, 7.0 * pxScale, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(img, snapDev(groundP.x - drawW * 0.5), snapDev(groundP.y - drawH * 0.84), drawW, drawH);
+      ctx.restore();
+    }
+
+    function drawDebris3D(deb) {
+      const wx = tileWx(deb.col), wy = tileWy(deb.row);
+      const zFloor = tileHeight3D(tileAt(deb.row, deb.col));
+      const groundP = proj.project(wx, wy, zFloor + 0.2);
+      const pxScale = snapPxScale(groundP.k);
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      if (deb.kind === "stump") {
+        const sp = deb.variant === "pine" ? "pine" : "oak";
+        const img = (sprites.trees[sp] || sprites.trees.oak).stump;
+        const drawW = snapDev(50 * pxScale), drawH = snapDev(74 * pxScale);
+        ctx.drawImage(img, snapDev(groundP.x - drawW * 0.5), snapDev(groundP.y - drawH * 0.89), drawW, drawH);
+      } else {
+        const vr = deb.variant === "basalt" ? "basalt" : "spire";
+        const img = (sprites.boulders[vr] || sprites.boulders.spire).rubble;
+        const drawW = snapDev(78 * pxScale), drawH = snapDev(49 * pxScale);
+        ctx.drawImage(img, snapDev(groundP.x - drawW * 0.5), snapDev(groundP.y - drawH * 0.54), drawW, drawH);
+      }
+      ctx.restore();
+    }
+
     function drawTileStone3D(obj, wx, wy, zFloor) {
+      if (isTreeObject(obj)) {
+        drawTree3D(obj, wx, wy, zFloor);
+        return;
+      }
+      if (isBoulderObject(obj)) {
+        drawBoulder3D(obj, wx, wy, zFloor);
+        return;
+      }
       const h = 17.5;     // slightly smaller than 24-half-width tile so underlying tile edges remain visible
       const cubeH = 34.0;
       const z0 = zFloor + 0.15;
@@ -16697,6 +17641,15 @@
       : [];
     const pveClashIds = new Set(pveClashPhantasms.map((p) => p.id));
     lastUnitScreen = { p1: null, p2: null };
+
+    // Draw purely aesthetic 2-round debris (Stumps & loose Rubble) flat on the tile surface UNDER units & structures!
+    if (state.debris && state.debris.length > 0) {
+      const sortedDebris = [...state.debris].sort((a, b) => {
+        const awx = tileWx(a.col), awy = tileWy(a.row), bwx = tileWx(b.col), bwy = tileWy(b.row);
+        return (proj.isSE ? (awx + awy) : awy) - (proj.isSE ? (bwx + bwy) : bwy);
+      });
+      sortedDebris.forEach((deb) => drawDebris3D(deb));
+    }
 
     const stoneDrawItems = state.objects
       .filter((obj) => !pveClashIds.has(obj.id))
@@ -17546,34 +18499,53 @@
     } else if (isPalmStoneBoardPickActive()) {
       const pa = state.pendingAttack;
       const pick = pa.palmStonePick;
-      const plans = (pick.plans && pick.plans.length) ? pick.plans : getSolarPalmBlockPlans(pa, state.units[pa.defenderId]);
+      const isGrapplePick = pick.reactMode === "palm_grapple_dodge";
+      const plans = (pick.plans && pick.plans.length)
+        ? pick.plans
+        : (isGrapplePick ? getSolarPalmGrappleDodgePlans(pa, state.units[pa.defenderId]) : getSolarPalmBlockPlans(pa, state.units[pa.defenderId]));
       const pulse = 0.65 + 0.35 * Math.sin(state.tick * 0.24);
       const hoveredPlan = state.hoveredTile
         ? (plans.find((p) => p.stone.row === state.hoveredTile.row && p.stone.col === state.hoveredTile.col) || null)
         : null;
       const drawnCover = new Set();
-      (hoveredPlan ? [hoveredPlan] : plans).forEach((plan) => {
-        const ck = tileKey(plan.placeRow, plan.placeCol);
-        if (drawnCover.has(ck)) return;
-        drawnCover.add(ck);
-        const ccx = ORIGIN_X + plan.placeCol * CELL + CELL / 2;
-        const ccy = ORIGIN_Y + plan.placeRow * CELL + CELL / 2;
-        drawOctagonPath(ctx, ccx, ccy, CELL / 2 - 1.6, OCT_CUT - 0.4);
-        ctx.fillStyle = hoveredPlan ? "rgba(56, 189, 248, 0.50)" : `rgba(56, 189, 248, ${(0.30 * pulse).toFixed(2)})`;
-        ctx.fill();
-        ctx.lineWidth = hoveredPlan ? 2.8 : 2.2;
-        ctx.strokeStyle = hoveredPlan ? "#e0f2fe" : "#38bdf8";
-        ctx.stroke();
-        ctx.save();
-        ctx.font = "bold 8.5px ui-monospace, SFMono-Regular, Consolas, monospace";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillStyle = "rgba(7, 25, 44, 0.9)";
-        ctx.fillRect(ccx - 16, ccy - 5.5, 32, 11);
-        ctx.fillStyle = "#bae6fd";
-        ctx.fillText("COVER", ccx, ccy + 0.3);
-        ctx.restore();
-      });
+      if (isGrapplePick) {
+        (hoveredPlan ? hoveredPlan.landingTiles : plans.flatMap((p) => p.landingTiles)).forEach((pt) => {
+          const ck = tileKey(pt.row, pt.col);
+          if (drawnCover.has(ck)) return;
+          drawnCover.add(ck);
+          const ccx = ORIGIN_X + pt.col * CELL + CELL / 2;
+          const ccy = ORIGIN_Y + pt.row * CELL + CELL / 2;
+          drawOctagonPath(ctx, ccx, ccy, CELL / 2 - 1.6, OCT_CUT - 0.4);
+          ctx.fillStyle = hoveredPlan ? "rgba(56, 189, 248, 0.45)" : `rgba(56, 189, 248, ${(0.24 * pulse).toFixed(2)})`;
+          ctx.fill();
+          ctx.lineWidth = hoveredPlan ? 2.4 : 1.8;
+          ctx.strokeStyle = hoveredPlan ? "#e0f2fe" : "#38bdf8";
+          ctx.stroke();
+        });
+      } else {
+        (hoveredPlan ? [hoveredPlan] : plans).forEach((plan) => {
+          const ck = tileKey(plan.placeRow, plan.placeCol);
+          if (drawnCover.has(ck)) return;
+          drawnCover.add(ck);
+          const ccx = ORIGIN_X + plan.placeCol * CELL + CELL / 2;
+          const ccy = ORIGIN_Y + plan.placeRow * CELL + CELL / 2;
+          drawOctagonPath(ctx, ccx, ccy, CELL / 2 - 1.6, OCT_CUT - 0.4);
+          ctx.fillStyle = hoveredPlan ? "rgba(56, 189, 248, 0.50)" : `rgba(56, 189, 248, ${(0.30 * pulse).toFixed(2)})`;
+          ctx.fill();
+          ctx.lineWidth = hoveredPlan ? 2.8 : 2.2;
+          ctx.strokeStyle = hoveredPlan ? "#e0f2fe" : "#38bdf8";
+          ctx.stroke();
+          ctx.save();
+          ctx.font = "bold 8.5px ui-monospace, SFMono-Regular, Consolas, monospace";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = "rgba(7, 25, 44, 0.9)";
+          ctx.fillRect(ccx - 16, ccy - 5.5, 32, 11);
+          ctx.fillStyle = "#bae6fd";
+          ctx.fillText("COVER", ccx, ccy + 0.3);
+          ctx.restore();
+        });
+      }
       plans.forEach((plan) => {
         const st = plan.stone;
         const scx = ORIGIN_X + st.col * CELL + CELL / 2;
@@ -17585,7 +18557,7 @@
         ctx.lineWidth = isHov ? 2.8 : 2.1;
         ctx.strokeStyle = isHov ? "#fdf4ff" : "#e879f9";
         ctx.stroke();
-        if (isHov || plans.length === 1) {
+        if (!isGrapplePick && (isHov || plans.length === 1)) {
           const ccx = ORIGIN_X + plan.placeCol * CELL + CELL / 2;
           const ccy = ORIGIN_Y + plan.placeRow * CELL + CELL / 2;
           ctx.save();
@@ -17642,7 +18614,8 @@
     } else if (state.pushChoice) {
       const pc = state.pushChoice;
       const isReturn = pc.pushKind === "teleport_return";
-      const target = pc.pushKind === "tile_stone" ? objectById(pc.stoneId) : isReturn ? state.units[pc.pusherId] : state.units[pc.targetId];
+      const isGrapple = pc.pushKind === "grapple_dodge";
+      const target = (pc.pushKind === "tile_stone" || isGrapple) ? objectById(pc.stoneId) : isReturn ? state.units[pc.pusherId] : state.units[pc.targetId];
       if (target) {
       const tcx = ORIGIN_X + target.col * CELL + CELL / 2;
       const tcy = ORIGIN_Y + target.row * CELL + CELL / 2;
@@ -17652,19 +18625,21 @@
         const ocy = ORIGIN_Y + o.row * CELL + CELL / 2;
         const isHov = state.hoveredTile && state.hoveredTile.row === o.row && state.hoveredTile.col === o.col;
         drawOctagonPath(ctx, ocx, ocy, CELL / 2 - 1.6, OCT_CUT - 0.4);
-        ctx.fillStyle = isReturn
-          ? (isHov ? "rgba(244, 63, 94, 0.50)" : `rgba(244, 63, 94, ${(0.26 * pulse).toFixed(2)})`)
-          : (isHov ? "rgba(251, 146, 60, 0.45)" : `rgba(251, 146, 60, ${(0.22 * pulse).toFixed(2)})`);
+        ctx.fillStyle = isGrapple
+          ? (isHov ? "rgba(56, 189, 248, 0.54)" : `rgba(56, 189, 248, ${(0.28 * pulse).toFixed(2)})`)
+          : isReturn
+            ? (isHov ? "rgba(244, 63, 94, 0.50)" : `rgba(244, 63, 94, ${(0.26 * pulse).toFixed(2)})`)
+            : (isHov ? "rgba(251, 146, 60, 0.45)" : `rgba(251, 146, 60, ${(0.22 * pulse).toFixed(2)})`);
         ctx.fill();
         ctx.lineWidth = isHov ? 2.8 : 2.0;
-        ctx.strokeStyle = isReturn ? (isHov ? "#ffe4e6" : "#fb7185") : (isHov ? "#fff7ed" : "#fb923c");
+        ctx.strokeStyle = isGrapple ? (isHov ? "#f0f9ff" : "#38bdf8") : isReturn ? (isHov ? "#ffe4e6" : "#fb7185") : (isHov ? "#fff7ed" : "#fb923c");
         ctx.stroke();
         if (isHov || isReturn) {
           ctx.save();
           ctx.beginPath();
           ctx.moveTo(tcx, tcy);
           ctx.lineTo(ocx, ocy);
-          ctx.strokeStyle = isReturn ? "#fda4af" : "#fed7aa";
+          ctx.strokeStyle = isGrapple ? "#7dd3fc" : isReturn ? "#fda4af" : "#fed7aa";
           ctx.lineWidth = 2.8;
           ctx.setLineDash([4, 3]);
           ctx.stroke();
@@ -17936,7 +18911,27 @@
       ctx.stroke();
     }
 
-    // Draw Battlefield Objects (Tile Stones — 36x36 centered inside 48x48 tile so tile edges stay visible!)
+    // Draw purely aesthetic 2-round debris (Stumps & Rubble) flat on the 2D grid under units
+    if (state.debris && state.debris.length > 0) {
+      state.debris.forEach((deb) => {
+        const cx = Math.round(ORIGIN_X + deb.col * CELL + CELL / 2);
+        const cy = Math.round(ORIGIN_Y + deb.row * CELL + CELL / 2);
+        ctx.save();
+        ctx.imageSmoothingEnabled = false;
+        if (deb.kind === "stump") {
+          const sp = deb.variant === "pine" ? "pine" : "oak";
+          const img = (sprites.trees[sp] || sprites.trees.oak).stump;
+          ctx.drawImage(img, 18, 76, 40, 30, cx - 15, cy - 11, 30, 22);
+        } else {
+          const vr = deb.variant === "basalt" ? "basalt" : "spire";
+          const img = (sprites.boulders[vr] || sprites.boulders.spire).rubble;
+          ctx.drawImage(img, cx - 28, cy - 18, 56, 36);
+        }
+        ctx.restore();
+      });
+    }
+
+    // Draw Battlefield Objects (Tile Stones, Trees, Boulders)
     state.objects.forEach((obj) => {
       if (isScoutDroneObject(obj) || isPhantasmObject(obj)) return;
       let colF = obj.col, rowF = obj.row;
@@ -17947,10 +18942,36 @@
         colF = a.col + (b.col - a.col) * ease;
         rowF = a.row + (b.row - a.row) * ease;
       }
+      const intangible = isObjectIntangible(obj);
+      if (isTreeObject(obj)) {
+        const sp = obj.species === "pine" ? "pine" : "oak";
+        const treeSet = sprites.trees[sp] || sprites.trees.oak;
+        const img = obj.dry ? treeSet.dry : treeSet.lush[1];
+        const cx = Math.round(ORIGIN_X + colF * CELL + CELL / 2);
+        const cy = Math.round(ORIGIN_Y + rowF * CELL + CELL / 2);
+        ctx.save();
+        if (intangible) ctx.globalAlpha = 0.45;
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(img, cx - 17, cy - 26, 34, 48);
+        ctx.restore();
+        return;
+      }
+      if (isBoulderObject(obj)) {
+        const vr = obj.variant === "basalt" ? "basalt" : "spire";
+        const bSet = sprites.boulders[vr] || sprites.boulders.spire;
+        const img = obj.mossy ? bSet.mossy : bSet.plain;
+        const cx = Math.round(ORIGIN_X + colF * CELL + CELL / 2);
+        const cy = Math.round(ORIGIN_Y + rowF * CELL + CELL / 2);
+        ctx.save();
+        if (intangible) ctx.globalAlpha = 0.45;
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(img, cx - 18, cy - 22, 36, 42);
+        ctx.restore();
+        return;
+      }
       const ox = Math.round(ORIGIN_X + colF * CELL + (CELL - TILE_STONE_SZ) / 2);
       const oy = Math.round(ORIGIN_Y + rowF * CELL + (CELL - TILE_STONE_SZ) / 2);
       const isDmg = obj.hp < obj.maxHp * 0.5;
-      const intangible = isObjectIntangible(obj);
       const faces = getTileStoneFaces(obj.mimicTile || "concrete");
       ctx.save();
       if (intangible) ctx.globalAlpha = 0.45;
@@ -18785,10 +19806,19 @@
         ? `<strong>Class Selection:</strong> Pick and confirm your Class to enter battle!`
         : `<strong>Waiting for ${state.units[oppSide].name}</strong> to select and confirm their Class…`;
     } else if (isPalmStoneBoardPickActive()) {
-      hint.innerHTML = `<strong>Solar Palm · Pull Cover:</strong> Click a highlighted <strong style="color:#e879f9">purple Tile Stone</strong> to pull it into the <strong style="color:#38bdf8">blue Cover space</strong> — or press <strong>← Back to Reactions</strong>.`;
+      const isGrapplePick = state.pendingAttack && state.pendingAttack.palmStonePick && state.pendingAttack.palmStonePick.reactMode === "palm_grapple_dodge";
+      hint.innerHTML = isGrapplePick
+        ? `<strong>Solar Palm · Grapple Dodge:</strong> Click a highlighted <strong style="color:#e879f9">purple Rooted Structure</strong> (Tree/Boulder) to grapple off it — or press <strong>← Back to Reactions</strong>.`
+        : `<strong>Solar Palm · Pull Cover:</strong> Click a highlighted <strong style="color:#e879f9">purple Tile Stone</strong> to pull it into the <strong style="color:#38bdf8">blue Cover space</strong> — or press <strong>← Back to Reactions</strong>.`;
     } else if (state.pushChoice) {
       const pusher = state.units[state.pushChoice.pusherId];
-      if (state.pushChoice.pushKind === "teleport_return") {
+      if (state.pushChoice.pushKind === "grapple_dodge") {
+        const anchor = objectById(state.pushChoice.stoneId);
+        const aLbl = anchor ? `${getStructureDisplayName(anchor)} (${coordLabel(anchor.row, anchor.col)})` : "Rooted Structure";
+        hint.innerHTML = isLocalPlayerSide(state.pushChoice.pusherId)
+          ? `<strong>Solar Palm GRAPPLE DODGE!</strong> Click any highlighted <strong style="color:#38bdf8">blue space</strong> adjacent to <strong>${aLbl}</strong> to land!`
+          : `<strong>Solar Palm GRAPPLE DODGE!</strong> Waiting for <strong>${pusher.name}</strong> to choose a landing space…`;
+      } else if (state.pushChoice.pushKind === "teleport_return") {
         const retPt = state.pushChoice.options && state.pushChoice.options[0];
         const retLbl = retPt ? coordLabel(retPt.row, retPt.col) : "origin";
         const rName = state.pushChoice.cardName || "Shadow Scythe";
@@ -18823,7 +19853,7 @@
     } else if (state.attackTargetSelect) {
       const selCard = BATTLE_CARDS[state.attackTargetSelect.cardId];
       const palmHelp = selCard && selCard.id === "solar_palm"
-        ? " (Red = Pull/Strike Enemy · Orange = Push Stone · Purple = Pull Stone)"
+        ? " (Red = Pull/Strike Enemy · Orange = Push/Strike Structure · Purple = Pull Stone / Grapple ROOTED)"
         : state.attackTargetSelect.hasCrater
           ? " (Red = Enemy · Orange = Object · Gold = Crater & Destroy Empty Tile)"
           : "";
@@ -19346,6 +20376,11 @@
     if (crEntry) {
       sections.push(`<div class="msp-badges msp-reveal"><span class="msp-badge ${crEntry.roundsLeft === 1 ? "danger" : "warn"}">CRUMBLING: Collapses in ${crEntry.roundsLeft} round${crEntry.roundsLeft === 1 ? "" : "s"}</span></div>`);
     }
+    const debHere = (state.debris || []).find((d) => d.row === row && d.col === col);
+    if (debHere) {
+      const debTitle = debHere.kind === "stump" ? "Tree Stump" : "Boulder Rubble";
+      sections.push(`<div class="msp-badges msp-reveal"><span class="msp-badge">${debTitle} (Decorative · fades in ${debHere.roundsLeft} round${debHere.roundsLeft === 1 ? "" : "s"})</span></div>`);
+    }
 
     objsHere.forEach((obj) => {
       if (isPhantasmObject(obj)) {
@@ -19403,19 +20438,33 @@
         return;
       }
       const intang = isObjectIntangible(obj);
+      const rooted = isObjectRooted(obj);
       const hpPct = Math.max(0, Math.min(100, (obj.hp / Math.max(1, obj.maxHp)) * 100));
-      const mimicLbl = (TILE_META[obj.mimicTile || "concrete"] && TILE_META[obj.mimicTile || "concrete"].label) || "Concrete Tile";
       const objBadges = [];
       objBadges.push(intang
         ? `<span class="msp-badge fog">INTANGIBLE (Fog Space)</span>`
         : `<span class="msp-badge warn">MASSIVE · Blocks Move &amp; LOS</span>`);
-      if (obj.reinforcedBonus) objBadges.push(`<span class="msp-badge warn">+100 Reinforced HP</span>`);
-      objBadges.push(`<span class="msp-badge">Mimics ${mimicLbl}</span>`);
+      if (rooted) {
+        objBadges.push(`<span class="msp-badge">ROOTED · Immovable (Solar Palm Pull grapples to it!)</span>`);
+      }
+      if (isTreeObject(obj)) {
+        const spLbl = obj.species === "pine" ? "Highland Pine" : "Wildwood Oak";
+        objBadges.push(obj.dry
+          ? `<span class="msp-badge warn">DRY TREE (150 Max HP · Soil/Ocean restores 300 HP)</span>`
+          : `<span class="msp-badge">LUSH TREE (${spLbl} · 300 Max HP on Soil/Ocean)</span>`);
+      } else if (isBoulderObject(obj)) {
+        const vrLbl = obj.variant === "basalt" ? "Layered Outcrop" : "Craggy Spire";
+        objBadges.push(`<span class="msp-badge">${obj.mossy ? "Mossy " : ""}${vrLbl} (200 HP · Cannot Reinforce)</span>`);
+      } else {
+        const mimicLbl = (TILE_META[obj.mimicTile || "concrete"] && TILE_META[obj.mimicTile || "concrete"].label) || "Concrete Tile";
+        if (obj.reinforcedBonus) objBadges.push(`<span class="msp-badge warn">+100 Reinforced HP</span>`);
+        objBadges.push(`<span class="msp-badge">Mimics ${mimicLbl}</span>`);
+      }
       sections.push(`
         <div class="msp-card stone${intang ? " intangible" : ""} msp-reveal">
           <div class="msp-card-top">
-            <span class="msp-card-name">${obj.name || "Tile Stone"}</span>
-            <span class="msp-card-sub">Structure</span>
+            <span class="msp-card-name">${getStructureDisplayName(obj)}</span>
+            <span class="msp-card-sub">${rooted ? "Rooted Structure" : "Structure"}</span>
           </div>
           <div class="msp-bar-row"><span>HP</span><strong>${obj.hp} / ${obj.maxHp}</strong></div>
           <div class="msp-hp-bar"><div class="msp-hp-fill" style="width:${hpPct}%"></div></div>
@@ -20326,6 +21375,7 @@
       protectedTiles: Array.from(state.protectedTiles.values()).map((p) => ({ ...p })),
       craterDrama: state.craterDrama ? { _id: state.craterDrama._id, text: state.craterDrama.text } : null,
       objects: state.objects.map((o) => ({ ...o })),
+      debris: (state.debris || []).map((d) => ({ ...d })),
       magnetChoice: state.magnetChoice
         ? { unitId: state.magnetChoice.unitId, options: state.magnetChoice.options.map((m) => ({ row: m.row, col: m.col })) }
         : null,
@@ -20446,6 +21496,7 @@
       state.protectedTiles.set(tileKey(p.row, p.col), { ...p });
     });
     state.objects = Array.isArray(snap.objects) ? snap.objects.map((o) => ({ ...o })) : [];
+    state.debris = Array.isArray(snap.debris) ? snap.debris.map((d) => ({ ...d })) : [];
 
     ["p1", "p2"].forEach((uid) => {
       const su = snap.units[uid];
@@ -22406,6 +23457,7 @@
     state.protectedTiles.clear();
     hideCraterDramaPopup();
     state.baseObjects = [];
+    state.debris = [];
     state.objects = [
       {
         id: `obj_${++state.objSeq}`,
@@ -23718,94 +24770,151 @@
     return roster;
   }
 
-  // Strictly excludes BOUNCE, FAN, and GLASS tiles across ALL Gauntlet themes!
+  // Gauntlet Mode Landscaping Themes (0..12 — per "Landscaping Rules.txt")
   const GAUNTLET_HAZARD_TILES = new Set(["lava", "void", "ocean", "cloud", "cracked", "thin_ice", "coal"]);
   const GAUNTLET_HARD_BLOCK_TILES = new Set(["lava", "void", "ocean", "cloud"]);
+  const GAUNTLET_THEMES = [
+    { id: 0,  name: "Oops All Concrete", mainFloor: "concrete",     rare: true },
+    { id: 1,  name: "Paved Roads",       mainFloor: "concrete" },
+    { id: 2,  name: "The Forest",        mainFloor: "earth" },
+    { id: 3,  name: "Sand Sea",          mainFloor: "sand" },
+    { id: 4,  name: "Lava Field",        mainFloor: "ash" },
+    { id: 5,  name: "The Motherboard",   mainFloor: "circuit" },
+    { id: 6,  name: "Sky Road",          mainFloor: "cloud" },
+    { id: 7,  name: "Frozen Lake",       mainFloor: "ice" },
+    { id: 8,  name: "Shoreline",         mainFloor: "ocean" },
+    { id: 9,  name: "The Colosseum",     mainFloor: "concrete" },
+    { id: 10, name: "Lost Fortress",     mainFloor: "concrete" },
+    { id: 11, name: "Misty Woods",       mainFloor: "earth" },
+    { id: 12, name: "Abandoned Dojo",    mainFloor: "training_mat" }
+  ];
 
-  function generateGauntletWave(wave) {
+  function generateGauntletWave(wave, forcedThemeId = null) {
     const size = pickGauntletBoardSize(wave);
-    const grid = Array.from({ length: size }, () => Array(size).fill("concrete"));
-    const objects = [];
     const randInt = (n) => Math.floor(Math.random() * n);
     const inB = (r, c) => r >= 0 && r < size && c >= 0 && c < size;
 
-    // At ALL tiers, ~18% chance to roll an entirely plain Concrete battlefield as a tactical breather!
-    const isPlainConcrete = Math.random() < 0.18;
-    const THEMES = [
-      "Volcanic Caldera",
-      "Frozen Tundra",
-      "Fortified Outpost",
-      "Phantom Mist",
-      "Desert Dunes",
-      "Shattered Void",
-      "Sky Platform",
-      "Circuit Lab"
-    ];
-    const themeName = isPlainConcrete ? "Plain Concrete Arena" : THEMES[randInt(THEMES.length)];
+    // Pick theme: Theme 0 ("Oops All Concrete") appears rarely (~7%); all other 12 themes roll evenly!
+    let themeDef = null;
+    if (forcedThemeId !== null && GAUNTLET_THEMES[forcedThemeId]) {
+      themeDef = GAUNTLET_THEMES[forcedThemeId];
+    } else if (Math.random() < 0.07) {
+      themeDef = GAUNTLET_THEMES[0];
+    } else {
+      themeDef = GAUNTLET_THEMES[1 + randInt(GAUNTLET_THEMES.length - 1)];
+    }
 
-    const scatter = (tileType, count, margin = 0) => {
+    const themeName = themeDef.name;
+    const mainFloor = themeDef.mainFloor;
+    const grid = Array.from({ length: size }, () => Array(size).fill(mainFloor));
+    const objects = [];
+
+    // Cap total extra terrain tiles below 45% of the board so the Main Floor ALWAYS remains dominant!
+    const totalCells = size * size;
+    const maxExtraFloor = Math.floor(totalCells * 0.44);
+    let extraFloorCount = 0;
+    const scale = totalCells / 25; // 1.0 (5x5), 1.96 (7x7), 3.24 (9x9)
+    const diff = Math.min(1, Math.max(0, (wave - 1) / 9)); // 0.0 at Wave 1 -> 1.0 at Wave 10+
+
+    const setExtraTile = (r, c, tileType, allowOverwrite = false) => {
+      if (!inB(r, c) || tileType === mainFloor) return false;
+      const cur = grid[r][c];
+      if (cur === tileType) return false;
+      if (cur === mainFloor) {
+        if (extraFloorCount >= maxExtraFloor) return false;
+        grid[r][c] = tileType;
+        extraFloorCount++;
+        return true;
+      }
+      if (allowOverwrite) {
+        grid[r][c] = tileType;
+        return true;
+      }
+      return false;
+    };
+
+    const scatterTile = (tileType, count, margin = 0, pred = null) => {
       let placed = 0, tries = 0;
-      while (placed < count && tries < count * 14) {
+      const limit = Math.max(16, count * 18);
+      while (placed < count && tries < limit && extraFloorCount < maxExtraFloor) {
         tries++;
         const r = margin + randInt(Math.max(1, size - margin * 2));
         const c = margin + randInt(Math.max(1, size - margin * 2));
-        if (inB(r, c) && grid[r][c] === "concrete") {
-          grid[r][c] = tileType;
-          placed++;
-        }
+        if (!inB(r, c) || grid[r][c] !== mainFloor) continue;
+        if (pred && !pred(r, c)) continue;
+        if (setExtraTile(r, c, tileType)) placed++;
       }
+      return placed;
     };
 
-    const scale = (size * size) / 25; // 1.0 on 5x5, 1.96 on 7x7, 3.24 on 9x9
-    if (!isPlainConcrete) {
-      if (themeName === "Volcanic Caldera") {
-        scatter("coal", Math.round(4 * scale));
-        scatter("ash", Math.round(3 * scale));
-        scatter("lava", Math.max(2, Math.round(2.2 * scale)));
-      } else if (themeName === "Frozen Tundra") {
-        scatter("ice", Math.round(5 * scale));
-        scatter("thin_ice", Math.round(3 * scale));
-        scatter("ocean", Math.max(2, Math.round(2 * scale)));
-      } else if (themeName === "Fortified Outpost") {
-        scatter("metal", Math.round(4 * scale));
-        scatter("cracked", Math.round(2 * scale));
-      } else if (themeName === "Phantom Mist") {
-        scatter("mist", Math.round(5 * scale));
-        scatter("dark", Math.round(4 * scale));
-        scatter("cracked", Math.round(2 * scale));
-      } else if (themeName === "Desert Dunes") {
-        for (let r = 0; r < size; r++) {
-          for (let c = 0; c < size; c++) {
-            grid[r][c] = Math.random() < 0.58 ? "sand" : (Math.random() < 0.45 ? "earth" : "concrete");
-          }
+    const growConnectedBlob = (tileType, targetCount, startR, startC, avoidPred = null) => {
+      const cells = [];
+      if (avoidPred && avoidPred(startR, startC)) return cells;
+      if (!setExtraTile(startR, startC, tileType)) return cells;
+      cells.push({ row: startR, col: startC });
+      const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+      let tries = 0;
+      while (cells.length < targetCount && tries < targetCount * 16 && extraFloorCount < maxExtraFloor) {
+        tries++;
+        const base = cells[randInt(cells.length)];
+        const [dr, dc] = dirs[randInt(dirs.length)];
+        const nr = base.row + dr, nc = base.col + dc;
+        if (inB(nr, nc) && (!avoidPred || !avoidPred(nr, nc)) && grid[nr][nc] === mainFloor && setExtraTile(nr, nc, tileType)) {
+          cells.push({ row: nr, col: nc });
         }
-        scatter("ash", Math.round(2 * scale));
-      } else if (themeName === "Shattered Void") {
-        scatter("cracked", Math.round(4 * scale));
-        scatter("void", Math.max(2, Math.round(2.2 * scale)));
-        scatter("circuit", Math.round(3 * scale));
-      } else if (themeName === "Sky Platform") {
-        scatter("training_mat", Math.round(3 * scale), 1);
-        scatter("circuit", Math.round(3 * scale));
-        // Border cloud pockets
-        const cloudGoal = Math.max(3, Math.round(3.5 * scale));
-        let cp = 0, ct = 0;
-        while (cp < cloudGoal && ct < 80) {
-          ct++;
-          const r = randInt(size), c = randInt(size);
-          if ((r === 0 || r === size - 1 || c === 0 || c === size - 1) && grid[r][c] === "concrete") {
-            grid[r][c] = "cloud";
-            cp++;
-          }
-        }
-      } else if (themeName === "Circuit Lab") {
-        scatter("circuit", Math.round(5 * scale));
-        scatter("magnet", Math.max(2, Math.round(2 * scale)), 1);
-        scatter("metal", Math.round(2 * scale));
       }
-    }
+      return cells;
+    };
 
-    // 1. Choose a safe P1 spawn corner/edge & scrub any hazards in P1's immediate 3x3 safety zone!
+    const carveEdgeToEdgeLine = (tileType, anyTwoDistinctEdges = true, avoidPred = null) => {
+      // Pick 2 distinct sides out of 0=Top, 1=Right, 2=Bottom, 3=Left (preferring endpoints outside avoidPred)
+      const pickEdgePt = (side) => {
+        const inner = size > 3 ? (1 + randInt(size - 2)) : randInt(size);
+        if (side === 0) return { row: 0, col: inner };
+        if (side === 1) return { row: inner, col: size - 1 };
+        if (side === 2) return { row: size - 1, col: inner };
+        return { row: inner, col: 0 };
+      };
+      let p1 = null, p2 = null;
+      for (let attempt = 0; attempt < 24; attempt++) {
+        const s1 = randInt(4);
+        const s2 = anyTwoDistinctEdges ? (s1 + 1 + randInt(3)) % 4 : (s1 + 2) % 4;
+        const c1 = pickEdgePt(s1), c2 = pickEdgePt(s2);
+        if (!avoidPred || (!avoidPred(c1.row, c1.col) && !avoidPred(c2.row, c2.col))) {
+          p1 = c1; p2 = c2; break;
+        }
+      }
+      if (!p1 || !p2) {
+        const s1 = randInt(4);
+        const s2 = anyTwoDistinctEdges ? (s1 + 1 + randInt(3)) % 4 : (s1 + 2) % 4;
+        p1 = pickEdgePt(s1); p2 = pickEdgePt(s2);
+      }
+      const line = [];
+      let cr = p1.row, cc = p1.col;
+      if ((!avoidPred || !avoidPred(cr, cc)) && setExtraTile(cr, cc, tileType)) line.push({ row: cr, col: cc });
+      let guard = 0;
+      while ((cr !== p2.row || cc !== p2.col) && guard < size * 4 && extraFloorCount < maxExtraFloor) {
+        guard++;
+        const dr = Math.sign(p2.row - cr), dc = Math.sign(p2.col - cc);
+        if (dr !== 0 && dc !== 0) {
+          const optA = { r: cr + dr, c: cc };
+          const optB = { r: cr, c: cc + dc };
+          const badA = avoidPred && avoidPred(optA.r, optA.c);
+          const badB = avoidPred && avoidPred(optB.r, optB.c);
+          if (badA && !badB) cc += dc;
+          else if (!badA && badB) cr += dr;
+          else if (Math.random() < 0.5) cr += dr; else cc += dc;
+        } else if (dr !== 0) {
+          cr += dr;
+        } else {
+          cc += dc;
+        }
+        if ((!avoidPred || !avoidPred(cr, cc)) && setExtraTile(cr, cc, tileType)) line.push({ row: cr, col: cc });
+      }
+      return line;
+    };
+
+    // 1. Choose P1 spawn location first so themed generation & structures never bury P1's start tile
     const p1Candidates = [
       { row: size - 1, col: 0 },
       { row: size - 1, col: 1 },
@@ -23814,36 +24923,290 @@
       { row: size - 1, col: size - 1 }
     ];
     const p1Spawn = p1Candidates[randInt(p1Candidates.length)];
-    const safeBase = themeName === "Desert Dunes" ? "sand" : "concrete";
-    grid[p1Spawn.row][p1Spawn.col] = safeBase;
-    for (let dr = -1; dr <= 1; dr++) {
-      for (let dc = -1; dc <= 1; dc++) {
+    const isInSpawnSafety = (r, c) => {
+      if (r === p1Spawn.row && c === p1Spawn.col) return true;
+      // Waves 1-5: 3x3 safety zone around P1; Wave 6+: shrinks to JUST P1's 1x1 starting tile!
+      if (wave < 6) {
+        return Math.abs(r - p1Spawn.row) <= 1 && Math.abs(c - p1Spawn.col) <= 1;
+      }
+      return false;
+    };
+
+    const objOccupied = (r, c) => objects.some((o) => o.row === r && o.col === c);
+    const placeStructure = (kind, count, opts = {}) => {
+      const { allowedTiles = null, minDistP1 = (wave < 6 ? 2 : 1), allowCloud = false } = opts;
+      let placed = 0, tries = 0;
+      while (placed < count && tries < count * 30 + 30) {
+        tries++;
+        const r = randInt(size), c = randInt(size);
+        if (r === p1Spawn.row && c === p1Spawn.col) continue;
+        const dP1 = Math.max(Math.abs(r - p1Spawn.row), Math.abs(c - p1Spawn.col));
+        if (dP1 < minDistP1) continue;
+        if (objOccupied(r, c)) continue;
+        const tt = grid[r][c];
+        if (tt === "void" || (!allowCloud && tt === "cloud")) continue;
+        if (allowedTiles && !allowedTiles.includes(tt)) continue;
+        if (kind === "tile_stone") {
+          objects.push({ kind: "tile_stone", row: r, col: c, mimicTile: tt, reinforcedBonus: tt === "metal" });
+        } else if (kind === "tree") {
+          objects.push({ kind: "tree", row: r, col: c, species: getTreeSpeciesAt(r, c) });
+        } else if (kind === "boulder") {
+          objects.push({ kind: "boulder", row: r, col: c, variant: getBoulderVariantAt(r, c) });
+        }
+        placed++;
+      }
+      return placed;
+    };
+
+    // 2. Apply Theme-Specific Landscaping Rules (0..12)
+    if (themeDef.id === 0) {
+      // THEME 0: OOPS ALL CONCRETE — strictly Concrete only, never any Tile Stones or extras!
+    } else if (themeDef.id === 1) {
+      // THEME 1: PAVED ROADS — Main: Concrete | Extras: Cracked Tiles, Tile Stones (>=1 Tile Stone always)
+      const crackedN = Math.round((2 + diff * 5) * scale);
+      const stoneN = Math.max(1, Math.min(size === 5 ? 3 : 5, Math.round((1 + diff * 2.2) * Math.sqrt(scale))));
+      scatterTile("cracked", crackedN);
+      placeStructure("tile_stone", stoneN);
+    } else if (themeDef.id === 2) {
+      // THEME 2: THE FOREST — Main: Soil | Extras: Ocean (connected pond or river), Trees (>=2), Boulders (<=2)
+      if (Math.random() < 0.5) {
+        // River cutting across the forest from one edge to another
+        carveEdgeToEdgeLine("ocean", false);
+      } else {
+        // 1-2 connected small ponds
+        const pondN = Math.min(2, 1 + (size >= 7 && diff > 0.35 ? 1 : 0));
+        for (let p = 0; p < pondN; p++) {
+          const pSize = Math.round((2 + diff * 2.5) * Math.sqrt(scale));
+          growConnectedBlob("ocean", Math.max(2, pSize), randInt(size), randInt(size));
+        }
+      }
+      const treeN = Math.max(2, Math.min(size === 5 ? 4 : size === 7 ? 7 : 10, Math.round((2 + diff * 3.5) * Math.sqrt(scale))));
+      const boulderN = Math.min(2, Math.random() < (0.45 + diff * 0.45) ? (diff > 0.4 ? 2 : 1) : 0);
+      placeStructure("tree", treeN, { allowedTiles: ["earth", "ocean"], minDistP1: 1 });
+      // Guarantee at least 2 trees even on tight 5x5 boards
+      if (objects.filter((o) => o.kind === "tree").length < 2) {
+        placeStructure("tree", 2 - objects.filter((o) => o.kind === "tree").length, { minDistP1: 1 });
+      }
+      placeStructure("boulder", boulderN, { minDistP1: 1 });
+    } else if (themeDef.id === 3) {
+      // THEME 3: SAND SEA — Main: Sand | Extras (SPARSE at all difficulties, 0 ok): 1 Ocean oasis pond, Boulders, Trees
+      const hasOasis = Math.random() < 0.65;
+      let oasisCells = [];
+      if (hasOasis) {
+        const oasisSize = size === 5 ? (2 + randInt(2)) : size === 7 ? (3 + randInt(3)) : (4 + randInt(4));
+        let sr = 1 + randInt(Math.max(1, size - 2)), sc = 1 + randInt(Math.max(1, size - 2)), oTries = 0;
+        while (oTries < 24 && (grid[sr][sc] !== mainFloor || isInSpawnSafety(sr, sc))) {
+          sr = randInt(size); sc = randInt(size); oTries++;
+        }
+        oasisCells = growConnectedBlob("ocean", oasisSize, sr, sc, isInSpawnSafety);
+      }
+      const sparseBoulders = Math.random() < 0.55 ? (size >= 7 && Math.random() < 0.4 ? 2 : 1) : 0;
+      const sparseTrees = Math.random() < 0.50 ? 1 : 0;
+      placeStructure("boulder", sparseBoulders, { minDistP1: 1 });
+      if (sparseTrees > 0) {
+        // Place tree on oasis (Lush) or sparse desert (Dry Tree!)
+        if (oasisCells.length > 0 && Math.random() < 0.55) {
+          placeStructure("tree", sparseTrees, { allowedTiles: ["ocean"], minDistP1: 1 });
+        } else {
+          placeStructure("tree", sparseTrees, { minDistP1: 1 });
+        }
+      }
+    } else if (themeDef.id === 4) {
+      // THEME 4: LAVA FIELD — Main: Ash | Extras: Coal, Lava (ONLY adjacent to Coal!), Void (single edge-to-edge crack!)
+      carveEdgeToEdgeLine("void", true, isInSpawnSafety);
+      const coalTarget = Math.max(2, Math.round((2.2 + diff * 3.8) * scale));
+      const coalPatches = size >= 7 ? 2 : 1;
+      const coalCells = [];
+      for (let p = 0; p < coalPatches; p++) {
+        let sr = randInt(size), sc = randInt(size), tries = 0;
+        while (tries < 25 && grid[sr][sc] !== mainFloor) { sr = randInt(size); sc = randInt(size); tries++; }
+        if (grid[sr][sc] === mainFloor) {
+          coalCells.push(...growConnectedBlob("coal", Math.max(2, Math.round(coalTarget / coalPatches)), sr, sc));
+        }
+      }
+      // Lava ONLY adjacent to Coal patches!
+      const lavaGoal = Math.max(1, Math.round((1.5 + diff * 3.0) * scale));
+      const lavaCandidates = [];
+      const seenLava = new Set();
+      coalCells.forEach((cc) => {
+        for (let dr = -1; dr <= 1; dr++) {
+          for (let dc = -1; dc <= 1; dc++) {
+            if (dr === 0 && dc === 0) continue;
+            const nr = cc.row + dr, nc = cc.col + dc;
+            const k = tileKey(nr, nc);
+            if (inB(nr, nc) && grid[nr][nc] === mainFloor && !seenLava.has(k)) {
+              seenLava.add(k);
+              lavaCandidates.push({ row: nr, col: nc });
+            }
+          }
+        }
+      });
+      for (let i = lavaCandidates.length - 1; i > 0; i--) {
+        const j = randInt(i + 1);
+        const tmp = lavaCandidates[i]; lavaCandidates[i] = lavaCandidates[j]; lavaCandidates[j] = tmp;
+      }
+      let lavaPlaced = 0;
+      for (let i = 0; i < lavaCandidates.length && lavaPlaced < lavaGoal; i++) {
+        if (setExtraTile(lavaCandidates[i].row, lavaCandidates[i].col, "lava")) lavaPlaced++;
+      }
+    } else if (themeDef.id === 5) {
+      // THEME 5: THE MOTHERBOARD — Main: Circuit | Extras: Magnet, Fan, Reinforced, Tile Stones
+      const magN = Math.max(1, Math.round((1.2 + diff * 2.2) * scale));
+      const fanN = Math.max(1, Math.round((1.2 + diff * 2.0) * scale));
+      const metN = Math.max(1, Math.round((1.2 + diff * 2.2) * scale));
+      const stN  = Math.min(size === 5 ? 2 : 4, Math.round((0.8 + diff * 2.0) * Math.sqrt(scale)));
+      scatterTile("magnet", magN, 1);
+      scatterTile("fan", fanN);
+      scatterTile("metal", metN);
+      placeStructure("tile_stone", stN);
+    } else if (themeDef.id === 6) {
+      // THEME 6: SKY ROAD — Main: Cloud | Extras: Void, Soil (1 small oasis patch), single Tree on that Soil patch!
+      const voidN = Math.round((2 + diff * 5) * scale);
+      scatterTile("void", voidN, 0, (r, c) => !isInSpawnSafety(r, c));
+      if (Math.random() < 0.85) {
+        const soilSize = size === 5 ? (2 + randInt(2)) : size === 7 ? (3 + randInt(2)) : (4 + randInt(3));
+        let sr = 1 + randInt(Math.max(1, size - 2)), sc = 1 + randInt(Math.max(1, size - 2)), tries = 0;
+        while (tries < 20 && grid[sr][sc] !== mainFloor) { sr = randInt(size); sc = randInt(size); tries++; }
+        const soilPatch = growConnectedBlob("earth", soilSize, sr, sc);
+        if (soilPatch.length > 0 && Math.random() < 0.85) {
+          placeStructure("tree", 1, { allowedTiles: ["earth"], minDistP1: 1 });
+        }
+      }
+    } else if (themeDef.id === 7) {
+      // THEME 7: FROZEN LAKE — Main: Ice | Extras: Thin Ice, Ocean
+      const thinN = Math.round((2.5 + diff * 4.5) * scale);
+      const ocnN  = Math.round((1.5 + diff * 3.0) * scale);
+      scatterTile("thin_ice", thinN);
+      scatterTile("ocean", ocnN);
+    } else if (themeDef.id === 8) {
+      // THEME 8: SHORELINE — Main: Ocean | Extras (SPARSE at all difficulties, 0 ok): Sand ONLY on outer edges!
+      const edgeCells = [];
+      for (let r = 0; r < size; r++) {
+        for (let c = 0; c < size; c++) {
+          if (r === 0 || r === size - 1 || c === 0 || c === size - 1) edgeCells.push({ row: r, col: c });
+        }
+      }
+      const sandCount = randInt(Math.max(2, Math.round(size * 0.85))); // 0..N sparse!
+      for (let i = edgeCells.length - 1; i > 0; i--) {
+        const j = randInt(i + 1);
+        const tmp = edgeCells[i]; edgeCells[i] = edgeCells[j]; edgeCells[j] = tmp;
+      }
+      for (let i = 0; i < Math.min(sandCount, edgeCells.length); i++) {
+        setExtraTile(edgeCells[i].row, edgeCells[i].col, "sand");
+      }
+    } else if (themeDef.id === 9) {
+      // THEME 9: THE COLOSSEUM — Main: Concrete | Extras: Reinforced, Fog, Training Mat (4-WAY SYMMETRICAL, >=1 of each!)
+      const mid = Math.floor(size / 2);
+      const setSym4 = (r, c, tileType) => {
+        const coords = [
+          [r, c], [r, size - 1 - c],
+          [size - 1 - r, c], [size - 1 - r, size - 1 - c]
+        ];
+        const uniq = [];
+        const seen = new Set();
+        coords.forEach(([rr, cc]) => {
+          const k = tileKey(rr, cc);
+          if (!seen.has(k)) { seen.add(k); uniq.push([rr, cc]); }
+        });
+        if (extraFloorCount + uniq.length > maxExtraFloor) return false;
+        let okAny = false;
+        uniq.forEach(([rr, cc]) => {
+          if (grid[rr][cc] === mainFloor) {
+            grid[rr][cc] = tileType;
+            extraFloorCount++;
+            okAny = true;
+          }
+        });
+        return okAny;
+      };
+      // Guarantee >=1 of each specialist tile with true 4-way symmetry!
+      const specs = ["metal", "mist", "training_mat"];
+      for (let i = specs.length - 1; i > 0; i--) {
+        const j = randInt(i + 1);
+        const tmp = specs[i]; specs[i] = specs[j]; specs[j] = tmp;
+      }
+      // Put one specialist tile in the exact center (1 tile, self-symmetric!)
+      setSym4(mid, mid, specs[0]);
+      // Build symmetric quadrant candidate positions (top-left quadrant excluding center)
+      const quadPts = [];
+      for (let r = 0; r <= mid; r++) {
+        for (let c = 0; c <= mid; c++) {
+          if (r === mid && c === mid) continue;
+          quadPts.push([r, c]);
+        }
+      }
+      for (let i = quadPts.length - 1; i > 0; i--) {
+        const j = randInt(i + 1);
+        const tmp = quadPts[i]; quadPts[i] = quadPts[j]; quadPts[j] = tmp;
+      }
+      // Place at least 1 symmetric group of each remaining specialist tile
+      let qIdx = 0;
+      for (let si = 1; si < specs.length; si++) {
+        while (qIdx < quadPts.length) {
+          const [qr, qc] = quadPts[qIdx++];
+          if (setSym4(qr, qc, specs[si])) break;
+        }
+      }
+      // Optional extra symmetric ring on 7x7 / 9x9
+      const extraGroups = size === 5 ? 0 : size === 7 ? 2 : 4;
+      for (let g = 0; g < extraGroups && qIdx < quadPts.length; g++) {
+        const [qr, qc] = quadPts[qIdx++];
+        setSym4(qr, qc, specs[randInt(specs.length)]);
+      }
+    } else if (themeDef.id === 10) {
+      // THEME 10: LOST FORTRESS — Main: Concrete | Extras: Reinforced Tiles, Tile Stones
+      const metN = Math.max(2, Math.round((2.5 + diff * 5.0) * scale));
+      const stN  = Math.max(1, Math.min(size === 5 ? 3 : 5, Math.round((1.2 + diff * 2.5) * Math.sqrt(scale))));
+      scatterTile("metal", metN);
+      placeStructure("tile_stone", stN);
+    } else if (themeDef.id === 11) {
+      // THEME 11: MISTY WOODS — Main: Soil | Extras: Fog Spaces, Trees
+      const mistN = Math.max(2, Math.round((2.5 + diff * 5.0) * scale));
+      const treeN = Math.max(1, Math.min(size === 5 ? 4 : size === 7 ? 6 : 9, Math.round((1.5 + diff * 3.0) * Math.sqrt(scale))));
+      scatterTile("mist", mistN);
+      placeStructure("tree", treeN, { allowedTiles: ["earth"], minDistP1: 1 });
+    } else if (themeDef.id === 12) {
+      // THEME 12: ABANDONED DOJO — Main: Training Mats | Extras: Soil Tiles, Trees (on Soil!), Tile Stones
+      const soilN = Math.max(2, Math.round((2.5 + diff * 4.5) * scale));
+      const stN   = Math.max(1, Math.min(size === 5 ? 2 : 4, Math.round((1 + diff * 2.0) * Math.sqrt(scale))));
+      scatterTile("earth", soilN);
+      const treeN = Math.max(1, Math.min(size === 5 ? 3 : 5, Math.round((1 + diff * 2.0) * Math.sqrt(scale))));
+      placeStructure("tree", treeN, { allowedTiles: ["earth"], minDistP1: 1 });
+      placeStructure("tile_stone", stN, { allowedTiles: ["training_mat", "earth"] });
+    }
+
+    // 3. Enforce Spawn Safety Zone (NEVER introduces Concrete unless mainFloor is Concrete!)
+    //    Waves 1-5: 3x3 safety zone around P1; Wave 6+: ONLY P1's 1x1 starting tile!
+    const isHardBlockForTheme = (tt) => {
+      if (tt === "lava" || tt === "void") return true;
+      if (tt === "ocean" && mainFloor !== "ocean") return true;
+      if (tt === "cloud" && mainFloor !== "cloud") return true;
+      return false;
+    };
+    const isHazardForTheme = (tt) => {
+      if (isHardBlockForTheme(tt)) return true;
+      if (tt === "coal" || tt === "cracked" || tt === "thin_ice") return true;
+      return false;
+    };
+
+    const scrubRadius = wave >= 6 ? 0 : 1;
+    for (let dr = -scrubRadius; dr <= scrubRadius; dr++) {
+      for (let dc = -scrubRadius; dc <= scrubRadius; dc++) {
         const nr = p1Spawn.row + dr, nc = p1Spawn.col + dc;
         if (!inB(nr, nc)) continue;
-        if (GAUNTLET_HARD_BLOCK_TILES.has(grid[nr][nc]) || grid[nr][nc] === "coal" || grid[nr][nc] === "cracked") {
-          grid[nr][nc] = safeBase;
+        if (isHazardForTheme(grid[nr][nc])) {
+          grid[nr][nc] = mainFloor;
         }
       }
     }
-
-    // 2. Add thematic pre-placed Tile Stones on cover-focused maps (never adjacent-blocking P1 or on void/cloud)
-    if (!isPlainConcrete && (themeName === "Fortified Outpost" || themeName === "Desert Dunes" || themeName === "Circuit Lab")) {
-      const stoneCount = size === 5 ? 1 : size === 7 ? 2 : 3;
-      let sp = 0, st = 0;
-      while (sp < stoneCount && st < 60) {
-        st++;
-        const r = 1 + randInt(size - 2), c = 1 + randInt(size - 2);
-        const distP1 = Math.max(Math.abs(r - p1Spawn.row), Math.abs(c - p1Spawn.col));
-        if (distP1 < 2) continue;
-        const tt = grid[r][c];
-        if (GAUNTLET_HARD_BLOCK_TILES.has(tt)) continue;
-        if (objects.some((o) => o.row === r && o.col === c)) continue;
-        objects.push({ kind: "tile_stone", row: r, col: c, mimicTile: tt, reinforcedBonus: tt === "metal" });
-        sp++;
+    // Ensure P1's exact starting tile is never blocked by a structure
+    for (let i = objects.length - 1; i >= 0; i--) {
+      if (objects[i].row === p1Spawn.row && objects[i].col === p1Spawn.col) {
+        objects.splice(i, 1);
       }
     }
 
-    // 3. Spawn Phantasm roster at a fair distance away from P1 (never on hazards or Tile Stones!)
+    // 4. Spawn Phantasm roster at a fair distance away from P1 (never on hard hazards or structures!)
     const roster = buildGauntletPhantasmRoster(wave, size);
     const minDistPref = size === 5 ? 3 : size === 7 ? 4 : 5;
     const phantasms = [];
@@ -23855,7 +25218,7 @@
         for (let c = 0; c < size; c++) {
           const k = tileKey(r, c);
           if (occSet.has(k)) continue;
-          if (GAUNTLET_HARD_BLOCK_TILES.has(grid[r][c])) continue;
+          if (isHardBlockForTheme(grid[r][c])) continue;
           const d = Math.max(Math.abs(r - p1Spawn.row), Math.abs(c - p1Spawn.col));
           if (d >= minD) spots.push({ row: r, col: c });
         }
@@ -23866,12 +25229,11 @@
     roster.forEach((typeId) => {
       let spot = findPhantasmSpot(minDistPref) || findPhantasmSpot(Math.max(2, minDistPref - 1)) || findPhantasmSpot(2);
       if (!spot) {
-        // Fallback: clear an unoccupied far tile to concrete
         for (let r = 0; r < size && !spot; r++) {
           for (let c = 0; c < size && !spot; c++) {
             const k = tileKey(r, c);
             if (!occSet.has(k) && Math.max(Math.abs(r - p1Spawn.row), Math.abs(c - p1Spawn.col)) >= 2) {
-              grid[r][c] = safeBase;
+              grid[r][c] = mainFloor;
               spot = { row: r, col: c };
             }
           }
@@ -23883,8 +25245,8 @@
       }
     });
 
-    // 4. BFS Connectivity Guarantee: verify P1 can reach every Phantasm without crossing void/ocean/lava/cloud/stones!
-    const stoneSet = new Set(objects.map((o) => tileKey(o.row, o.col)));
+    // 5. BFS Connectivity Guarantee: verify P1 can reach every Phantasm without crossing hard hazards/structures!
+    const solidSet = new Set(objects.map((o) => tileKey(o.row, o.col)));
     const computeReachSet = () => {
       const vis = new Set([tileKey(p1Spawn.row, p1Spawn.col)]);
       const q = [p1Spawn];
@@ -23896,7 +25258,7 @@
             const nr = cur.row + dr, nc = cur.col + dc;
             if (!inB(nr, nc)) continue;
             const nk = tileKey(nr, nc);
-            if (vis.has(nk) || stoneSet.has(nk) || GAUNTLET_HARD_BLOCK_TILES.has(grid[nr][nc])) continue;
+            if (vis.has(nk) || solidSet.has(nk) || isHardBlockForTheme(grid[nr][nc])) continue;
             vis.add(nk);
             q.push({ row: nr, col: nc });
           }
@@ -23907,17 +25269,34 @@
     const reachVis = computeReachSet();
     phantasms.forEach((ph) => {
       if (!reachVis.has(tileKey(ph.row, ph.col))) {
-        // Carve a clean concrete stepping corridor from P1 to this Phantasm
         let cr = p1Spawn.row, cc = p1Spawn.col;
         while (cr !== ph.row || cc !== ph.col) {
           if (cr !== ph.row) cr += Math.sign(ph.row - cr);
           if (cc !== ph.col) cc += Math.sign(ph.col - cc);
-          if (GAUNTLET_HARD_BLOCK_TILES.has(grid[cr][cc])) grid[cr][cc] = safeBase;
+          if (isHardBlockForTheme(grid[cr][cc])) grid[cr][cc] = mainFloor;
         }
       }
     });
 
-    return { size, themeName, grid, objects, p1Spawn, phantasms };
+    // Theme 4 (Lava Field) final invariant: ensure NO Lava tile was left stranded without an adjacent Coal tile after spawn scrubbing!
+    if (themeDef.id === 4) {
+      for (let r = 0; r < size; r++) {
+        for (let c = 0; c < size; c++) {
+          if (grid[r][c] !== "lava") continue;
+          let adjCoal = false;
+          for (let dr = -1; dr <= 1 && !adjCoal; dr++) {
+            for (let dc = -1; dc <= 1 && !adjCoal; dc++) {
+              if (dr === 0 && dc === 0) continue;
+              const nr = r + dr, nc = c + dc;
+              if (inB(nr, nc) && grid[nr][nc] === "coal") adjCoal = true;
+            }
+          }
+          if (!adjCoal) grid[r][c] = mainFloor;
+        }
+      }
+    }
+
+    return { size, themeId: themeDef.id, themeName, mainFloor, grid, objects, p1Spawn, phantasms };
   }
 
   function renderGauntletClassSelect() {
