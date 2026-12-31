@@ -1778,7 +1778,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v128";
+  const BUILD_VERSION = "v130";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
   const TUTORIAL_VISITED_KEY = "plh_tutorial_visited_v1";
   const SANDBOX_TOUR_SEEN_KEY = "plh_sandbox_tour_seen_v1";
@@ -1891,6 +1891,109 @@
   }
   function isHubModeLocked(modeObj) {
     return Boolean(modeObj && modeObj.key !== "tutorial" && !hasVisitedTutorial());
+  }
+
+  // Main Menu cycling tips bar (synced with "List of Tips.txt")
+  const MAIN_MENU_TIPS = [
+    "Draw your Quick Draws right away! Quick Draw just means \"I am any card in your deck you happen to need right here and now\"! You can even use them to react!",
+    "SECURE class players are immune to being slammed by pushed Tile Stones! If one comes screaming toward you, you'll just stop it automatically!",
+    "Sometimes it's better to just eat the damage than use a reaction from your hand. Sometimes...",
+    "Solar Fangs are two card attacks in one! That's why BREACH Class players get them as a command.",
+    "Solar Edge has a unique property: It's not discarded/used if you use it to deflect SHOT attacks! So you can do so endlessly!",
+    "Vulcan Shell can be used as a BLOCK reaction, and when you do, a \"SHOT-only\" copy goes into your hand so you can still fire it later!",
+    "Solar Palm is the only melee that can't lunge into other spaces. Instead, it can pull in enemies, and move around Tile Stones!",
+    "Vulcan Sledge ALWAYS deals damage in a melee clash. Always!",
+    "Using a Command on your turn locks it out during your opponent's next turn. Think twice before burning your best defense on offense!",
+    "Hover your Scout Drone low over a Fog Space or behind a Tile Stone to keep it safe — then Take to the Skies when you're ready to lock targets across the whole field!",
+    "Hawk Knife can teleport directly onto a HUNTED target from anywhere on the board, and most counters bounce off it in a 0-DMG standoff — just watch out for CRUSH!",
+    "Stand in a Fog Space to grant your SHOT attacks the BREACH tag — perfect for cracking open Reinforced Tiles with a CRATER shot!",
+    "While your Scout Drone is active on the field, all of your projectiles gain the DETECT tag, letting CRATER shots blow away enemy Fog Spaces!",
+    "Siege Mode gives you +2px range on non-SHOT attacks and refreshes a 25 HP barrier every turn — just don't move, or the fortress packs up!",
+    "Demon Time stays active for the rest of the round once you land your first dodge! Even if a later dodge misses, it won't shut down.",
+    "A pushed Tile Stone counts as an AOE attack! You can't dodge it in place — you'll have to move out of the tile or block it!",
+    "Tile Stones aren't just walls — drop one on a Reinforced Tile for extra HP, or shove it into an enemy with Solar Palm for massive damage!",
+    "Using a Floor card protects that space for 3 rounds against other Floor cards, though a strong enough CRATER shot can still blast it apart!",
+    "Standing on a Training Mat grants +2 PRB on Counters and gives you a free Reaction-only copy of a failed melee counter card!",
+    "Your opponent's turn isn't downtime — you can inspect any tilespace on the board at any time to check terrain effects, HP, and buffs!"
+  ];
+  const HUB_TIP_HOLD_MS = 8000;
+  const HUB_TIP_FADE_MS = 500;
+  let hubTipActive = false;
+  let hubTipFadingOut = false;
+  let hubTipIndex = -1;
+  let hubTipTimers = [];
+
+  function clearHubTipTimers() {
+    while (hubTipTimers.length) clearTimeout(hubTipTimers.pop());
+  }
+
+  function stopHubTipCycle(hintEl) {
+    if (!hubTipActive && (!hintEl || !hintEl.classList.contains("is-hub-tips"))) return;
+    clearHubTipTimers();
+    hubTipActive = false;
+    hubTipFadingOut = false;
+    if (hintEl) hintEl.classList.remove("is-hub-tips");
+  }
+
+  function pickRandomHubTipIndex() {
+    if (MAIN_MENU_TIPS.length <= 1) return 0;
+    let idx = Math.floor(Math.random() * MAIN_MENU_TIPS.length);
+    if (idx === hubTipIndex) idx = (idx + 1 + Math.floor(Math.random() * (MAIN_MENU_TIPS.length - 1))) % MAIN_MENU_TIPS.length;
+    return idx;
+  }
+
+  function beginHubTipFadeOut(hintEl) {
+    if (!hubTipActive || !isMenuMode() || !hintEl || hubTipFadingOut) return;
+    const inner = hintEl.querySelector(".hub-tip-inner");
+    if (!inner) return;
+    clearHubTipTimers();
+    hubTipFadingOut = true;
+    inner.classList.add("is-faded");
+    const tNext = setTimeout(() => {
+      if (!hubTipActive || !isMenuMode()) return;
+      showNextHubTip(hintEl);
+    }, HUB_TIP_FADE_MS);
+    hubTipTimers.push(tNext);
+  }
+
+  function showNextHubTip(hintEl) {
+    if (!hubTipActive || !isMenuMode() || !hintEl) return;
+    clearHubTipTimers();
+    hubTipFadingOut = false;
+    const inner = hintEl.querySelector(".hub-tip-inner");
+    const textEl = hintEl.querySelector(".hub-tip-text");
+    if (!inner || !textEl) return;
+    hubTipIndex = pickRandomHubTipIndex();
+    textEl.textContent = MAIN_MENU_TIPS[hubTipIndex];
+    inner.classList.add("is-faded");
+    void inner.offsetWidth;
+    // Trigger CSS fade-in on next frame so opacity transitions smoothly from 0 -> 1
+    const tIn = setTimeout(() => {
+      if (!hubTipActive || !isMenuMode()) return;
+      inner.classList.remove("is-faded");
+    }, 30);
+    // Hold visible for 8s (after 0.5s fade-in), then fade out for 0.5s and cycle
+    const tOut = setTimeout(() => {
+      beginHubTipFadeOut(hintEl);
+    }, 30 + HUB_TIP_FADE_MS + HUB_TIP_HOLD_MS);
+    hubTipTimers.push(tIn, tOut);
+  }
+
+  function ensureHubTipCycle(hintEl) {
+    if (!hintEl) return;
+    if (!hintEl.dataset.hubTipClickBound) {
+      hintEl.dataset.hubTipClickBound = "1";
+      hintEl.addEventListener("click", () => {
+        if (hubTipActive && isMenuMode()) beginHubTipFadeOut(hintEl);
+      });
+    }
+    if (hubTipActive && hintEl.classList.contains("is-hub-tips") && hintEl.querySelector(".hub-tip-inner")) return;
+    clearHubTipTimers();
+    hubTipActive = true;
+    hubTipFadingOut = false;
+    hintEl.classList.add("is-hub-tips");
+    hintEl.innerHTML = `<span class="hub-tip-inner is-faded"><span class="hub-tip-badge">TIP</span><span class="hub-tip-text"></span></span>`;
+    showNextHubTip(hintEl);
   }
 
   // Tutorial interaction lock helpers (single source of truth across HUD, modals & board)
@@ -18572,13 +18675,12 @@
 
     const hint = document.getElementById("stage-hint");
     if (isMenuMode()) {
-      const verb = lastPointerType === "touch" ? "Tap" : "Click";
-      const palTip = hasUnlockedPaletteSwap()
-        ? ` · <strong>Click your fighter on B2</strong> to swap color palette (${PALETTE_LABELS[P1_PAL_KEY]} / ${PALETTE_LABELS[P2_PAL_KEY]})!`
-        : "";
-      hint.innerHTML = hasVisitedTutorial()
-        ? `<strong>Main Menu:</strong> ${verb} any tile to inspect a mode, or ${verb.toLowerCase()} a space twice to walk onto it and select.${palTip}`
-        : `<strong>Main Menu:</strong> Walk onto <strong>C2 (How to Play)</strong> to begin the tutorial and unlock all modes — or ${verb.toLowerCase()} any tile to inspect!`;
+      ensureHubTipCycle(hint);
+    } else {
+      stopHubTipCycle(hint);
+    }
+    if (isMenuMode()) {
+      // Cycling tip bar is managed by ensureHubTipCycle(hint)
     } else if (state.objectPusherOpen) {
       const curPush = getObjectPusherTargetEntity();
       if (curPush) {
@@ -22289,6 +22391,11 @@
     state.baseGrid = saved.grid.map((r) => [...r]);
     state.baseObjects = Array.isArray(saved.baseObjects) ? saved.baseObjects.map((o) => ({ ...o })) : [];
     state.spawns = { p1: { ...saved.spawns.p1 }, p2: { ...saved.spawns.p2 } };
+    // Sandbox defaults both fighters to TESTER class (full card pool + customizable stats)
+    state.selectedClasses.p1 = "tester";
+    state.selectedClasses.p2 = "tester";
+    state.selectedDecks.p1 = "tester";
+    state.selectedDecks.p2 = "tester";
     resizeBattlefieldCanvas();
     resetBattlefield();
     if (!hasSeenSandboxTour()) {
@@ -22317,6 +22424,8 @@
     state.baseGrid = saved.grid.map((r) => [...r]);
     state.baseObjects = Array.isArray(saved.baseObjects) ? saved.baseObjects.map((o) => ({ ...o })) : [];
     state.spawns = { p1: { ...saved.spawns.p1 }, p2: { ...saved.spawns.p2 } };
+    state.selectedClasses.p1 = "memory";
+    state.selectedClasses.p2 = "memory";
     resizeBattlefieldCanvas();
     resetBattlefield();
     if (!fromInviteLink) {

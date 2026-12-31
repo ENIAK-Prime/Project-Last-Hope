@@ -4998,9 +4998,10 @@ body {
   display: none !important;
 }
 .game-screen.mode-menu .battlefield-area {
-  min-height: 680px;
+  min-height: 640px;
   justify-content: center;
-  padding: 14px 18px 18px;
+  gap: 8px;
+  padding: 10px 18px 14px;
 }
 
 .game-screen.mode-tutorial,
@@ -5632,4 +5633,46 @@ body {
 }
 .tour-btn:hover {
   filter: brightness(1.12);
+}
+
+/* Main Menu cycling tips bar (replaces bottom static hint in hub mode) */
+.stage-hint.is-hub-tips {
+  position: relative;
+  z-index: 6;
+  border-radius: 14px;
+  padding: 8px 16px;
+  max-width: 680px;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.45;
+  user-select: none;
+}
+.hub-tip-inner {
+  display: block;
+  text-align: center;
+  opacity: 1;
+  transition: opacity 0.5s ease;
+}
+.hub-tip-inner.is-faded {
+  opacity: 0;
+}
+.hub-tip-badge {
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: 8px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-main);
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--hud-border-bright);
+}
+.hub-tip-text {
+  vertical-align: middle;
+  color: var(--accent-soft);
 }
