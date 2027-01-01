@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Project Last Hope — 5×5 Battle Prototype</title>
+  <title>Project Last Hope (DEMO)</title>
   <link rel="stylesheet" href="styles.css?v=145" />
 </head>
 <body>
@@ -159,10 +159,16 @@
 
       <!-- Wide open battlefield area floating over the Matrix background -->
       <main class="battlefield-area" aria-label="5 by 5 tactical battlefield">
+        <!-- Main Menu Corner Meta (visible only on Main Menu: Credits top-left, Version top-right) -->
+        <div id="hub-meta-bar" class="hub-meta-bar hidden" aria-hidden="true">
+          <span class="hub-credits">A game made by @SCRadius05 on X, with AI assistance.</span>
+          <span id="hub-version-badge" class="hub-version-badge">v145</span>
+        </div>
+
         <!-- 3x3 Main Menu Hub Banner (visible only on Main Menu) -->
         <div id="hub-header" class="hub-header hidden" aria-live="polite">
           <div class="hub-title-row">
-            <span class="hub-kicker">PROJECT LAST HOPE</span>
+            <span class="hub-kicker">Project Last Hope (DEMO)</span>
             <span id="hub-lock-pill" class="hub-lock-pill hidden">Visit How to Play (C2) to unlock all modes</span>
           </div>
           <div class="hub-prompt">Move into a space to select a game mode</div>

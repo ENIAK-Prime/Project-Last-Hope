@@ -21144,8 +21144,17 @@
       gameScreenEl.classList.toggle("mode-gauntlet", isGauntletMode());
     gameScreenEl.classList.toggle("mode-coop-gauntlet", isCoopGauntletMode());
     }
+    const hubMetaBarEl = document.getElementById("hub-meta-bar");
+    const hubVerEl = document.getElementById("hub-version-badge");
     const hubHeaderEl = document.getElementById("hub-header");
     const hubLockPillEl = document.getElementById("hub-lock-pill");
+    if (hubMetaBarEl) {
+      hubMetaBarEl.classList.toggle("hidden", !isMenuMode());
+      hubMetaBarEl.setAttribute("aria-hidden", isMenuMode() ? "false" : "true");
+    }
+    if (hubVerEl && hubVerEl.textContent !== BUILD_VERSION) {
+      hubVerEl.textContent = BUILD_VERSION;
+    }
     if (hubHeaderEl) hubHeaderEl.classList.toggle("hidden", !isMenuMode());
     if (hubLockPillEl) hubLockPillEl.classList.toggle("hidden", !isMenuMode() || hasVisitedTutorial());
     // Trigger Tutorial Part 22 Victory Reward BEFORE computing banner visibility so it is NEVER left hidden!
