@@ -1831,6 +1831,7 @@
     droneLockActive: false,
     droneLockChoice: null,     // { row, col, matches: [...] } same-space multi-target picker menu for Lock Target
     gameMode: "pvp",           // "pvp" | "pve" (PvE against AI Phantasms)
+    sandboxAllyP2: false,      // Sandbox PvE toggle: places Player 2 as a Co-Op Ally for testing Rescue & Ally mechanics!
     basePhantasms: [],         // saved Phantasm spawn blueprints for PvE Reset Battlefield
     pveAiQueue: null,          // pending Phantasm object IDs acting during Phantasm Turn
     pveAiPaused: false,        // paused while Player 1 resolves a Reaction to a Phantasm attack
@@ -1884,7 +1885,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const RELAY_WS_BASE = "wss://plh-relay.project-last-hope.workers.dev";
-  const BUILD_VERSION = "v150";
+  const BUILD_VERSION = "v151";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
   const TUTORIAL_VISITED_KEY = "plh_tutorial_visited_v1";
   const SANDBOX_TOUR_SEEN_KEY = "plh_sandbox_tour_seen_v1";
@@ -2267,9 +2268,10 @@
   };
   const isCoopGauntletMode = () => isOnline() && net.lobbyMode === "coop_gauntlet";
   const isPveMode = () => (!isOnline() && state.gameMode === "pve") || isCoopGauntletMode();
-  const isSoloPveMode = () => isPveMode() && !isCoopGauntletMode();
+  const isCoopAlliedPveMode = () => isCoopGauntletMode() || (isPveMode() && !isOnline() && Boolean(state.sandboxAllyP2));
+  const isSoloPveMode = () => isPveMode() && !isCoopAlliedPveMode();
   const areUnitsAllied = (u1, u2) =>
-    Boolean(isCoopGauntletMode() && u1 && u2 && (u1.id === "p1" || u1.id === "p2") && (u2.id === "p1" || u2.id === "p2"));
+    Boolean(isCoopAlliedPveMode() && u1 && u2 && (u1.id === "p1" || u1.id === "p2") && (u2.id === "p1" || u2.id === "p2"));
   const isPhantasmObject = (obj) => Boolean(obj && obj.kind === "phantasm");
   const getLivingPhantasms = () => state.objects.filter((o) => isPhantasmObject(o) && o.hp > 0);
   const getCombatUnitById = (id) => (id && state.units[id]) || objectById(id) || null;
@@ -2277,7 +2279,7 @@
   const areSharingSpace = () =>
     !isSoloPveMode() && state.units.p1.hp > 0 && state.units.p2.hp > 0 &&
     state.units.p1.row === state.units.p2.row && state.units.p1.col === state.units.p2.col;
-  const areHostilePlayersSharingSpace = () => !isCoopGauntletMode() && areSharingSpace();
+  const areHostilePlayersSharingSpace = () => !isCoopAlliedPveMode() && areSharingSpace();
   const MAX_ENTITIES_PER_TILE = 4;
 
   function makeDefaultPhantasms(size = GRID_SIZE) {
@@ -3043,7 +3045,7 @@
     state.objects.forEach((obj) => {
       if (isObjectRooted(obj)) tryAnchor(obj, false);
     });
-    if (isCoopGauntletMode()) {
+    if (isCoopAlliedPveMode()) {
       const ally = state.units[opponentIdOf(defender.id)];
       if (ally && ally.hp > 0 && isEntityRooted(ally)) {
         tryAnchor(ally, true);
@@ -3052,11 +3054,11 @@
     return plans;
   }
 
-  // Co-Op Gauntlet Solar Palm Ally Assist:
+  // Co-Op / Allied Sandbox Solar Palm Ally Assist:
   // - Normal living teammate: PUSH (adjacent / same space, 0 DMG, up to 2px + Siege bonus) and/or PULL (within 2px + LOS, 0 DMG)!
   // - Teammate in Siege Mode (ROOTED): cannot be pushed, but pulling them GRAPPLES you adjacent to them like a Rooted structure!
   function getAllyAssistInfoForPalm(user, card) {
-    if (!isCoopGauntletMode() || !user || !card || card.id !== "solar_palm") return null;
+    if (!isCoopAlliedPveMode() || !user || !card || card.id !== "solar_palm") return null;
     const ally = state.units[opponentIdOf(user.id)];
     if (!ally || ally.hp <= 0) return null;
     const distHalf = calcGridDistHalf(user.row, user.col, ally.row, ally.col);
@@ -7279,7 +7281,7 @@
 
   function handlePlayerZeroHp(victim, killer = null) {
     if (!victim || victim.hp > 0) return false;
-    if (isCoopGauntletMode()) {
+    if (isCoopAlliedPveMode()) {
       const dr = getUnitScoutDrone(victim.id);
       if (dr) clearDroneHuntLock(dr, "owner knocked out");
       const survivors = getLivingPlayers();
@@ -7739,8 +7741,8 @@
           }
         }
 
-        // Co-Op Gauntlet Mode: 3-beat turn order (P1 -> P2 -> Phantasms -> P1; skips a KO'd player!)
-        if (isCoopGauntletMode()) {
+        // Co-Op / Allied Sandbox PvE Mode: 3-beat turn order (P1 -> P2 -> Phantasms -> P1; skips a KO'd player!)
+        if (isCoopAlliedPveMode()) {
           if (checkPveVictory()) return;
           if (endingId === "p2" || state.units.p2.hp <= 0) {
             state.turnNumber++;
@@ -7768,7 +7770,7 @@
 
         let nextId = opponentIdOf(endingId);
         const roundStartSide = isOnline() ? net.firstTurnSide : "p1";
-        let roundCompleted = !isCoopGauntletMode() && (nextId === roundStartSide);
+        let roundCompleted = !isCoopAlliedPveMode() && (nextId === roundStartSide);
         state.turnNumber++;
         if (roundCompleted) {
           state.roundCount++;
@@ -7948,7 +7950,7 @@
   }
 
   function getLivingPlayers() {
-    if (isCoopGauntletMode()) {
+    if (isCoopAlliedPveMode()) {
       return [state.units.p1, state.units.p2].filter((u) => u && u.hp > 0);
     }
     return (state.units.p1 && state.units.p1.hp > 0) ? [state.units.p1] : [];
@@ -8522,7 +8524,7 @@
     pushLog(`--- Round ${state.roundCount} completed ---`);
     tickCrumbleTimers();
 
-    const firstAliveId = isCoopGauntletMode()
+    const firstAliveId = isCoopAlliedPveMode()
       ? (state.units.p1.hp > 0 ? "p1" : (state.units.p2.hp > 0 ? "p2" : null))
       : "p1";
     if (!firstAliveId) {
@@ -8537,7 +8539,7 @@
     state.hasBracedThisTurn = false;
     state.mpSpentThisTurnHalf = 0;
     pruneExpiredCommands(state.units.p1);
-    if (isCoopGauntletMode()) pruneExpiredCommands(state.units.p2);
+    if (isCoopAlliedPveMode()) pruneExpiredCommands(state.units.p2);
     const nextUnit = state.units[firstAliveId];
 
     if (nextUnit.demonTime) {
@@ -8590,7 +8592,7 @@
         syncUI();
         return;
       }
-      if (isCoopGauntletMode() && nextUnit.hp <= 0 && !state.winnerId) {
+      if (isCoopAlliedPveMode() && nextUnit.hp <= 0 && !state.winnerId) {
         const survivor = getLivingPlayers()[0];
         if (survivor && survivor.id !== nextUnit.id) {
           state.activeSide = survivor.id;
@@ -8648,7 +8650,8 @@
       }
       if (state.spawnEditUnitId === "p2") state.spawnEditUnitId = "night_watcher";
     } else {
-      if (isPhantasmCatalogId(state.spawnEditUnitId)) state.spawnEditUnitId = "p2";
+      state.sandboxAllyP2 = false;
+      if (state.spawnEditUnitId === "ally_p2" || isPhantasmCatalogId(state.spawnEditUnitId)) state.spawnEditUnitId = "p2";
     }
     resetBattlefield();
     if (state.gameMode === "pve") {
@@ -10345,7 +10348,7 @@
 
   function launchAllyPalmAssist(src, allyId, mode = "push") {
     if (state.busy || state.winnerId || state.pendingAttack || state.pushChoice || !isMyTurn()) return;
-    if (!isCoopGauntletMode() || !areOnlineClassesReady()) return;
+    if (!isCoopAlliedPveMode() || !areOnlineClassesReady()) return;
     const activeUnit = state.units[state.activeSide];
     const ally = state.units[allyId];
     if (!activeUnit || !ally || ally.hp <= 0 || ally.id === activeUnit.id) return;
@@ -12285,7 +12288,7 @@
   }
 
   function isAoeHittingBothCoopPlayers(pa) {
-    if (!pa || !isCoopGauntletMode()) return false;
+    if (!pa || !isCoopAlliedPveMode()) return false;
     const defender = state.units[pa.defenderId];
     const ally = state.units[opponentIdOf(pa.defenderId)];
     const attacker = getCombatUnitById(pa.attackerId);
@@ -12358,7 +12361,7 @@
   }
 
   function getValidRescueOptions(pa, ally) {
-    if (!pa || !ally || ally.hp <= 0 || !isCoopGauntletMode()) return [];
+    if (!pa || !ally || ally.hp <= 0 || !isCoopAlliedPveMode()) return [];
     const defender = state.units[pa.defenderId];
     const attacker = getCombatUnitById(pa.attackerId);
     const atkCard = BATTLE_CARDS[pa.atkCardId];
@@ -13005,8 +13008,8 @@
     const teleportedFrom = pa.teleportedFrom ? { ...pa.teleportedFrom } : null;
     const savedPa = pa.isStoneSlam ? { ...pa } : null;
 
-    // Co-Op RESCUE check: when defender picks "Take the hit", pass to alive ally if they have feasible rescue cards!
-    if (isCoopGauntletMode() && !pa.rescueAttempted && (pa.defenderId === "p1" || pa.defenderId === "p2")) {
+    // Co-Op / Allied Sandbox RESCUE check: when defender picks "Take the hit", pass to alive ally if they have feasible rescue cards!
+    if (isCoopAlliedPveMode() && !pa.rescueAttempted && (pa.defenderId === "p1" || pa.defenderId === "p2")) {
       const allyId = opponentIdOf(pa.defenderId);
       const ally = state.units[allyId];
       if (ally && ally.hp > 0 && getValidRescueOptions(pa, ally).length > 0) {
@@ -18769,6 +18772,29 @@
       return;
     }
     const uid = state.spawnEditUnitId;
+    if (uid === "ally_p2" && isPveMode()) {
+      if (state.sandboxAllyP2 && state.units.p2.row === hit.row && state.units.p2.col === hit.col) {
+        state.sandboxAllyP2 = false;
+        if (state.activeSide === "p2") state.activeSide = "p1";
+        pushLog(`[Admin] Removed Ally P2 from the battlefield (returned to Solo PvE).`);
+      } else {
+        if (isTileAtEntityCap(hit.row, hit.col, "p2")) {
+          pushLog(`[Admin] Cannot place Ally P2 on ${coordLabel(hit.row, hit.col)} — tile already holds ${MAX_ENTITIES_PER_TILE} entities.`);
+          return;
+        }
+        state.sandboxAllyP2 = true;
+        if (state.units.p2.hp <= 0) state.units.p2.hp = state.units.p2.maxHp;
+        state.spawns.p2 = { row: hit.row, col: hit.col };
+        state.units.p2.row = hit.row;
+        state.units.p2.col = hit.col;
+        state.units.p2.lastMoveDir = null;
+        pushLog(`[Admin] Placed Ally P2 at ${coordLabel(hit.row, hit.col)} — Co-Op Rescue & Ally Solar Palm enabled!`);
+      }
+      state.inspectedTile = { row: hit.row, col: hit.col };
+      refreshReachable();
+      syncUI();
+      return;
+    }
     if (isPhantasmCatalogId(uid) && isPveMode()) {
       const existing = state.objects.find((o) => isPhantasmObject(o) && o.row === hit.row && o.col === hit.col);
       if (existing) {
@@ -20764,7 +20790,7 @@
     } else {
       const activeUids3D = isSoloPveMode()
         ? ["p1"]
-        : ["p1", "p2"].filter((u) => !isCoopGauntletMode() || state.units[u].hp > 0);
+        : ["p1", "p2"].filter((u) => !isCoopAlliedPveMode() || state.units[u].hp > 0);
       const unitRenderList = activeUids3D.map((uid) => {
         const anim = state.activePathAnim;
         let colF, rowF, zFloor, moveTarget = null;
@@ -22102,7 +22128,7 @@
     // Subtle ground shadows + Brace for Impact shield aura
     const drawUids2D = isSoloPveMode()
       ? [["p1", p1Pos]]
-      : [["p1", p1Pos], ["p2", p2Pos]].filter(([u]) => !isCoopGauntletMode() || state.units[u].hp > 0);
+      : [["p1", p1Pos], ["p2", p2Pos]].filter(([u]) => !isCoopAlliedPveMode() || state.units[u].hp > 0);
     drawUids2D.forEach(([uid, pos]) => {
       ctx.save();
       ctx.fillStyle = "rgba(0, 0, 0, 0.42)";
@@ -22127,8 +22153,8 @@
 
     const hIdx1 = state.animate ? Math.floor(state.tick / 10) % HELMET_FRAMES : 0;
     const hIdx2 = state.animate ? Math.floor((state.tick + 32) / 10) % HELMET_FRAMES : 0;
-    if (!isSoloPveMode() && (!isCoopGauntletMode() || state.units.p2.hp > 0)) ctx.drawImage(sprites.p2HelmetFrames[hIdx2], Math.round(p2Pos.x), Math.round(p2Pos.y));
-    if (!isCoopGauntletMode() || state.units.p1.hp > 0) ctx.drawImage(sprites.p1HelmetFrames[hIdx1], Math.round(p1Pos.x), Math.round(p1Pos.y));
+    if (!isSoloPveMode() && (!isCoopAlliedPveMode() || state.units.p2.hp > 0)) ctx.drawImage(sprites.p2HelmetFrames[hIdx2], Math.round(p2Pos.x), Math.round(p2Pos.y));
+    if (!isCoopAlliedPveMode() || state.units.p1.hp > 0) ctx.drawImage(sprites.p1HelmetFrames[hIdx1], Math.round(p1Pos.x), Math.round(p1Pos.y));
 
     if (p1Pos.shared) {
       const seamX = (p1Pos.x + p2Pos.x) * 0.5 + CELL / 2;
@@ -22560,11 +22586,17 @@
     if (epSelect) {
       const opt1 = epSelect.querySelector('option[value="p1"]');
       const opt2 = epSelect.querySelector('option[value="p2"]');
+      const optAlly = epSelect.querySelector('option[value="ally_p2"]');
       if (opt1) opt1.textContent = `${state.units.p1.name} (P1)`;
       if (opt2) {
         opt2.textContent = `${state.units.p2.name} (P2)`;
         opt2.hidden = isPveMode();
         opt2.disabled = isPveMode();
+      }
+      if (optAlly) {
+        optAlly.textContent = state.sandboxAllyP2 ? "Ally P2 (Placed · Move/Remove)" : "Ally P2 (Co-Op Ally)";
+        optAlly.hidden = !isPveMode();
+        optAlly.disabled = !isPveMode();
       }
       Object.keys(PHANTASM_CATALOG).forEach((pid) => {
         const optP = epSelect.querySelector(`option[value="${pid}"]`);
@@ -22573,17 +22605,21 @@
           optP.disabled = !isPveMode();
         }
       });
-      if (isPveMode() && state.spawnEditUnitId === "p2") state.spawnEditUnitId = "night_watcher";
-      if (!isPveMode() && isPhantasmCatalogId(state.spawnEditUnitId)) state.spawnEditUnitId = "p2";
+      if (isPveMode() && state.spawnEditUnitId === "p2") state.spawnEditUnitId = "ally_p2";
+      if (!isPveMode() && (state.spawnEditUnitId === "ally_p2" || isPhantasmCatalogId(state.spawnEditUnitId))) state.spawnEditUnitId = "p2";
       if (state.spawnEditUnitId === "ghost_wing") state.spawnEditUnitId = "night_watcher";
       epSelect.value = state.spawnEditUnitId || "p1";
     }
     if (spPrompt) {
       if (spActive && state.spawnEditUnitId) {
         spPrompt.classList.remove("hidden");
-        spPrompt.textContent = isPhantasmCatalogId(state.spawnEditUnitId)
-          ? `Placing ${PHANTASM_CATALOG[state.spawnEditUnitId].name} (Phantasm) — click open spaces to add, or click an existing Phantasm to remove.`
-          : `Placing ${state.units[state.spawnEditUnitId].name} — click spaces to move & set spawn.`;
+        spPrompt.textContent = state.spawnEditUnitId === "ally_p2"
+          ? (state.sandboxAllyP2
+              ? "Ally P2 active — click an open space to move them, or click their current space to remove."
+              : "Placing Ally P2 — click an open space to add an allied Player 2 (enables Co-Op Rescue & Ally Solar Palm!).")
+          : isPhantasmCatalogId(state.spawnEditUnitId)
+            ? `Placing ${PHANTASM_CATALOG[state.spawnEditUnitId].name} (Phantasm) — click open spaces to add, or click an existing Phantasm to remove.`
+            : `Placing ${state.units[state.spawnEditUnitId].name} — click spaces to move & set spawn.`;
       } else {
         spPrompt.classList.add("hidden");
         spPrompt.textContent = "";
@@ -22925,9 +22961,13 @@
         hint.innerHTML = `<strong>Object Pusher:</strong> Click any <strong>Tile Stone</strong> or <strong>Player</strong> on the board to push/pull with unlimited range (0 DMG, spawn unchanged).`;
       }
     } else if (state.spawnEditMode === "select_tile" && state.spawnEditUnitId) {
-      hint.innerHTML = isPhantasmCatalogId(state.spawnEditUnitId)
-        ? `<strong>Entity Placer:</strong> Click open spaces to add a <strong>${PHANTASM_CATALOG[state.spawnEditUnitId].name}</strong>, or click an existing Phantasm to remove it.`
-        : `<strong>Entity Placer:</strong> Click spaces to place/move <strong>${state.units[state.spawnEditUnitId].name}</strong> (updates spawn). Switch entity or toggle OFF when done.`;
+      hint.innerHTML = state.spawnEditUnitId === "ally_p2"
+        ? (state.sandboxAllyP2
+            ? `<strong>Entity Placer:</strong> Click open spaces to move <strong>Ally P2</strong>, or click their current space to remove them.`
+            : `<strong>Entity Placer:</strong> Click an open space to place <strong>Ally P2</strong> (enables Co-Op Rescue &amp; Ally Solar Palm testing!).`)
+        : isPhantasmCatalogId(state.spawnEditUnitId)
+          ? `<strong>Entity Placer:</strong> Click open spaces to add a <strong>${PHANTASM_CATALOG[state.spawnEditUnitId].name}</strong>, or click an existing Phantasm to remove it.`
+          : `<strong>Entity Placer:</strong> Click spaces to place/move <strong>${state.units[state.spawnEditUnitId].name}</strong> (updates spawn). Switch entity or toggle OFF when done.`;
     } else if (state.objectPlacerOpen) {
       const objLbl = (ADMIN_OBJECTS.find((o) => o.id === state.objectBrush) || ADMIN_OBJECTS[0]).label;
       hint.innerHTML = `<strong>Object Placer:</strong> Click open spaces to place <strong>${objLbl}</strong>, or click an existing object to remove it.`;
@@ -23138,14 +23178,14 @@
     const p1NameEl = document.querySelector("#card-p1 .unit-name");
     const p2NameEl = document.querySelector("#card-p2 .unit-name");
     if (p1NameEl) {
-      const p1Ko = isCoopGauntletMode() && p1.hp <= 0 ? " [KO]" : "";
+      const p1Ko = isCoopAlliedPveMode() && p1.hp <= 0 ? " [KO]" : "";
       p1NameEl.textContent = (isOnline() && net.localSide === "p1" ? `${p1.name} (You)` : p1.name) + p1Ko;
     }
     if (p2NameEl) {
-      const p2Ko = isCoopGauntletMode() && p2.hp <= 0 ? " [KO]" : "";
+      const p2Ko = isCoopAlliedPveMode() && p2.hp <= 0 ? " [KO]" : "";
       p2NameEl.textContent = isSoloPveMode()
         ? `Foes: ${getLivingPhantasms().length}`
-        : ((isOnline() && net.localSide === "p2" ? `${p2.name} (You)` : p2.name) + p2Ko);
+        : ((isOnline() && net.localSide === "p2" ? `${p2.name} (You)` : (state.sandboxAllyP2 && !isOnline() ? `Ally ${p2.name}` : p2.name)) + p2Ko);
     }
 
     // Victory overlay (suppressed in Gauntlet Mode — handled by Gauntlet Wave Cleared / Run Ended overlay!)
@@ -23260,7 +23300,7 @@
       if (occ.length === 2) {
         sctx.drawImage(sprites.p1, 12, 12, 24, 24, -swEl.width * 0.14, 3, swEl.width * 0.72, swEl.height * 0.72);
         sctx.drawImage(sprites.p2, 12, 12, 24, 24, swEl.width * 0.42, 3, swEl.width * 0.72, swEl.height * 0.72);
-        if (!isCoopGauntletMode()) {
+        if (!isCoopAlliedPveMode()) {
           drawClashSparks(sctx, swEl.width * 0.5, swEl.height * 0.5, Math.max(1.5, swEl.width / 24), P1_PAL_KEY, P2_PAL_KEY, 0);
         }
       } else if (occ.length === 1) {
@@ -24290,7 +24330,7 @@
   if (entityPlacerSelectEl) {
     entityPlacerSelectEl.addEventListener("change", () => {
       const val = entityPlacerSelectEl.value;
-      if (val === "p1" || val === "p2" || (isPhantasmCatalogId(val) && isPveMode())) {
+      if (val === "p1" || val === "p2" || ((val === "ally_p2" || isPhantasmCatalogId(val)) && isPveMode())) {
         state.spawnEditUnitId = val;
         syncUI();
       }
@@ -27153,6 +27193,7 @@
   }
 
   function enterMainMenu() {
+    state.sandboxAllyP2 = false;
     closeSandboxTour(false);
     closeModeConfirmModal(false);
     closeGauntletModals();
@@ -29296,6 +29337,7 @@
   }
 
   function startGauntletRun(classId) {
+    state.sandboxAllyP2 = false;
     const validClass = GAUNTLET_CLASSES.includes(classId) ? classId : "memory";
     const cls = PLAYER_CLASSES[validClass];
     const startHp = 500 + cls.stats.tgh * 100;
