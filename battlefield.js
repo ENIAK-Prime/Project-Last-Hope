@@ -1796,7 +1796,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v139";
+  const BUILD_VERSION = "v140";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
   const TUTORIAL_VISITED_KEY = "plh_tutorial_visited_v1";
   const SANDBOX_TOUR_SEEN_KEY = "plh_sandbox_tour_seen_v1";
@@ -19893,6 +19893,7 @@
       gameScreenEl.classList.toggle("mode-online", isOnlineAppMode());
       gameScreenEl.classList.toggle("mode-tutorial", isTutorialMode());
       gameScreenEl.classList.toggle("mode-gauntlet", isGauntletMode());
+    gameScreenEl.classList.toggle("mode-coop-gauntlet", isCoopGauntletMode());
     }
     const hubHeaderEl = document.getElementById("hub-header");
     const hubLockPillEl = document.getElementById("hub-lock-pill");
@@ -19958,7 +19959,7 @@
       btnPveModeEl.classList.add("hidden");
     }
     if (btnChatEl) {
-      btnChatEl.classList.toggle("hidden", isMenuMode() || isTutorialMode() || isGauntletMode());
+      btnChatEl.classList.toggle("hidden", isMenuMode() || isTutorialMode() || (isGauntletMode() && !isCoopGauntletMode()));
       const hasUnread = net.unreadChat > 0 && !net.chatOpen;
       btnChatEl.classList.toggle("has-unread", hasUnread);
       if (chatUnreadBadgeEl) {
@@ -22395,7 +22396,7 @@
       const empty = document.createElement("div");
       empty.className = "chat-empty";
       empty.textContent = isOnlineConnected()
-        ? "No messages yet — say hi to your opponent!"
+        ? (isCoopGauntletMode() ? "No messages yet — say hi to your teammate!" : "No messages yet — say hi to your opponent!")
         : "Local Mode Chat Preview — send a test message below!";
       list.appendChild(empty);
       return;

@@ -5047,7 +5047,7 @@ body {
 .game-screen.mode-online .admin-console,
 .game-screen.mode-gauntlet .admin-console,
 .game-screen.mode-tutorial .battlefield-top-bar,
-.game-screen.mode-gauntlet .battlefield-top-bar {
+.game-screen.mode-gauntlet:not(.mode-coop-gauntlet) .battlefield-top-bar {
   display: none !important;
 }
 .game-screen.mode-tutorial .battlefield-area,
