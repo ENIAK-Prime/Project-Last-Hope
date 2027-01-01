@@ -8590,6 +8590,207 @@
     return null;
   }
 
+  // Exact 8-way straight grid line (Bresenham midpoint) from (startRow, startCol) to (destRow, destCol).
+  // Always moves 1 adjacent tile per step and always lands precisely on (destRow, destCol).
+  function getStraightGridPath(startRow, startCol, destRow, destCol) {
+    const steps = Math.max(Math.abs(destRow - startRow), Math.abs(destCol - startCol));
+    if (steps <= 0) return [];
+    const out = [];
+    for (let s = 1; s <= steps; s++) {
+      const t = s / steps;
+      const r = Math.round(startRow + (destRow - startRow) * t);
+      const c = Math.round(startCol + (destCol - startCol) * t);
+      if (out.length === 0 || out[out.length - 1].row !== r || out[out.length - 1].col !== c) {
+        out.push({ row: r, col: c });
+      }
+    }
+    return out;
+  }
+
+  // Random knockback placement for a target struck by a sliding Tile Stone.
+  // Usually shoves them off to a random open side tile; if the stone still has a next tile ahead,
+  // there is a rare (~12%) chance they stumble directly onto the next path tile for a lucky double-strike!
+  function pickStoneSlamDisplacementTile(fromRow, fromCol, prevRow, prevCol, nextPathTile = null, ignoreObjId = null) {
+    const dirs = [
+      [-1, 0], [1, 0], [0, -1], [0, 1],
+      [-1, -1], [-1, 1], [1, -1], [1, 1]
+    ];
+    const sideTiles = [];
+    let nextTile = null;
+    let prevTile = null;
+    for (let i = 0; i < dirs.length; i++) {
+      const r = fromRow + dirs[i][0];
+      const c = fromCol + dirs[i][1];
+      if (r < 0 || r >= GRID_SIZE || c < 0 || c >= GRID_SIZE) continue;
+      if (isMassiveAt(r, c, ignoreObjId)) continue;
+      if (nextPathTile && r === nextPathTile.row && c === nextPathTile.col) {
+        nextTile = { row: r, col: c, intoPath: true };
+      } else if (Number.isFinite(prevRow) && Number.isFinite(prevCol) && r === prevRow && c === prevCol) {
+        prevTile = { row: r, col: c, intoPath: false };
+      } else {
+        sideTiles.push({ row: r, col: c, intoPath: false });
+      }
+    }
+    if (nextTile && sideTiles.length > 0) {
+      if (Math.random() < 0.12) return nextTile;
+      return sideTiles[Math.floor(Math.random() * sideTiles.length)];
+    }
+    if (sideTiles.length > 0) {
+      return sideTiles[Math.floor(Math.random() * sideTiles.length)];
+    }
+    if (nextTile) return nextTile;
+    if (prevTile) return prevTile;
+    return null;
+  }
+
+  // Pure read-only simulation of a Tile Stone push path for live board preview (3D/Ortho + 2D).
+  // Uses the exact same straight-line path and stop/hit rules as resolveTileStoneSlideSteps().
+  function simulateTileStonePathPreview(pusher, stone, destRow, destCol, isAdmin = false) {
+    if (!stone) return null;
+    const rawSteps = getStraightGridPath(stone.row, stone.col, destRow, destCol);
+    if (rawSteps.length === 0) return null;
+
+    const steps = [];
+    let stopped = false;
+    let stopReason = null;
+    let hitCount = 0;
+
+    for (let s = 0; s < rawSteps.length; s++) {
+      const nr = rawSteps[s].row;
+      const nc = rawSteps[s].col;
+      if (nr < 0 || nr >= GRID_SIZE || nc < 0 || nc >= GRID_SIZE) break;
+
+      if (stopped) {
+        steps.push({ row: nr, col: nc, kind: "blocked_after", count: 0, label: "" });
+        continue;
+      }
+
+      const nextTile = tileAt(nr, nc);
+      if (nextTile === "void" || nextTile === "cloud") {
+        steps.push({ row: nr, col: nc, kind: nextTile, count: 0, label: nextTile === "void" ? "FILL" : "FALL" });
+        stopped = true;
+        stopReason = nextTile;
+        continue;
+      }
+
+      const hitUnits = unitsAt(nr, nc).filter((u) => isAdmin || !pusher || u.id !== pusher.id);
+      const hitObjs = state.objects.filter((o) => o.id !== stone.id && o.row === nr && o.col === nc && !(isScoutDroneObject(o) && o.airborne));
+
+      if (nextTile === "mist") {
+        if (hitObjs.length > 0 && s === rawSteps.length - 1) {
+          steps.push({ row: nr, col: nc, kind: "blocked_after", count: 0, label: "" });
+          stopped = true;
+          stopReason = "mist_occ";
+        } else {
+          steps.push({ row: nr, col: nc, kind: "fog_pass", count: 0, label: "" });
+        }
+        continue;
+      }
+
+      const heavyUnit = hitUnits.find((u) => isEntityHeavy(u) || (pusher && areUnitsAllied(pusher, u)));
+      const heavyObj = hitObjs.find((o) => isObjectHeavy(o));
+      if (heavyUnit || heavyObj) {
+        const isAlly = Boolean(heavyUnit && pusher && areUnitsAllied(pusher, heavyUnit));
+        steps.push({ row: nr, col: nc, kind: "stop_heavy", count: 0, label: isAlly ? "ALLY" : "HEAVY" });
+        stopped = true;
+        stopReason = "heavy";
+        continue;
+      }
+
+      const hitStructures = hitObjs.filter((o) => isStructureObject(o));
+      if (hitStructures.length > 0) {
+        steps.push({ row: nr, col: nc, kind: "collide", count: hitStructures.length, label: "COLLIDE" });
+        stopped = true;
+        stopReason = "structure";
+        continue;
+      }
+
+      const softCount = hitUnits.length + hitObjs.length;
+      if (softCount > 0) {
+        hitCount += softCount;
+        steps.push({
+          row: nr,
+          col: nc,
+          kind: "hit",
+          count: softCount,
+          label: softCount > 1 ? `HIT ×${softCount}` : "HIT"
+        });
+        continue;
+      }
+
+      steps.push({ row: nr, col: nc, kind: "travel", count: 0, label: "" });
+    }
+
+    return {
+      stoneId: stone.id,
+      from: { row: stone.row, col: stone.col },
+      dest: { row: destRow, col: destCol },
+      steps,
+      hitCount,
+      stopReason
+    };
+  }
+
+  function getActiveStonePushPreview() {
+    let stone = null;
+    let pusher = null;
+    let dest = null;
+    let isAdmin = false;
+
+    if (state.pushChoice && state.pushChoice.pushKind === "tile_stone" && canControlSide(state.pushChoice.pusherId)) {
+      const pc = state.pushChoice;
+      const cand = state.touchPendingMove || state.hoveredTile;
+      if (cand && pc.options.some((o) => o.row === cand.row && o.col === cand.col)) {
+        stone = objectById(pc.stoneId);
+        pusher = state.units[pc.pusherId] || null;
+        dest = cand;
+      }
+    } else if (state.objectPusherOpen) {
+      const cur = getObjectPusherTargetEntity();
+      const cand = state.hoveredTile;
+      if (cur && cur.kind === "object" && isTileStoneObject(cur.obj) && cand && getObjectPusherOptions().some((o) => o.row === cand.row && o.col === cand.col)) {
+        stone = cur.obj;
+        pusher = state.units[state.activeSide] || null;
+        dest = cand;
+        isAdmin = true;
+      }
+    }
+
+    if (!stone || !dest) return null;
+    const preview = simulateTileStonePathPreview(pusher, stone, dest.row, dest.col, isAdmin);
+    if (!preview) return null;
+    const stepMap = new Map();
+    preview.steps.forEach((st, idx) => stepMap.set(tileKey(st.row, st.col), { ...st, idx }));
+    return { preview, stepMap };
+  }
+
+  function drawStonePreviewPill(x, y, step) {
+    if (!step || !step.label) return;
+    const isHit = step.kind === "hit";
+    const isCollide = step.kind === "collide";
+    const isHeavy = step.kind === "stop_heavy";
+    const isFall = step.kind === "void" || step.kind === "cloud";
+    const stroke = isHit ? "#fb7185" : isCollide ? "#fb923c" : isHeavy ? "#7dd3fc" : isFall ? "#c084fc" : "#fde047";
+    const textCol = isHit ? "#ffe4e6" : isCollide ? "#ffedd5" : isHeavy ? "#e0f2fe" : isFall ? "#f3e8ff" : "#fef08a";
+    const bgCol = isHit ? "rgba(68, 8, 22, 0.92)" : isCollide ? "rgba(60, 22, 6, 0.92)" : "rgba(8, 16, 28, 0.92)";
+    ctx.save();
+    ctx.font = "bold 10px ui-monospace, SFMono-Regular, Consolas, monospace";
+    const tw = Math.max(32, ctx.measureText(step.label).width + 10);
+    const th = 15;
+    ctx.fillStyle = bgCol;
+    ctx.beginPath();
+    ctx.roundRect(x - tw / 2, y - th / 2, tw, th, 4);
+    ctx.fill();
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+    ctx.fillStyle = textCol;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(step.label, x, y + 0.5);
+    ctx.restore();
+  }
+
   function applyDirectCrushDamageToUnit(pusher, victim, dmg, sourceLabel) {
     let absorbed = 0;
     let finalDmg = dmg;
@@ -8620,44 +8821,31 @@
   }
 
   function resolveTileStoneSlide(pusher, stone, destRow, destCol, verb = "pushed", opts = {}) {
+    const stepCoords = getStraightGridPath(stone.row, stone.col, destRow, destCol);
+    if (stepCoords.length <= 0) { refreshReachable(); syncUI(); return; }
+    resolveTileStoneSlideSteps(pusher, stone, stepCoords, verb, opts);
+  }
+
+  function resolveTileStoneSlideSteps(pusher, stone, stepCoords, verb = "pushed", opts = {}) {
+    if (!stone || !objectById(stone.id) || !Array.isArray(stepCoords) || stepCoords.length <= 0) {
+      if (opts && typeof opts.onDone === "function") { opts.onDone(); return; }
+      refreshReachable();
+      syncUI();
+      return;
+    }
     const noDamage = Boolean(opts && opts.noDamage);
     const isAdmin = Boolean(opts && opts.isAdmin);
+    const isContinuation = Boolean(opts && opts.isContinuation);
+    const hitOnceIds = opts && opts.hitOnceIds ? new Set(opts.hitOnceIds) : new Set();
     const actorPrefix = isAdmin ? "[Admin Pusher] Pushed" : `${pusher.name} ${verb}`;
     const startRow = stone.row, startCol = stone.col;
-
-    // Build step sequence: for player-centered Solar Palm pushes, trace outward from pusher -> dest (skipping stone's current tile);
-    // for pulls or Admin Object Pusher, trace directly from stone -> dest.
-    const stepCoords = [];
-    let dr = Math.sign(destRow - startRow);
-    let dc = Math.sign(destCol - startCol);
-    const traceFromStone = Boolean(opts && opts.traceFromStone);
-    if (!isAdmin && !traceFromStone && verb === "pushed" && pusher) {
-      if (destRow === pusher.row && destCol === pusher.col) {
-        stepCoords.push({ row: destRow, col: destCol });
-      } else {
-        dr = Math.sign(destRow - pusher.row);
-        dc = Math.sign(destCol - pusher.col);
-        const raySteps = Math.max(Math.abs(destRow - pusher.row), Math.abs(destCol - pusher.col));
-        for (let s = 1; s <= raySteps; s++) {
-          const r = pusher.row + dr * s;
-          const c = pusher.col + dc * s;
-          if (r === startRow && c === startCol) continue;
-          stepCoords.push({ row: r, col: c });
-        }
-      }
-    } else {
-      const steps = Math.max(Math.abs(destRow - startRow), Math.abs(destCol - startCol));
-      for (let s = 1; s <= steps; s++) {
-        stepCoords.push({ row: startRow + dr * s, col: startCol + dc * s });
-      }
-    }
-    if (stepCoords.length <= 0) { refreshReachable(); syncUI(); return; }
 
     let curR = startRow, curC = startCol;
     const stonePath = [{ row: curR, col: curC }];
     let heavyBlocker = null;
-    let impact = null;
-    let fallOutcome = null; // { kind: "void" | "cloud", row, col }
+    let structureImpact = null; // Solid structure collision (stops stone; both take equal damage!)
+    let impact = null;          // Enemy / Phantasm / Drone slam (can continue bowling through!)
+    let fallOutcome = null;     // { kind: "void" | "cloud", row, col }
 
     for (let s = 0; s < stepCoords.length; s++) {
       const nr = stepCoords[s].row;
@@ -8688,22 +8876,48 @@
         continue;
       }
 
-      const heavyUnit = hitUnits.find((u) => isEntityHeavy(u) || areUnitsAllied(pusher, u));
+      const heavyUnit = hitUnits.find((u) => isEntityHeavy(u) || (pusher && areUnitsAllied(pusher, u)));
       const heavyObj = hitObjs.find((o) => isObjectHeavy(o));
       if (heavyUnit || heavyObj) {
         heavyBlocker = heavyUnit || heavyObj;
         break;
       }
-      if (hitUnits.length > 0 || hitObjs.length > 0) {
-        const displaceTo = findOpenDisplacementTile(nr, nc, dr, dc, stone.id);
-        impact = { row: nr, col: nc, prevRow: curR, prevCol: curC, units: hitUnits, objs: hitObjs, displaceTo };
-        if (displaceTo && (noDamage || !hitUnits.some((u) => pusher && u.id !== pusher.id))) {
+
+      // Solid Structure Collision (Tile Stone, Tree, or Boulder — rooted OR non-rooted):
+      // Stone stops right before the structure, and BOTH structures take equal collision damage!
+      const hitStructures = hitObjs.filter((o) => isStructureObject(o));
+      if (hitStructures.length > 0) {
+        structureImpact = { row: nr, col: nc, prevRow: curR, prevCol: curC, structures: hitStructures };
+        break;
+      }
+
+      // Soft targets (Enemy Players, Phantasms, Low-Hover Scout Drones):
+      // Stone slams & shoves them, then continues bowling along any remainingSteps!
+      const hitSoftObjs = hitObjs.filter((o) => !isStructureObject(o));
+      if (hitUnits.length > 0 || hitSoftObjs.length > 0) {
+        const remainingSteps = stepCoords.slice(s + 1);
+        const nextPathTile = remainingSteps.length > 0 ? remainingSteps[0] : null;
+        const hasReactiveEnemyUnit = !noDamage && pusher && hitUnits.some((u) => u.id !== pusher.id);
+        const displaceTo = pickStoneSlamDisplacementTile(nr, nc, curR, curC, nextPathTile, stone.id);
+        impact = {
+          row: nr,
+          col: nc,
+          prevRow: curR,
+          prevCol: curC,
+          units: hitUnits,
+          objs: hitSoftObjs,
+          displaceTo,
+          remainingSteps,
+          nextPathTile
+        };
+        if (!hasReactiveEnemyUnit) {
           curR = nr;
           curC = nc;
           stonePath.push({ row: curR, col: curC });
         }
         break;
       }
+
       curR = nr;
       curC = nc;
       stonePath.push({ row: curR, col: curC });
@@ -8712,7 +8926,7 @@
     const fromLabel = coordLabel(startRow, startCol);
     const followIntoTile = opts && opts.followIntoTile ? { ...opts.followIntoTile } : null;
     const finishAndFollow = (inspectPt) => {
-      const vacated = !objectById(stone.id) || stone.row !== startRow || stone.col !== startCol;
+      const vacated = !objectById(stone.id) || stone.row !== startRow || stone.col !== startCol || isContinuation;
       if (followIntoTile && vacated && pusher && !isMassiveAt(followIntoTile.row, followIntoTile.col) && (pusher.row !== followIntoTile.row || pusher.col !== followIntoTile.col)) {
         breakTempBlockIfAny(pusher, "relocated into Tile Stone's space");
         const stepFrom = coordLabel(pusher.row, pusher.col);
@@ -8761,6 +8975,7 @@
         state.objects = state.objects.filter((o) => o.id !== stone.id);
         state.grid[fallOutcome.row][fallOutcome.col] = mimic;
         state.crumbleTimers.delete(tileKey(fallOutcome.row, fallOutcome.col));
+        syncStructureFloorStates(true);
         state.hitFx = { row: fallOutcome.row, col: fallOutcome.col, text: `FILLED → ${mimicShort.toUpperCase()}`, fxType: "block", framesLeft: 50, maxFrames: 50 };
         pushLog(`${actorPrefix} Tile Stone (${fromLabel} → ${holeLbl}) into a Void Space — it vanished and transformed the hole into a ${mimicLabel}!`);
         finishAndFollow({ row: fallOutcome.row, col: fallOutcome.col });
@@ -8788,14 +9003,58 @@
         return;
       }
 
+      // Solid Structure Collision: stops right here; BOTH the struck structure AND the sliding Tile Stone take equal damage!
+      if (structureImpact) {
+        const shoveCardId = (opts && opts.cardId) || "solar_palm";
+        const shoveCard = BATTLE_CARDS[shoveCardId] || BATTLE_CARDS.solar_palm;
+        const palmDmg = pusher ? calcCardDamage(shoveCard, pusher, false) : stone.hp;
+        const collideDmg = noDamage ? 0 : Math.min(stone.hp, palmDmg);
+        const impactLbl = coordLabel(structureImpact.row, structureImpact.col);
+
+        structureImpact.structures.forEach((hitO) => {
+          const objLbl = getStructureDisplayName(hitO);
+          if (!noDamage) hitO.hp = Math.max(0, hitO.hp - collideDmg);
+          if (!noDamage && hitO.hp <= 0) {
+            state.objects = state.objects.filter((o) => o.id !== hitO.id);
+            spawnStructureDebris(hitO);
+            pushLog(`Tile Stone slammed into ${objLbl} at ${impactLbl} and STOPPED — ${objLbl} took ${collideDmg} collision DMG and was ${isTreeObject(hitO) ? "FELLED (left a Stump!)" : isBoulderObject(hitO) ? "SMASHED (left Rubble!)" : "SHATTERED"}!`);
+          } else if (!noDamage) {
+            pushLog(`Tile Stone slammed into ${objLbl} at ${impactLbl} and STOPPED — ${objLbl} took ${collideDmg} collision DMG (${hitO.hp}/${hitO.maxHp} HP)!`);
+          } else {
+            pushLog(`[Admin Pusher] Tile Stone stopped right before ${objLbl} at ${impactLbl} (0 DMG)!`);
+          }
+        });
+
+        if (!noDamage && collideDmg > 0) {
+          stone.hp = Math.max(0, stone.hp - collideDmg);
+          if (stone.hp <= 0) {
+            state.objects = state.objects.filter((o) => o.id !== stone.id);
+            pushLog(`The sliding Tile Stone also took ${collideDmg} equal collision DMG and SHATTERED!`);
+          } else {
+            pushLog(`The sliding Tile Stone at ${toLabel} also took ${collideDmg} equal collision DMG (${stone.hp}/${stone.maxHp} HP)!`);
+          }
+          state.hitFx = {
+            row: structureImpact.row,
+            col: structureImpact.col,
+            text: `COLLIDE -${collideDmg}`,
+            fxType: "attack",
+            framesLeft: 48,
+            maxFrames: 48
+          };
+        }
+        finishAndFollow({ row: structureImpact.row, col: structureImpact.col });
+        return;
+      }
+
       if (impact) {
+        const shoveCardId = (opts && opts.cardId) || "solar_palm";
+        const shoveCard = BATTLE_CARDS[shoveCardId] || BATTLE_CARDS.solar_palm;
         const enemyTarget = !noDamage && pusher ? impact.units.find((u) => u.id !== pusher.id) : null;
         if (enemyTarget) {
-          const shoveCardId = (opts && opts.cardId) || "solar_palm";
-          const shoveCard = BATTLE_CARDS[shoveCardId] || BATTLE_CARDS.solar_palm;
           const palmDmg = calcCardDamage(shoveCard, pusher, false);
           const slamDmg = Math.min(stone.hp, palmDmg);
-          pushLog(`${actorPrefix} Tile Stone (${fromLabel} → ${coordLabel(impact.row, impact.col)}) straight at ${enemyTarget.name} (${slamDmg} STR-capped DMG) — ${enemyTarget.name} may react!`);
+          const isLuckyRepeat = hitOnceIds.has(enemyTarget.id);
+          pushLog(`${actorPrefix} Tile Stone (${fromLabel} → ${coordLabel(impact.row, impact.col)}) straight at ${enemyTarget.name} (${slamDmg} STR-capped DMG${isLuckyRepeat ? " · LUCKY DOUBLE STRIKE!" : ""}) — ${enemyTarget.name} may react!`);
           if (isPhantasmObject(pusher)) {
             state.busy = false;
             state.pveAiPaused = true;
@@ -8807,68 +9066,62 @@
             slamStoneId: stone.id,
             slamImpactRow: impact.row,
             slamImpactCol: impact.col,
-            slamDisplaceTo: impact.displaceTo ? { row: impact.displaceTo.row, col: impact.displaceTo.col } : null,
-            slamFollowIntoTile: followIntoTile ? { row: followIntoTile.row, col: followIntoTile.col } : null
+            slamDisplaceTo: impact.displaceTo ? { row: impact.displaceTo.row, col: impact.displaceTo.col, intoPath: !!impact.displaceTo.intoPath } : null,
+            slamFollowIntoTile: followIntoTile ? { row: followIntoTile.row, col: followIntoTile.col } : null,
+            slamRemainingSteps: impact.remainingSteps && impact.remainingSteps.length > 0 ? impact.remainingSteps.map((p) => ({ row: p.row, col: p.col })) : null,
+            slamHitIds: Array.from(hitOnceIds),
+            slamVerb: verb
           });
           return;
         }
-        const palmDmg = pusher ? calcCardDamage(BATTLE_CARDS.solar_palm, pusher, false) : stone.hp;
+        const palmDmg = pusher ? calcCardDamage(shoveCard, pusher, false) : stone.hp;
         const crushDmg = noDamage ? 0 : Math.min(stone.hp, palmDmg);
         const sourceLabel = `pushed Tile Stone (${crushDmg} DMG)`;
+        let anyRepeatHit = false;
         if (impact.objs && impact.objs.length > 0) {
           let anyPhantasmHit = false;
           const multiCount = impact.objs.length;
           impact.objs.forEach((hitO) => {
             const hitIsPhantasm = isPhantasmObject(hitO);
             const hitIsDrone = isScoutDroneObject(hitO);
-            const hitIsRooted = isObjectRooted(hitO);
-            const hitIsStone = isTileStoneObject(hitO);
             if (hitIsPhantasm) anyPhantasmHit = true;
+            const isLuckyRepeat = hitOnceIds.has(hitO.id);
+            if (isLuckyRepeat) anyRepeatHit = true;
+            hitOnceIds.add(hitO.id);
+
             const objLbl = hitIsPhantasm ? hitO.name : hitIsDrone ? hitO.name : getStructureDisplayName(hitO);
             const aoeTag = multiCount > 1 ? " AOE" : "";
+            const repeatTag = isLuckyRepeat ? " · LUCKY DOUBLE STRIKE!" : "";
 
             if (!noDamage) hitO.hp = Math.max(0, hitO.hp - crushDmg);
             if (!noDamage && hitO.hp <= 0) {
               if (hitIsDrone) clearDroneHuntLock(hitO, "crushed by Tile Stone");
               state.objects = state.objects.filter((o) => o.id !== hitO.id);
-              spawnStructureDebris(hitO);
-              pushLog(`${objLbl} at ${coordLabel(impact.row, impact.col)} took ${crushDmg}${aoeTag} collision DMG and was ${hitIsPhantasm ? "DEFEATED" : hitIsDrone ? "DESTROYED" : isTreeObject(hitO) ? "FELLED (left a Stump!)" : isBoulderObject(hitO) ? "SMASHED (left Rubble!)" : "SHATTERED"}!`);
-            } else if (impact.displaceTo && !hitIsRooted) {
-              const dispTile = tileAt(impact.displaceTo.row, impact.displaceTo.col);
-              const oldLbl = coordLabel(hitO.row, hitO.col);
-              const dispLbl = coordLabel(impact.displaceTo.row, impact.displaceTo.col);
-              if (hitIsStone && dispTile === "void") {
-                const dMimic = hitO.mimicTile || "concrete";
-                const dLabel = (TILE_META[dMimic] && TILE_META[dMimic].label) || "Concrete Tile";
-                state.objects = state.objects.filter((o) => o.id !== hitO.id);
-                state.grid[impact.displaceTo.row][impact.displaceTo.col] = dMimic;
-                state.crumbleTimers.delete(tileKey(impact.displaceTo.row, impact.displaceTo.col));
-                syncStructureFloorStates(true);
-                pushLog(`Tile Stone at ${oldLbl} was shoved into Void Space ${dispLbl}, vanished, and transformed it into a ${dLabel}!`);
-              } else if (hitIsStone && dispTile === "cloud") {
-                state.objects = state.objects.filter((o) => o.id !== hitO.id);
-                pushLog(`Tile Stone at ${oldLbl} was shoved onto Cloud Space ${dispLbl} and fell through!`);
-              } else if (hitIsPhantasm || hitIsDrone || (!objectAt(impact.displaceTo.row, impact.displaceTo.col, hitO.id) && (dispTile === "mist" || unitsAt(impact.displaceTo.row, impact.displaceTo.col).length === 0))) {
-                hitO.row = impact.displaceTo.row;
-                hitO.col = impact.displaceTo.col;
+              pushLog(`${objLbl} at ${coordLabel(impact.row, impact.col)} took ${crushDmg}${aoeTag} collision DMG${repeatTag} and was ${hitIsPhantasm ? "DEFEATED" : "DESTROYED"}!`);
+            } else {
+              const disp = pickStoneSlamDisplacementTile(impact.row, impact.col, impact.prevRow, impact.prevCol, impact.nextPathTile, stone.id);
+              if (disp) {
+                const oldLbl = coordLabel(hitO.row, hitO.col);
+                const dispLbl = coordLabel(disp.row, disp.col);
+                hitO.row = disp.row;
+                hitO.col = disp.col;
                 if (hitIsDrone) syncDroneHuntLocks();
+                const luckyPathNote = disp.intoPath ? " — LUCKY! Knocked straight into the stone's path" : "";
                 pushLog(
                   noDamage
-                    ? `[Admin Pusher] ${objLbl} at ${oldLbl} was shoved → ${dispLbl} (0 DMG${hitIsStone && dispTile === "mist" ? ", now INTANGIBLE" : ""})!`
-                    : `${objLbl} at ${oldLbl} was shoved → ${dispLbl} and took ${crushDmg}${aoeTag} DMG (${hitO.hp}/${hitO.maxHp} HP)${hitIsStone && dispTile === "mist" ? " (now INTANGIBLE)" : ""}!`
+                    ? `[Admin Pusher] ${objLbl} at ${oldLbl} was shoved → ${dispLbl} (0 DMG)!`
+                    : `${objLbl} at ${oldLbl} was shoved → ${dispLbl} and took ${crushDmg}${aoeTag} DMG (${hitO.hp}/${hitO.maxHp} HP)${repeatTag}${luckyPathNote}!`
                 );
               } else if (!noDamage) {
-                pushLog(`${objLbl} at ${coordLabel(impact.row, impact.col)} took ${crushDmg}${aoeTag} collision DMG (${hitO.hp}/${hitO.maxHp} HP)!`);
+                pushLog(`${objLbl} at ${coordLabel(impact.row, impact.col)} took ${crushDmg}${aoeTag} collision DMG (${hitO.hp}/${hitO.maxHp} HP)${repeatTag}!`);
               }
-            } else if (!noDamage) {
-              pushLog(`${objLbl} at ${coordLabel(impact.row, impact.col)} took ${crushDmg}${aoeTag} collision DMG (${hitO.hp}/${hitO.maxHp} HP${hitIsRooted ? " · ROOTED!" : ""})!`);
             }
           });
           if (!noDamage) {
             state.hitFx = {
               row: impact.row,
               col: impact.col,
-              text: multiCount > 1 ? `AOE ×${multiCount} -${crushDmg}` : `-${crushDmg}`,
+              text: anyRepeatHit ? `2× STRIKE -${crushDmg}` : (multiCount > 1 ? `AOE ×${multiCount} -${crushDmg}` : `-${crushDmg}`),
               fxType: "attack",
               framesLeft: 46,
               maxFrames: 46
@@ -8879,10 +9132,11 @@
         }
         if (impact.units.length > 0) {
           impact.units.forEach((u) => {
-            if (impact.displaceTo) {
+            const disp = pickStoneSlamDisplacementTile(impact.row, impact.col, impact.prevRow, impact.prevCol, impact.nextPathTile, stone.id);
+            if (disp) {
               const oldLbl = coordLabel(u.row, u.col);
-              u.row = impact.displaceTo.row;
-              u.col = impact.displaceTo.col;
+              u.row = disp.row;
+              u.col = disp.col;
               pushLog(`${u.name} was pushed out of ${oldLbl} → ${coordLabel(u.row, u.col)} by the Tile Stone${noDamage ? " (0 DMG, spawn unchanged)" : ""}!`);
             }
             if (noDamage) {
@@ -8892,18 +9146,36 @@
             }
           });
         }
+
+        // Pass-through bowling momentum: keep sliding along remaining path tiles!
+        if (impact.remainingSteps && impact.remainingSteps.length > 0 && !state.winnerId && objectById(stone.id) && stone.hp > 0) {
+          state.busy = true;
+          scheduleTimeout(() => {
+            resolveTileStoneSlideSteps(pusher, stone, impact.remainingSteps, verb, {
+              ...opts,
+              hitOnceIds,
+              isContinuation: true
+            });
+          }, 160);
+          return;
+        }
+
         finishAndFollow({ row: stone.row, col: stone.col });
         return;
       }
 
       const nowIntangible = isObjectIntangible(stone);
-      state.hitFx = { row: stone.row, col: stone.col, text: nowIntangible ? "INTANGIBLE!" : (verb === "pulled" ? "PULLED!" : "PUSHED!"), fxType: "dodge", framesLeft: 40, maxFrames: 40 };
-      pushLog(`${actorPrefix} Tile Stone ${fromLabel} → ${toLabel}${isAdmin ? "" : " with Solar Palm"}${nowIntangible ? " (now INTANGIBLE in Fog Space)" : ""}!`);
+      if (!isContinuation) {
+        state.hitFx = { row: stone.row, col: stone.col, text: nowIntangible ? "INTANGIBLE!" : (verb === "pulled" ? "PULLED!" : "PUSHED!"), fxType: "dodge", framesLeft: 40, maxFrames: 40 };
+        pushLog(`${actorPrefix} Tile Stone ${fromLabel} → ${toLabel}${isAdmin ? "" : " with Solar Palm"}${nowIntangible ? " (now INTANGIBLE in Fog Space)" : ""}!`);
+      } else if (nowIntangible) {
+        pushLog(`The Tile Stone rolled into Fog Space ${toLabel} (now INTANGIBLE)!`);
+      }
       finishAndFollow({ row: stone.row, col: stone.col });
     };
 
     if (stonePath.length >= 2) {
-      animateObjectAlongPath(stone.id, stonePath, 0.2, finishSlide);
+      animateObjectAlongPath(stone.id, stonePath, isContinuation ? 0.16 : 0.2, finishSlide);
     } else {
       finishSlide();
     }
@@ -11034,8 +11306,11 @@
       slamStoneId: opts.slamStoneId || null,
       slamImpactRow: Number.isFinite(opts.slamImpactRow) ? opts.slamImpactRow : null,
       slamImpactCol: Number.isFinite(opts.slamImpactCol) ? opts.slamImpactCol : null,
-      slamDisplaceTo: opts.slamDisplaceTo ? { row: opts.slamDisplaceTo.row, col: opts.slamDisplaceTo.col } : null,
+      slamDisplaceTo: opts.slamDisplaceTo ? { row: opts.slamDisplaceTo.row, col: opts.slamDisplaceTo.col, intoPath: !!opts.slamDisplaceTo.intoPath } : null,
       slamFollowIntoTile: opts.slamFollowIntoTile ? { row: opts.slamFollowIntoTile.row, col: opts.slamFollowIntoTile.col } : null,
+      slamRemainingSteps: Array.isArray(opts.slamRemainingSteps) ? opts.slamRemainingSteps.map((p) => ({ row: p.row, col: p.col })) : null,
+      slamHitIds: Array.isArray(opts.slamHitIds) ? [...opts.slamHitIds] : [],
+      slamVerb: opts.slamVerb || "pushed",
       lungedFrom: opts.lungedFrom ? { row: opts.lungedFrom.row, col: opts.lungedFrom.col } : null,
       lungePath: Array.isArray(opts.lungePath) ? opts.lungePath.map((p) => ({ row: p.row, col: p.col })) : null,
       pulledFrom: opts.pulledFrom ? { row: opts.pulledFrom.row, col: opts.pulledFrom.col } : null,
@@ -11081,32 +11356,67 @@
       syncUI();
     };
 
+    const continueSlamIfRemaining = (nextHitIds) => {
+      if (!state.winnerId && stone && objectById(stone.id) && stone.hp > 0 && Array.isArray(pa.slamRemainingSteps) && pa.slamRemainingSteps.length > 0) {
+        state.busy = true;
+        scheduleTimeout(() => {
+          resolveTileStoneSlideSteps(attacker, stone, pa.slamRemainingSteps, pa.slamVerb || "pushed", {
+            cardId: pa.atkCardId || "solar_palm",
+            followIntoTile: pa.slamFollowIntoTile ? { ...pa.slamFollowIntoTile } : null,
+            hitOnceIds: nextHitIds,
+            isContinuation: true,
+            onDone: () => {
+              if (resumePveAiQueueIfPending()) return;
+              if (onTutorialReactionResolved()) return;
+              refreshReachable();
+              syncUI();
+            }
+          });
+        }, 160);
+        return true;
+      }
+      return false;
+    };
+
     if (outcome === "hit") {
+      const nextHitIds = new Set(Array.isArray(pa.slamHitIds) ? pa.slamHitIds : []);
+      const isLuckyRepeat = nextHitIds.has(defender.id);
+      nextHitIds.add(defender.id);
       if (pa.slamDisplaceTo && !isMassiveAt(pa.slamDisplaceTo.row, pa.slamDisplaceTo.col, stone ? stone.id : null)) {
         const oldLbl = coordLabel(defender.row, defender.col);
         defender.row = pa.slamDisplaceTo.row;
         defender.col = pa.slamDisplaceTo.col;
-        pushLog(`${defender.name} was shoved ${oldLbl} → ${coordLabel(defender.row, defender.col)} by the pushed Tile Stone!`);
+        const luckyPathNote = pa.slamDisplaceTo.intoPath ? " — LUCKY! Knocked straight into the stone's path" : "";
+        pushLog(`${defender.name} was shoved ${oldLbl} → ${coordLabel(defender.row, defender.col)} by the pushed Tile Stone${luckyPathNote}!`);
         if (stone && Number.isFinite(impactRow) && Number.isFinite(impactCol)) {
           stone.row = impactRow;
           stone.col = impactCol;
         }
       }
-      // AOE slam also damages any other ground-level enemies/drones sharing the impacted space!
+      // AOE slam also damages & shoves any other ground-level enemies/drones sharing the impacted space!
       if (Number.isFinite(impactRow) && Number.isFinite(impactCol)) {
+        const nextTileAhead = Array.isArray(pa.slamRemainingSteps) && pa.slamRemainingSteps.length > 0 ? pa.slamRemainingSteps[0] : null;
         const splashObjs = state.objects.filter((o) => (!stone || o.id !== stone.id) && o.row === impactRow && o.col === impactCol && (isPhantasmObject(o) || (isScoutDroneObject(o) && !o.airborne)));
         splashObjs.forEach((so) => {
+          nextHitIds.add(so.id);
           so.hp = Math.max(0, so.hp - slamDmg);
           if (so.hp <= 0) {
             if (isScoutDroneObject(so)) clearDroneHuntLock(so, "crushed by Tile Stone AOE");
             state.objects = state.objects.filter((o) => o.id !== so.id);
             pushLog(`${so.name} at ${coordLabel(impactRow, impactCol)} was also crushed by the Tile Stone AOE (${slamDmg} DMG) and DESTROYED!`);
           } else {
+            const soDisp = pickStoneSlamDisplacementTile(impactRow, impactCol, null, null, nextTileAhead, stone ? stone.id : null);
+            if (soDisp) {
+              so.row = soDisp.row;
+              so.col = soDisp.col;
+              if (isScoutDroneObject(so)) syncDroneHuntLocks();
+            }
             pushLog(`${so.name} at ${coordLabel(impactRow, impactCol)} also took ${slamDmg} Tile Stone AOE DMG (${so.hp}/${so.maxHp} HP)!`);
           }
         });
       }
-      applyDirectCrushDamageToUnit(attacker, defender, slamDmg, `pushed Tile Stone (${slamDmg} DMG)`);
+      applyDirectCrushDamageToUnit(attacker, defender, slamDmg, `pushed Tile Stone (${slamDmg} DMG${isLuckyRepeat ? " · LUCKY DOUBLE STRIKE!" : ""})`);
+      if (continueSlamIfRemaining(nextHitIds)) return;
       runFollow({ row: defender.row, col: defender.col });
       return;
     }
@@ -11135,6 +11445,8 @@
     }
 
     if (outcome === "dodge") {
+      const nextHitIds = new Set(Array.isArray(pa.slamHitIds) ? pa.slamHitIds : []);
+      let stoneDestroyed = false;
       if (stone && !opts.skipStoneAdvance && Number.isFinite(impactRow) && Number.isFinite(impactCol) && unitsAt(impactRow, impactCol).length === 0 && !objectAt(impactRow, impactCol, stone.id)) {
         const t = tileAt(impactRow, impactCol);
         if (t === "void") {
@@ -11143,9 +11455,12 @@
           state.objects = state.objects.filter((o) => o.id !== stone.id);
           state.grid[impactRow][impactCol] = mimic;
           state.crumbleTimers.delete(tileKey(impactRow, impactCol));
+          syncStructureFloorStates(true);
+          stoneDestroyed = true;
           pushLog(`The Tile Stone slid into vacated Void Space ${coordLabel(impactRow, impactCol)} and transformed it into ${mimicLabel}!`);
         } else if (t === "cloud") {
           state.objects = state.objects.filter((o) => o.id !== stone.id);
+          stoneDestroyed = true;
           pushLog(`The Tile Stone slid onto vacated Cloud Space ${coordLabel(impactRow, impactCol)} and fell through!`);
         } else {
           stone.row = impactRow;
@@ -11153,6 +11468,7 @@
           pushLog(`The Tile Stone slid into ${defender.name}'s vacated space (${coordLabel(impactRow, impactCol)})!`);
         }
       }
+      if (!stoneDestroyed && continueSlamIfRemaining(nextHitIds)) return;
       runFollow({ row: defender.row, col: defender.col });
       return;
     }
@@ -17016,6 +17332,7 @@
       : null;
     const magOptSet = state.magnetChoice ? new Set(state.magnetChoice.options.map((m) => tileKey(m.row, m.col))) : null;
     const pushOptSet = state.pushChoice ? new Set(state.pushChoice.options.map((m) => tileKey(m.row, m.col))) : null;
+    const stonePathPreview = getActiveStonePushPreview();
     const adminPusherCur = state.objectPusherOpen ? getObjectPusherTargetEntity() : null;
     const adminPusherOptSet = adminPusherCur ? new Set(getObjectPusherOptions().map((m) => tileKey(m.row, m.col))) : null;
     const adminPusherPickSet = (state.objectPusherOpen && !adminPusherCur)
@@ -17103,11 +17420,27 @@
           }
         } else if (state.objectPusherOpen) {
           const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
+          const spStep = stonePathPreview ? stonePathPreview.stepMap.get(k) : null;
           if (adminPusherCur && adminPusherCur.row === it.r && adminPusherCur.col === it.c) {
             fillPoly3D(hPts, "rgba(56, 189, 248, 0.34)", "#7dd3fc", 2.2);
+          } else if (spStep) {
+            const pFill = spStep.kind === "hit" ? "rgba(244, 63, 94, 0.54)"
+              : spStep.kind === "collide" ? "rgba(234, 88, 12, 0.52)"
+              : spStep.kind === "stop_heavy" ? "rgba(56, 189, 248, 0.42)"
+              : (spStep.kind === "void" || spStep.kind === "cloud") ? "rgba(168, 85, 247, 0.44)"
+              : spStep.kind === "blocked_after" ? "rgba(148, 163, 184, 0.14)"
+              : "rgba(250, 204, 21, 0.36)";
+            const pStroke = spStep.kind === "hit" ? "#ffe070"
+              : spStep.kind === "collide" ? "#fef08a"
+              : spStep.kind === "stop_heavy" ? "#bae6fd"
+              : (spStep.kind === "void" || spStep.kind === "cloud") ? "#e9d5ff"
+              : spStep.kind === "blocked_after" ? "rgba(251, 146, 60, 0.45)"
+              : "#fef08a";
+            fillPoly3D(hPts, pFill, pStroke, spStep.kind === "blocked_after" ? 1.3 : 2.4);
           } else if (adminPusherOptSet && adminPusherOptSet.has(k)) {
             const pPulse = 0.65 + 0.35 * Math.sin(state.tick * 0.22);
-            fillPoly3D(hPts, isHov ? "rgba(251, 146, 60, 0.48)" : `rgba(251, 146, 60, ${(0.22 * pPulse).toFixed(2)})`, isHov ? "#fff7ed" : "#fb923c", isHov ? 2.2 : 1.6);
+            const dimMul = stonePathPreview ? 0.55 : 1.0;
+            fillPoly3D(hPts, isHov ? "rgba(251, 146, 60, 0.48)" : `rgba(251, 146, 60, ${(0.22 * pPulse * dimMul).toFixed(2)})`, isHov ? "#fff7ed" : "#fb923c", isHov ? 2.2 : 1.5);
           } else if (adminPusherPickSet && adminPusherPickSet.has(k)) {
             const pPulse = 0.65 + 0.35 * Math.sin(state.tick * 0.2);
             fillPoly3D(hPts, isHov ? "rgba(255, 224, 112, 0.38)" : `rgba(251, 146, 60, ${(0.24 * pPulse).toFixed(2)})`, isHov ? "#ffe070" : "#fdba74", isHov ? 2.2 : 1.7);
@@ -17155,21 +17488,40 @@
           } else {
             fillPoly3D(hPts, isHov ? "rgba(251, 146, 60, 0.48)" : `rgba(251, 146, 60, ${(0.24 * tPulse).toFixed(2)})`, isHov ? "#fff7ed" : "#fb923c", isHov ? 2.4 : 1.8);
           }
-        } else if (pushOptSet && pushOptSet.has(k)) {
+        } else if ((pushOptSet && pushOptSet.has(k)) || (stonePathPreview && stonePathPreview.stepMap.has(k))) {
           const pPulse = 0.65 + 0.35 * Math.sin(state.tick * 0.22);
-          const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
+          const spStep = stonePathPreview ? stonePathPreview.stepMap.get(k) : null;
+          const activePreviewPt = state.touchPendingMove || state.hoveredTile;
+          const isHov = activePreviewPt && activePreviewPt.row === it.r && activePreviewPt.col === it.c;
           const isReturn = state.pushChoice && state.pushChoice.pushKind === "teleport_return";
           const isGrapple = state.pushChoice && state.pushChoice.pushKind === "grapple_dodge";
-          fillPoly3D(
-            hPts,
-            isGrapple
-              ? (isHov ? "rgba(56, 189, 248, 0.56)" : `rgba(56, 189, 248, ${(0.28 * pPulse).toFixed(2)})`)
-              : isReturn
-                ? (isHov ? "rgba(244, 63, 94, 0.52)" : `rgba(244, 63, 94, ${(0.26 * pPulse).toFixed(2)})`)
-                : (isHov ? "rgba(251, 146, 60, 0.48)" : `rgba(251, 146, 60, ${(0.24 * pPulse).toFixed(2)})`),
-            isGrapple ? (isHov ? "#f0f9ff" : "#38bdf8") : isReturn ? (isHov ? "#ffe4e6" : "#fb7185") : (isHov ? "#fff7ed" : "#fb923c"),
-            isHov ? 2.5 : 1.9
-          );
+          if (spStep) {
+            const pFill = spStep.kind === "hit" ? `rgba(244, 63, 94, ${(0.42 + 0.22 * pPulse).toFixed(2)})`
+              : spStep.kind === "collide" ? `rgba(234, 88, 12, ${(0.42 + 0.18 * pPulse).toFixed(2)})`
+              : spStep.kind === "stop_heavy" ? "rgba(56, 189, 248, 0.42)"
+              : (spStep.kind === "void" || spStep.kind === "cloud") ? "rgba(168, 85, 247, 0.44)"
+              : spStep.kind === "blocked_after" ? "rgba(148, 163, 184, 0.14)"
+              : (isHov ? "rgba(250, 204, 21, 0.48)" : "rgba(250, 204, 21, 0.34)");
+            const pStroke = spStep.kind === "hit" ? "#ffe070"
+              : spStep.kind === "collide" ? "#fef08a"
+              : spStep.kind === "stop_heavy" ? "#bae6fd"
+              : (spStep.kind === "void" || spStep.kind === "cloud") ? "#e9d5ff"
+              : spStep.kind === "blocked_after" ? "rgba(251, 146, 60, 0.42)"
+              : (isHov ? "#ffffff" : "#fde047");
+            fillPoly3D(hPts, pFill, pStroke, spStep.kind === "blocked_after" ? 1.3 : (isHov ? 2.7 : 2.3));
+          } else {
+            const dimMul = stonePathPreview ? 0.52 : 1.0;
+            fillPoly3D(
+              hPts,
+              isGrapple
+                ? (isHov ? "rgba(56, 189, 248, 0.56)" : `rgba(56, 189, 248, ${(0.28 * pPulse).toFixed(2)})`)
+                : isReturn
+                  ? (isHov ? "rgba(244, 63, 94, 0.52)" : `rgba(244, 63, 94, ${(0.26 * pPulse).toFixed(2)})`)
+                  : (isHov ? "rgba(251, 146, 60, 0.48)" : `rgba(251, 146, 60, ${(0.24 * pPulse * dimMul).toFixed(2)})`),
+              isGrapple ? (isHov ? "#f0f9ff" : "#38bdf8") : isReturn ? (isHov ? "#ffe4e6" : "#fb7185") : (isHov ? "#fff7ed" : (stonePathPreview ? "rgba(251, 146, 60, 0.55)" : "#fb923c")),
+              isHov ? 2.5 : (stonePathPreview ? 1.3 : 1.9)
+            );
+          }
         } else if (magOptSet && magOptSet.has(k)) {
           const mPulse = 0.65 + 0.35 * Math.sin(state.tick * 0.2);
           const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
@@ -17249,6 +17601,69 @@
         ctx.lineWidth = 2.4; ctx.setLineDash([4, 3]); ctx.stroke();
         ctx.restore();
       });
+    }
+
+    // Active 3D Tile Stone push trajectory preview line & step dots
+    if (stonePathPreview && stonePathPreview.preview.steps.length > 0) {
+      const pv = stonePathPreview.preview;
+      const fromP = proj.project(tileWx(pv.from.col), tileWy(pv.from.row), tileHeight3D(tileAt(pv.from.row, pv.from.col)) + 5.0);
+      const activePts = [fromP];
+      const blockedPts = [];
+      pv.steps.forEach((st) => {
+        const sp = proj.project(tileWx(st.col), tileWy(st.row), tileHeight3D(tileAt(st.row, st.col)) + 5.0);
+        if (st.kind === "blocked_after") {
+          if (blockedPts.length === 0) blockedPts.push(activePts[activePts.length - 1]);
+          blockedPts.push(sp);
+        } else {
+          activePts.push({ ...sp, step: st });
+        }
+      });
+
+      if (blockedPts.length >= 2) {
+        ctx.save();
+        ctx.beginPath();
+        blockedPts.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
+        ctx.strokeStyle = "rgba(251, 146, 60, 0.42)";
+        ctx.lineWidth = 2.0;
+        ctx.setLineDash([4, 4]);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      if (activePts.length >= 2) {
+        ctx.save();
+        ctx.beginPath();
+        activePts.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
+        ctx.strokeStyle = "rgba(253, 224, 71, 0.96)";
+        ctx.lineWidth = 3.2;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.stroke();
+
+        // Directional arrowhead on the final active segment
+        const tailA = activePts[activePts.length - 2];
+        const tailB = activePts[activePts.length - 1];
+        const ang = Math.atan2(tailB.y - tailA.y, tailB.x - tailA.x);
+        const headLen = 9;
+        ctx.beginPath();
+        ctx.moveTo(tailB.x, tailB.y);
+        ctx.lineTo(tailB.x - headLen * Math.cos(ang - 0.5), tailB.y - headLen * Math.sin(ang - 0.5));
+        ctx.lineTo(tailB.x - headLen * Math.cos(ang + 0.5), tailB.y - headLen * Math.sin(ang + 0.5));
+        ctx.closePath();
+        ctx.fillStyle = "#fef08a";
+        ctx.fill();
+
+        // Step waypoint dots
+        for (let i = 1; i < activePts.length; i++) {
+          const pt = activePts[i];
+          const st = pt.step;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, st && (st.kind === "hit" || st.kind === "collide") ? 4.8 : 3.2, 0, Math.PI * 2);
+          ctx.fillStyle = st && st.kind === "hit" ? "#fb7185" : st && st.kind === "collide" ? "#fb923c" : "#fef08a";
+          ctx.fill();
+        }
+        ctx.restore();
+      }
     }
 
     // Hover / pending-move path, magnet preview, Ice/Thin Ice slide preview & MP cost badge
@@ -18297,6 +18712,15 @@
       });
     }
 
+    // Floating 3D impact/stop pill badges for live Tile Stone push path preview (above sprites)
+    if (stonePathPreview && stonePathPreview.preview.steps.length > 0) {
+      stonePathPreview.preview.steps.forEach((st) => {
+        if (!st.label) return;
+        const bp = proj.project(tileWx(st.col), tileWy(st.row), tileHeight3D(tileAt(st.row, st.col)) + 30);
+        drawStonePreviewPill(bp.x, bp.y, st);
+      });
+    }
+
     // Floating hit / damage / slide / lava / abyss VFX
     if (state.hitFx) {
       const fx = state.hitFx;
@@ -18970,6 +19394,8 @@
       const pc = state.pushChoice;
       const isReturn = pc.pushKind === "teleport_return";
       const isGrapple = pc.pushKind === "grapple_dodge";
+      const stonePathPreview2D = pc.pushKind === "tile_stone" ? getActiveStonePushPreview() : null;
+      const activePreviewPt = state.touchPendingMove || state.hoveredTile;
       const target = (pc.pushKind === "tile_stone" || isGrapple) ? objectById(pc.stoneId) : isReturn ? state.units[pc.pusherId] : state.units[pc.targetId];
       if (target) {
       const tcx = ORIGIN_X + target.col * CELL + CELL / 2;
@@ -18978,18 +19404,39 @@
       pc.options.forEach((o) => {
         const ocx = ORIGIN_X + o.col * CELL + CELL / 2;
         const ocy = ORIGIN_Y + o.row * CELL + CELL / 2;
-        const isHov = state.hoveredTile && state.hoveredTile.row === o.row && state.hoveredTile.col === o.col;
+        const ok = tileKey(o.row, o.col);
+        const spStep = stonePathPreview2D ? stonePathPreview2D.stepMap.get(ok) : null;
+        const isHov = activePreviewPt && activePreviewPt.row === o.row && activePreviewPt.col === o.col;
         drawOctagonPath(ctx, ocx, ocy, CELL / 2 - 1.6, OCT_CUT - 0.4);
-        ctx.fillStyle = isGrapple
-          ? (isHov ? "rgba(56, 189, 248, 0.54)" : `rgba(56, 189, 248, ${(0.28 * pulse).toFixed(2)})`)
-          : isReturn
-            ? (isHov ? "rgba(244, 63, 94, 0.50)" : `rgba(244, 63, 94, ${(0.26 * pulse).toFixed(2)})`)
-            : (isHov ? "rgba(251, 146, 60, 0.45)" : `rgba(251, 146, 60, ${(0.22 * pulse).toFixed(2)})`);
-        ctx.fill();
-        ctx.lineWidth = isHov ? 2.8 : 2.0;
-        ctx.strokeStyle = isGrapple ? (isHov ? "#f0f9ff" : "#38bdf8") : isReturn ? (isHov ? "#ffe4e6" : "#fb7185") : (isHov ? "#fff7ed" : "#fb923c");
-        ctx.stroke();
-        if (isHov || isReturn) {
+        if (spStep) {
+          ctx.fillStyle = spStep.kind === "hit" ? `rgba(244, 63, 94, ${(0.42 + 0.22 * pulse).toFixed(2)})`
+            : spStep.kind === "collide" ? `rgba(234, 88, 12, ${(0.42 + 0.18 * pulse).toFixed(2)})`
+            : spStep.kind === "stop_heavy" ? "rgba(56, 189, 248, 0.42)"
+            : (spStep.kind === "void" || spStep.kind === "cloud") ? "rgba(168, 85, 247, 0.44)"
+            : spStep.kind === "blocked_after" ? "rgba(148, 163, 184, 0.14)"
+            : (isHov ? "rgba(250, 204, 21, 0.48)" : "rgba(250, 204, 21, 0.34)");
+          ctx.fill();
+          ctx.lineWidth = spStep.kind === "blocked_after" ? 1.4 : (isHov ? 2.8 : 2.4);
+          ctx.strokeStyle = spStep.kind === "hit" ? "#ffe070"
+            : spStep.kind === "collide" ? "#fef08a"
+            : spStep.kind === "stop_heavy" ? "#bae6fd"
+            : (spStep.kind === "void" || spStep.kind === "cloud") ? "#e9d5ff"
+            : spStep.kind === "blocked_after" ? "rgba(251, 146, 60, 0.42)"
+            : (isHov ? "#ffffff" : "#fde047");
+          ctx.stroke();
+        } else {
+          const dimMul = stonePathPreview2D ? 0.52 : 1.0;
+          ctx.fillStyle = isGrapple
+            ? (isHov ? "rgba(56, 189, 248, 0.54)" : `rgba(56, 189, 248, ${(0.28 * pulse).toFixed(2)})`)
+            : isReturn
+              ? (isHov ? "rgba(244, 63, 94, 0.50)" : `rgba(244, 63, 94, ${(0.26 * pulse).toFixed(2)})`)
+              : (isHov ? "rgba(251, 146, 60, 0.45)" : `rgba(251, 146, 60, ${(0.22 * pulse * dimMul).toFixed(2)})`);
+          ctx.fill();
+          ctx.lineWidth = isHov ? 2.8 : (stonePathPreview2D ? 1.3 : 2.0);
+          ctx.strokeStyle = isGrapple ? (isHov ? "#f0f9ff" : "#38bdf8") : isReturn ? (isHov ? "#ffe4e6" : "#fb7185") : (isHov ? "#fff7ed" : (stonePathPreview2D ? "rgba(251, 146, 60, 0.55)" : "#fb923c"));
+          ctx.stroke();
+        }
+        if ((isHov || isReturn) && !stonePathPreview2D) {
           ctx.save();
           ctx.beginPath();
           ctx.moveTo(tcx, tcy);
@@ -19001,6 +19448,72 @@
           ctx.restore();
         }
       });
+
+      // Exact straight-line 2D Tile Stone path polyline + directional arrowhead
+      if (stonePathPreview2D && stonePathPreview2D.preview.steps.length > 0) {
+        const pv = stonePathPreview2D.preview;
+        const activePts = [{ x: tcx, y: tcy }];
+        const blockedPts = [];
+        pv.steps.forEach((st) => {
+          const sx = ORIGIN_X + st.col * CELL + CELL / 2;
+          const sy = ORIGIN_Y + st.row * CELL + CELL / 2;
+          // Highlight any intermediate path tile outside push options too (if any)
+          if (!pc.options.some((o) => o.row === st.row && o.col === st.col)) {
+            drawOctagonPath(ctx, sx, sy, CELL / 2 - 1.6, OCT_CUT - 0.4);
+            ctx.fillStyle = st.kind === "hit" ? "rgba(244, 63, 94, 0.52)" : "rgba(250, 204, 21, 0.34)";
+            ctx.fill();
+            ctx.lineWidth = 2.2;
+            ctx.strokeStyle = st.kind === "hit" ? "#ffe070" : "#fde047";
+            ctx.stroke();
+          }
+          if (st.kind === "blocked_after") {
+            if (blockedPts.length === 0) blockedPts.push(activePts[activePts.length - 1]);
+            blockedPts.push({ x: sx, y: sy });
+          } else {
+            activePts.push({ x: sx, y: sy, step: st });
+          }
+        });
+        if (blockedPts.length >= 2) {
+          ctx.save();
+          ctx.beginPath();
+          blockedPts.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
+          ctx.strokeStyle = "rgba(251, 146, 60, 0.45)";
+          ctx.lineWidth = 2.0;
+          ctx.setLineDash([4, 4]);
+          ctx.stroke();
+          ctx.restore();
+        }
+        if (activePts.length >= 2) {
+          ctx.save();
+          ctx.beginPath();
+          activePts.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
+          ctx.strokeStyle = "rgba(253, 224, 71, 0.96)";
+          ctx.lineWidth = 3.2;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.stroke();
+          const tailA = activePts[activePts.length - 2];
+          const tailB = activePts[activePts.length - 1];
+          const ang = Math.atan2(tailB.y - tailA.y, tailB.x - tailA.x);
+          const headLen = 9;
+          ctx.beginPath();
+          ctx.moveTo(tailB.x, tailB.y);
+          ctx.lineTo(tailB.x - headLen * Math.cos(ang - 0.5), tailB.y - headLen * Math.sin(ang - 0.5));
+          ctx.lineTo(tailB.x - headLen * Math.cos(ang + 0.5), tailB.y - headLen * Math.sin(ang + 0.5));
+          ctx.closePath();
+          ctx.fillStyle = "#fef08a";
+          ctx.fill();
+          for (let i = 1; i < activePts.length; i++) {
+            const pt = activePts[i];
+            const st = pt.step;
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, st && (st.kind === "hit" || st.kind === "collide") ? 4.8 : 3.2, 0, Math.PI * 2);
+            ctx.fillStyle = st && st.kind === "hit" ? "#fb7185" : st && st.kind === "collide" ? "#fb923c" : "#fef08a";
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+      }
       }
     } else if (state.magnetChoice) {
       const mc = state.magnetChoice;
@@ -19528,6 +20041,17 @@
         ctx.textBaseline = "middle";
         ctx.fillText(txt, cx, by + 6.3);
         ctx.restore();
+      });
+    }
+
+    // Floating 2D impact/stop pill badges for live Tile Stone push path preview (above sprites)
+    const stonePathPreview2DBadges = getActiveStonePushPreview();
+    if (stonePathPreview2DBadges && stonePathPreview2DBadges.preview.steps.length > 0) {
+      stonePathPreview2DBadges.preview.steps.forEach((st) => {
+        if (!st.label) return;
+        const bx = ORIGIN_X + st.col * CELL + CELL / 2;
+        const by = ORIGIN_Y + st.row * CELL + 10;
+        drawStonePreviewPill(bx, by, st);
       });
     }
 
@@ -20199,11 +20723,21 @@
         const stHp = st ? st.hp : 0;
         const slamCapDmg = pusher ? Math.min(stHp, calcCardDamage(BATTLE_CARDS.solar_palm, pusher, false)) : stHp;
         const pName = state.pushChoice.cardName || "Solar Palm";
-        hint.innerHTML = isLocalPlayerSide(state.pushChoice.pusherId)
-          ? (state.pushChoice.forced
-              ? `<strong>${pName} — Push Tile Stone!</strong> Click a highlighted direction to shove the stone (deals up to <strong>${slamCapDmg} DMG</strong> to non-HEAVY targets) and relocate into its space!`
-              : `<strong>Solar Palm PUSH (Tile Stone)!</strong> Click any highlighted space within 3px of <strong>${pusher.name}</strong> to shove the stone (deals up to <strong>${slamCapDmg} DMG</strong> to non-HEAVY targets), or press <strong>Skip Push</strong>.`)
-          : `<strong>${pName} PUSH!</strong> Waiting for <strong>${pusher.name}</strong> to shove the Tile Stone…`;
+        const touchPrev = state.touchPendingMove && state.pushChoice.options.some((o) => o.row === state.touchPendingMove.row && o.col === state.touchPendingMove.col)
+          ? simulateTileStonePathPreview(pusher, st, state.touchPendingMove.row, state.touchPendingMove.col, false)
+          : null;
+        if (isLocalPlayerSide(state.pushChoice.pusherId) && touchPrev) {
+          const destLbl = coordLabel(touchPrev.dest.row, touchPrev.dest.col);
+          const hitTxt = touchPrev.hitCount > 0 ? ` — hits <strong>${touchPrev.hitCount}</strong> target${touchPrev.hitCount > 1 ? "s" : ""}!` : "";
+          const stopTxt = touchPrev.stopReason === "structure" ? " (stops &amp; collides with structure!)" : touchPrev.stopReason === "heavy" ? " (stopped by HEAVY/Ally!)" : "";
+          hint.innerHTML = `<strong>Push Tile Stone → ${destLbl}${hitTxt}${stopTxt}</strong> Tap <strong>${destLbl}</strong> again to confirm, or tap another space to preview.`;
+        } else {
+          hint.innerHTML = isLocalPlayerSide(state.pushChoice.pusherId)
+            ? (state.pushChoice.forced
+                ? `<strong>${pName} — Push Tile Stone!</strong> Highlight a space to preview its exact path &amp; targets (up to <strong>${slamCapDmg} DMG</strong>), then click/tap to shove and relocate!`
+                : `<strong>Solar Palm PUSH (Tile Stone)!</strong> Highlight any space within 3px to preview its exact path &amp; targets (up to <strong>${slamCapDmg} DMG</strong> per enemy in path), or press <strong>Skip Push</strong>.`)
+            : `<strong>${pName} PUSH!</strong> Waiting for <strong>${pusher.name}</strong> to shove the Tile Stone…`;
+        }
       } else {
         const pushedTarget = getCombatUnitById(state.pushChoice.targetId);
         const pCardName = state.pushChoice.cardName || "Solar Palm";
@@ -21199,6 +21733,17 @@
     const hit = hitTestTile(e.clientX, e.clientY);
     if (state.pushChoice) {
       if (!hit || !canControlSide(state.pushChoice.pusherId)) return;
+      if (isTouch && state.pushChoice.pushKind === "tile_stone") {
+        const isValidOpt = state.pushChoice.options.some((o) => o.row === hit.row && o.col === hit.col);
+        if (!isValidOpt) return;
+        const pm = state.touchPendingMove;
+        if (!pm || pm.row !== hit.row || pm.col !== hit.col) {
+          state.touchPendingMove = { row: hit.row, col: hit.col };
+          state.hoveredTile = { row: hit.row, col: hit.col };
+          syncUI();
+          return;
+        }
+      }
       executeSolarPalmPush(hit.row, hit.col);
       return;
     }
@@ -21785,6 +22330,9 @@
             slamImpactCol: Number.isFinite(state.pendingAttack.slamImpactCol) ? state.pendingAttack.slamImpactCol : null,
             slamDisplaceTo: state.pendingAttack.slamDisplaceTo ? { ...state.pendingAttack.slamDisplaceTo } : null,
             slamFollowIntoTile: state.pendingAttack.slamFollowIntoTile ? { ...state.pendingAttack.slamFollowIntoTile } : null,
+            slamRemainingSteps: Array.isArray(state.pendingAttack.slamRemainingSteps) ? state.pendingAttack.slamRemainingSteps.map((p) => ({ row: p.row, col: p.col })) : null,
+            slamHitIds: Array.isArray(state.pendingAttack.slamHitIds) ? [...state.pendingAttack.slamHitIds] : [],
+            slamVerb: state.pendingAttack.slamVerb || "pushed",
             lungedFrom: state.pendingAttack.lungedFrom ? { ...state.pendingAttack.lungedFrom } : null,
             lungePath: Array.isArray(state.pendingAttack.lungePath) ? state.pendingAttack.lungePath.map((p) => ({ row: p.row, col: p.col })) : null,
             pulledFrom: state.pendingAttack.pulledFrom ? { ...state.pendingAttack.pulledFrom } : null,
