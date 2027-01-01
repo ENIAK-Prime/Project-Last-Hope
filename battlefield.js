@@ -608,40 +608,36 @@
       minDmg: 50,
       flavor: "A lightning-fast serpent snap skilled at batting aside projectiles."
     },
-    claw_grapple: {
-      id: "claw_grapple",
-      name: "Claw Grapple",
+    builder_shove: {
+      id: "builder_shove",
+      name: "Builder Shove",
       cardClass: "secure",
       kind: "melee",
-      lungeHalf: 4,             // Can LUNGE (2px range)
+      lungeHalf: 0,
+      pushDistHalf: 6,          // Same 3px push range as Solar Palm
+      canPush: true,
       reactionKind: "COUNTER",
       counterStyle: "CATCH",
       statKey: "tgh",
       statLabel: "STR",
-      baseDmg: 50,
-      perStat: 0,
-      minDmg: 50,
-      flavor: "A heavy clamping strike from a Rogue Guardian's oversized metallic pincer."
+      baseDmg: 25,
+      perStat: 25,
+      minDmg: 75,               // Same stats as 3-STR Solar Palm (100 DMG)
+      flavor: "A pneumatic hydraulic shove from a Rogue Builder, launching Tile Stones straight at intruders!"
     },
-    grav_eruption: {
-      id: "grav_eruption",
-      name: "Grav Eruption",
+    rubble_shotgun: {
+      id: "rubble_shotgun",
+      name: "Rubble Shotgun",
       cardClass: "secure",
-      kind: "melee",
-      lungeHalf: 0,
-      aoe: true,                // AOE: can only be dodged by moving out of effect range or becoming intangible
-      aoeRangeHalf: 4,          // 2px blast & pull radius
-      canPull: true,
-      hasBarrier: true,
-      fixedBlock: 50,
-      reactionKind: "COUNTER",
-      counterStyle: "CRUSH",
+      kind: "shot",
+      shatterBarrierFullDmg: true, // Same as Vulcan Sledge: if DMG > existing barrier, shatters barrier with NO damage reduction!
+      reactionKind: null,
       statKey: "tgh",
       statLabel: "STR",
-      baseDmg: 100,
-      perStat: 0,
-      minDmg: 100,
-      flavor: "Generates a 50 HP barrier, pulls foes within 2px, and erupts in a crushing gravity shockwave."
+      baseDmg: 0,
+      perStat: 20,
+      minDmg: 30,               // 3 STR -> 60 Shot DMG (<= 3px range, favored vs SECURE targets!)
+      flavor: "A scrap-loaded pneumatic shotgun blast fired by a Rogue Builder when heavy SECURE targets shrug off Tile Stones!"
     }
   };
 
@@ -711,34 +707,31 @@
       description: "A black serpent with a sinister gaze. Snakes are one of mankind's oldest and deepest fears for a reason...",
       huntingAdvice: "It's skilled at swatting away projectiles as it approaches. Let it get close and crush it with something heavy!"
     },
-    rogue_guardian: {
-      id: "rogue_guardian",
-      name: "Rogue Guardian",
+    rogue_builder: {
+      id: "rogue_builder",
+      name: "Rogue Builder",
       phantasmClass: "secure",
       hp: 240,
       moveHalf: 6,               // 3px per turn
-      strategy: "chase",
-      attackCardId: "claw_grapple",
-      secondaryCardId: "grav_eruption",
-      lungeRangeHalf: 4,         // Can LUNGE (2px range)
-      defenseKind: "grav_block", // When HP < 150, uses Grav Eruption as BLOCK (3 STR -> 50 HP barrier, erupts next turn!)
-      gravThresholdHp: 150,
-      gravBarrierHp: 50,
-      gravRangeHalf: 4,          // 2px pull & AOE blast radius
+      strategy: "builder",       // 1) Shove Tile Stone at player (Builder Shove) | 2) ~50% pave non-Concrete -> Concrete | 3) Place Tile Stone to shove next turn
+      attackCardId: "builder_shove",
+      defenseKind: "none",
+      heavy: true,               // SECURE HEAVY perk: unaffected by / stops pushed Tile Stones!
       airborne: false,
       stats: { tgh: 3, mbl: 3, tac: 3 },
-      description: "One of our Guardian programs turned against us, but how?!",
-      huntingAdvice: "Get away from it when it enters it's defensive mode! It's about to explode!"
+      description: "A friendly maintenance crab-bot gone rogue, obsessively paving arenas back into flat concrete and shoving Tile Stones at intruders.",
+      huntingAdvice: "Watch out whenever it drops a Tile Stone — it'll shove it straight at you next turn! It's HEAVY too, so pushing stones back at it won't work."
     }
   };
 
   function normalizePhantasmTypeId(id) {
     if (id === "ghost_wing") return "night_watcher";
+    if (id === "rogue_guardian") return "rogue_builder";
     return PHANTASM_CATALOG[id] ? id : "night_watcher";
   }
 
   function isPhantasmCatalogId(id) {
-    return Boolean(id && (id === "ghost_wing" || PHANTASM_CATALOG[id]));
+    return Boolean(id && (id === "ghost_wing" || id === "rogue_guardian" || PHANTASM_CATALOG[id]));
   }
 
   // Exact Probability (PRB) chart for 1d8 defender reaction rolls (-4 to +4)
@@ -1803,17 +1796,19 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v135";
+  const BUILD_VERSION = "v139";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
   const TUTORIAL_VISITED_KEY = "plh_tutorial_visited_v1";
   const SANDBOX_TOUR_SEEN_KEY = "plh_sandbox_tour_seen_v1";
   const PALETTE_UNLOCKED_KEY = "plh_palette_unlocked_v1";
   const P1_PALETTE_KEY = "plh_p1_palette_v1";
   const GAUNTLET_RECORDS_KEY = "plh_gauntlet_records_v1";
+  const GAUNTLET_COOP_RECORD_KEY = "plh_gauntlet_coop_record_v1";
   const GAUNTLET_CLASSES = ["memory", "secure", "breach", "detect"];
   const GAUNTLET_WAVE_HEAL = 100;
-  const PALETTE_CYCLE = ["green", "red", "cyan", "purple"];
-  const PALETTE_LABELS = { green: "Green", red: "Red", cyan: "Blue", purple: "Purple" };
+  const PALETTE_CYCLE = ["green", "red", "cyan", "purple", "yellow", "fuchsia"];
+  const PALETTE_LABELS = { green: "Green", red: "Red", cyan: "Blue", purple: "Purple", yellow: "Yellow", fuchsia: "Fuchsia" };
+  const PALETTE_HEX = { green: "#22c55e", red: "#ff4558", cyan: "#38bdf8", purple: "#c048ff", yellow: "#facc15", fuchsia: "#f43fb5" };
 
   const HUB_MODES = {
     "1,0": {
@@ -2112,6 +2107,7 @@
 
   const net = {
     mode: "local",       // "local" | "host" | "guest"
+    lobbyMode: "duel",   // "duel" | "coop_gauntlet"
     localSide: null,     // null | "p1" | "p2" (NEVER mutated during remote action execution!)
     actingAsSide: null,  // temporary "p2" while Host executes a validated Guest action
     status: "offline",   // "offline" | "connecting" | "waiting" | "connected" | "error"
@@ -2134,6 +2130,7 @@
     classReady: { p1: false, p2: false },
     playerClasses: { p1: null, p2: null },
     playerNames: { p1: "Player 1", p2: "Player 2" },
+    playerColors: { p1: "green", p2: "red" },
     restartRequester: null,        // null | "p1" | "p2" (pending mutual restart request)
     restartSeq: 0,                 // increments on Host each time a mutual restart executes
     lastAppliedRestartSeq: 0,      // tracked on Guest to trigger class re-pick on every restart
@@ -2174,13 +2171,18 @@
     const r = state.grid && state.grid[row];
     return (r && r[col]) ? r[col] : "concrete";
   };
-  const isPveMode = () => !isOnline() && state.gameMode === "pve";
+  const isCoopGauntletMode = () => isOnline() && net.lobbyMode === "coop_gauntlet";
+  const isPveMode = () => (!isOnline() && state.gameMode === "pve") || isCoopGauntletMode();
+  const isSoloPveMode = () => isPveMode() && !isCoopGauntletMode();
+  const areUnitsAllied = (u1, u2) =>
+    Boolean(isCoopGauntletMode() && u1 && u2 && (u1.id === "p1" || u1.id === "p2") && (u2.id === "p1" || u2.id === "p2"));
   const isPhantasmObject = (obj) => Boolean(obj && obj.kind === "phantasm");
   const getLivingPhantasms = () => state.objects.filter((o) => isPhantasmObject(o) && o.hp > 0);
   const getCombatUnitById = (id) => (id && state.units[id]) || objectById(id) || null;
   const opponentIdOf = (id) => (id === "p1" ? "p2" : "p1");
   const areSharingSpace = () =>
-    !isPveMode() && state.units.p1.row === state.units.p2.row && state.units.p1.col === state.units.p2.col;
+    !isSoloPveMode() && state.units.p1.hp > 0 && state.units.p2.hp > 0 &&
+    state.units.p1.row === state.units.p2.row && state.units.p1.col === state.units.p2.col;
 
   function makeDefaultPhantasms(size = GRID_SIZE) {
     if (size === 9) {
@@ -2218,6 +2220,7 @@
       hp: spec.hp,
       maxHp: spec.hp,
       massive: false,
+      heavy: !!spec.heavy,
       airborne: !!spec.airborne,
       stats: { ...spec.stats },
       defenseBuff: 0,
@@ -2330,12 +2333,16 @@
     if (palKey === "red") return `rgba(255, 68, 88, ${a})`;
     if (palKey === "green") return `rgba(34, 197, 94, ${a})`;
     if (palKey === "purple") return `rgba(192, 72, 255, ${a})`;
+    if (palKey === "yellow") return `rgba(250, 204, 21, ${a})`;
+    if (palKey === "fuchsia") return `rgba(244, 63, 181, ${a})`;
     return `rgba(56, 189, 248, ${a})`;
   }
   function getPaletteStrokeRgba(palKey, a) {
     if (palKey === "red") return `rgba(255, 100, 118, ${a})`;
     if (palKey === "green") return `rgba(74, 222, 128, ${a})`;
     if (palKey === "purple") return `rgba(216, 130, 255, ${a})`;
+    if (palKey === "yellow") return `rgba(253, 224, 71, ${a})`;
+    if (palKey === "fuchsia") return `rgba(249, 130, 210, ${a})`;
     return `rgba(96, 205, 255, ${a})`;
   }
   function getPaletteProtectedColors(palKey) {
@@ -2343,20 +2350,22 @@
     if (palKey === "red") return { fill: "rgba(110, 14, 26, 0.44)", stroke: "rgba(178, 28, 46, 0.92)" };
     if (palKey === "cyan") return { fill: "rgba(10, 58, 96, 0.44)", stroke: "rgba(28, 118, 174, 0.92)" };
     if (palKey === "purple") return { fill: "rgba(66, 16, 110, 0.44)", stroke: "rgba(130, 44, 198, 0.92)" };
+    if (palKey === "yellow") return { fill: "rgba(96, 68, 6, 0.46)", stroke: "rgba(182, 134, 14, 0.92)" };
+    if (palKey === "fuchsia") return { fill: "rgba(104, 12, 68, 0.46)", stroke: "rgba(184, 28, 124, 0.92)" };
     return { fill: "rgba(6, 72, 34, 0.44)", stroke: "rgba(22, 126, 62, 0.92)" };
   }
 
   function renderMatrix(stepMotion) {
     const pal = getActivePaletteKey();
-    mctx.fillStyle = pal === "red" ? "#0c0203" : pal === "green" ? "#020c06" : pal === "purple" ? "#090212" : "#020710";
+    mctx.fillStyle = pal === "red" ? "#0c0203" : pal === "green" ? "#020c06" : pal === "purple" ? "#090212" : pal === "yellow" ? "#0e0a01" : pal === "fuchsia" ? "#10020b" : "#020710";
     mctx.fillRect(0, 0, matrixW, matrixH);
 
     const grad = mctx.createRadialGradient(
       matrixW * 0.65, matrixH * 0.5, 20,
       matrixW * 0.65, matrixH * 0.5, Math.max(matrixW, matrixH) * 0.62
     );
-    grad.addColorStop(0, pal === "red" ? "rgba(64, 10, 16, 0.42)" : pal === "green" ? "rgba(10, 66, 30, 0.42)" : pal === "purple" ? "rgba(62, 16, 98, 0.44)" : "rgba(10, 42, 78, 0.42)");
-    grad.addColorStop(1, pal === "red" ? "rgba(10, 2, 3, 0)" : pal === "green" ? "rgba(2, 12, 6, 0)" : pal === "purple" ? "rgba(9, 2, 18, 0)" : "rgba(2, 7, 16, 0)");
+    grad.addColorStop(0, pal === "red" ? "rgba(64, 10, 16, 0.42)" : pal === "green" ? "rgba(10, 66, 30, 0.42)" : pal === "purple" ? "rgba(62, 16, 98, 0.44)" : pal === "yellow" ? "rgba(86, 64, 8, 0.42)" : pal === "fuchsia" ? "rgba(84, 12, 58, 0.44)" : "rgba(10, 42, 78, 0.42)");
+    grad.addColorStop(1, pal === "red" ? "rgba(10, 2, 3, 0)" : pal === "green" ? "rgba(2, 12, 6, 0)" : pal === "purple" ? "rgba(9, 2, 18, 0)" : pal === "yellow" ? "rgba(14, 10, 1, 0)" : pal === "fuchsia" ? "rgba(16, 2, 11, 0)" : "rgba(2, 7, 16, 0)");
     mctx.fillStyle = grad;
     mctx.fillRect(0, 0, matrixW, matrixH);
 
@@ -2397,6 +2406,14 @@
           if (j === 0) mctx.fillStyle = `rgba(243, 212, 255, ${(0.78 * col.depth).toFixed(2)})`;
           else if (j < 3) mctx.fillStyle = `rgba(192, 72, 255, ${(0.64 * fade).toFixed(2)})`;
           else mctx.fillStyle = `rgba(134, 34, 204, ${(0.48 * fade).toFixed(2)})`;
+        } else if (pal === "yellow") {
+          if (j === 0) mctx.fillStyle = `rgba(254, 249, 195, ${(0.78 * col.depth).toFixed(2)})`;
+          else if (j < 3) mctx.fillStyle = `rgba(250, 204, 21, ${(0.64 * fade).toFixed(2)})`;
+          else mctx.fillStyle = `rgba(180, 126, 12, ${(0.48 * fade).toFixed(2)})`;
+        } else if (pal === "fuchsia") {
+          if (j === 0) mctx.fillStyle = `rgba(253, 210, 238, ${(0.78 * col.depth).toFixed(2)})`;
+          else if (j < 3) mctx.fillStyle = `rgba(244, 63, 181, ${(0.64 * fade).toFixed(2)})`;
+          else mctx.fillStyle = `rgba(176, 22, 118, ${(0.48 * fade).toFixed(2)})`;
         } else {
           if (j === 0) mctx.fillStyle = `rgba(196, 238, 255, ${(0.78 * col.depth).toFixed(2)})`;
           else if (j < 3) mctx.fillStyle = `rgba(56, 189, 248, ${(0.62 * fade).toFixed(2)})`;
@@ -2425,8 +2442,8 @@
 
   function unitsAt(row, col) {
     const list = [];
-    if (state.units.p1.row === row && state.units.p1.col === col) list.push(state.units.p1);
-    if (!isPveMode() && state.units.p2.row === row && state.units.p2.col === col) list.push(state.units.p2);
+    if (state.units.p1.hp > 0 && state.units.p1.row === row && state.units.p1.col === col) list.push(state.units.p1);
+    if (!isSoloPveMode() && state.units.p2.hp > 0 && state.units.p2.row === row && state.units.p2.col === col) list.push(state.units.p2);
     return list;
   }
 
@@ -4019,10 +4036,38 @@
       2: hexToRgb("#3b235c"), 3: hexToRgb("#5b388a"), 4: hexToRgb("#865dc2"),
       d: hexToRgb("#4c1278"), n: hexToRgb("#c048ff"), h: hexToRgb("#e39eff"), w: hexToRgb("#fbf0ff"),
       glowCss: "rgba(192, 72, 255, 0.25)", sparkCss: "#e39eff"
+    },
+    yellow: {
+      k: hexToRgb("#0d0a02"), 0: hexToRgb("#1c1506"), 1: hexToRgb("#2e230a"),
+      2: hexToRgb("#473712"), 3: hexToRgb("#6e561d"), 4: hexToRgb("#9c7c2c"),
+      d: hexToRgb("#6b4c06"), n: hexToRgb("#facc15"), h: hexToRgb("#fef08a"), w: hexToRgb("#fefce8"),
+      glowCss: "rgba(250, 204, 21, 0.25)", sparkCss: "#fef08a"
+    },
+    fuchsia: {
+      k: hexToRgb("#0f030b"), 0: hexToRgb("#210a1a"), 1: hexToRgb("#36122b"),
+      2: hexToRgb("#521d42"), 3: hexToRgb("#7c2e64"), 4: hexToRgb("#ad4a8e"),
+      d: hexToRgb("#780d50"), n: hexToRgb("#f43fb5"), h: hexToRgb("#f9a8d4"), w: hexToRgb("#fdf2f8"),
+      glowCss: "rgba(244, 63, 181, 0.26)", sparkCss: "#f9a8d4"
     }
   };
+  // Generate darker P2 mirror-match variants (used automatically when P1 & P2 pick the same color online!)
+  function scaleRgb(rgb, f) {
+    return [Math.max(0, Math.round(rgb[0] * f)), Math.max(0, Math.round(rgb[1] * f)), Math.max(0, Math.round(rgb[2] * f))];
+  }
+  PALETTE_CYCLE.forEach((pk) => {
+    const b = CHAR_PALETTES[pk];
+    if (!b) return;
+    CHAR_PALETTES[pk + "_dark"] = {
+      k: scaleRgb(b.k, 0.7),
+      0: scaleRgb(b[0], 0.58), 1: scaleRgb(b[1], 0.56), 2: scaleRgb(b[2], 0.56),
+      3: scaleRgb(b[3], 0.56), 4: scaleRgb(b[4], 0.58),
+      d: scaleRgb(b.d, 0.62), n: scaleRgb(b.n, 0.62), h: scaleRgb(b.h, 0.68), w: scaleRgb(b.w, 0.76),
+      glowCss: b.glowCss, sparkCss: b.sparkCss
+    };
+  });
   let P1_PAL_KEY = hasUnlockedPaletteSwap() ? loadSavedP1Palette() : "green";
   let P2_PAL_KEY = PALETTE_CYCLE[(PALETTE_CYCLE.indexOf(P1_PAL_KEY) + 1) % PALETTE_CYCLE.length];
+  let P2_PAL_DARK = false;
 
   // 20x20 Option #2 Stealth V-Brow Helmet Icon (2D battlefield & HUD swatches)
   const HELMET_2D_ROWS = [
@@ -6782,6 +6827,12 @@
         helmetFrames: Array.from({ length: HELMET_FRAMES }, (_, i) => bakeHelmetTileIcon(pk, i)),
         helmet0: bakeHelmetTileIcon(pk, 0)
       };
+      const dk = pk + "_dark";
+      acc[dk] = {
+        fighter: bakeFighterSet(dk),
+        helmetFrames: Array.from({ length: HELMET_FRAMES }, (_, i) => bakeHelmetTileIcon(dk, i)),
+        helmet0: bakeHelmetTileIcon(dk, 0)
+      };
       return acc;
     }, {}),
     p1HelmetFrames: null,
@@ -6791,12 +6842,16 @@
     fighters: { p1: null, p2: null }
   };
 
-  function applyPlayerPalette(p1Key, persist = true, refreshUi = true) {
-    const validKey = PALETTE_CYCLE.includes(p1Key) ? p1Key : "cyan";
+  function applyPlayerPalette(p1Key, persist = true, refreshUi = true, explicitP2Key = null) {
+    const validKey = PALETTE_CYCLE.includes(p1Key) ? p1Key : "green";
     P1_PAL_KEY = validKey;
-    P2_PAL_KEY = PALETTE_CYCLE[(PALETTE_CYCLE.indexOf(validKey) + 1) % PALETTE_CYCLE.length];
+    const validP2 = (explicitP2Key && PALETTE_CYCLE.includes(explicitP2Key))
+      ? explicitP2Key
+      : PALETTE_CYCLE[(PALETTE_CYCLE.indexOf(validKey) + 1) % PALETTE_CYCLE.length];
+    P2_PAL_KEY = validP2;
+    P2_PAL_DARK = Boolean(explicitP2Key && validP2 === validKey);
     const p1Set = sprites.palettes[P1_PAL_KEY];
-    const p2Set = sprites.palettes[P2_PAL_KEY];
+    const p2Set = sprites.palettes[P2_PAL_DARK ? (P2_PAL_KEY + "_dark") : P2_PAL_KEY] || sprites.palettes[P2_PAL_KEY];
     sprites.p1HelmetFrames = p1Set.helmetFrames;
     sprites.p2HelmetFrames = p2Set.helmetFrames;
     sprites.p1 = p1Set.helmet0;
@@ -6940,6 +6995,28 @@
     if (changed) syncStructureFloorStates(true);
   }
 
+  function handlePlayerZeroHp(victim, killer = null) {
+    if (!victim || victim.hp > 0) return false;
+    if (isCoopGauntletMode()) {
+      const dr = getUnitScoutDrone(victim.id);
+      if (dr) clearDroneHuntLock(dr, "owner knocked out");
+      const survivors = getLivingPlayers();
+      if (survivors.length > 0) {
+        pushLog(`${victim.name} was knocked out! ${survivors[0].name} must survive the wave to revive them (+100 HP)!`);
+        return false;
+      }
+      state.winnerId = "phantasms";
+      pushLog("Both players have fallen — Phantasms win the wave!");
+      return true;
+    }
+    const victorId = (isPveMode() || (killer && isPhantasmObject(killer)))
+      ? "phantasms"
+      : (killer && state.units[killer.id] ? killer.id : opponentIdOf(victim.id));
+    state.winnerId = victorId;
+    pushLog(victorId === "phantasms" ? "Phantasms win the battle!" : `${state.units[victorId].name} wins the battle!`);
+    return true;
+  }
+
   function applyLavaDamage(unit, reasonText) {
     unit.hp = Math.max(0, unit.hp - LAVA_DMG);
     state.hitFx = {
@@ -6952,10 +7029,7 @@
     };
     pushLog(`${unit.name} ${reasonText} a Lava Tile — took ${LAVA_DMG} Lava DMG! (${unit.hp}/${unit.maxHp} HP)`);
     if (unit.hp <= 0) {
-      const victorId = opponentIdOf(unit.id);
-      state.winnerId = victorId;
-      pushLog(`${state.units[victorId].name} wins the battle!`);
-      return true;
+      return handlePlayerZeroHp(unit, null);
     }
     return false;
   }
@@ -7366,18 +7440,31 @@
           };
           pushLog(`${endingUnit.name} ended turn on a Void Space — took ${abyssDmg} Abyss DMG! (${endingUnit.hp}/${endingUnit.maxHp} HP)`);
           if (endingUnit.hp <= 0) {
-            const victorId = isPveMode() ? "phantasms" : opponentIdOf(endingId);
-            state.winnerId = victorId;
-            pushLog(victorId === "phantasms" ? "Phantasms win the battle!" : `${state.units[victorId].name} wins the battle!`);
-            state.busy = false;
-            refreshReachable();
-            syncUI();
-            return;
+            if (handlePlayerZeroHp(endingUnit, null)) {
+              state.busy = false;
+              refreshReachable();
+              syncUI();
+              return;
+            }
           }
         }
 
-        // PvE Mode: after Player 1 ends turn, hand off to the AI Phantasm Pack!
-        if (isPveMode() && endingId === "p1") {
+        // Co-Op Gauntlet Mode: 3-beat turn order (P1 -> P2 -> Phantasms -> P1; skips a KO'd player!)
+        if (isCoopGauntletMode()) {
+          if (checkPveVictory()) return;
+          if (endingId === "p2" || state.units.p2.hp <= 0) {
+            state.turnNumber++;
+            state.hasAttackedThisTurn = false;
+            state.hasBracedThisTurn = false;
+            state.mpSpentThisTurnHalf = 0;
+            pruneExpiredCommands(state.units.p1);
+            pruneExpiredCommands(state.units.p2);
+            runPhantasmTurn();
+            return;
+          }
+          // Otherwise P1 ended turn while P2 is alive -> fall through cleanly to normal P2 turn-start (round completes after Phantasms!)
+        } else if (isPveMode() && endingId === "p1") {
+          // Solo PvE Mode: after Player 1 ends turn, hand off to the AI Phantasm Pack!
           if (checkPveVictory()) return;
           state.turnNumber++;
           state.activeSide = "p2";
@@ -7391,7 +7478,7 @@
 
         let nextId = opponentIdOf(endingId);
         const roundStartSide = isOnline() ? net.firstTurnSide : "p1";
-        let roundCompleted = nextId === roundStartSide;
+        let roundCompleted = !isCoopGauntletMode() && (nextId === roundStartSide);
         state.turnNumber++;
         if (roundCompleted) {
           state.roundCount++;
@@ -7569,8 +7656,27 @@
     return cands.find((c) => c.row === target.row && c.col === target.col) || null;
   }
 
-  function pickNightWatcherMove(ph) {
-    const p1 = state.units.p1;
+  function getLivingPlayers() {
+    if (isCoopGauntletMode()) {
+      return [state.units.p1, state.units.p2].filter((u) => u && u.hp > 0);
+    }
+    return (state.units.p1 && state.units.p1.hp > 0) ? [state.units.p1] : [];
+  }
+
+  function pickPhantasmTarget(ph) {
+    const living = getLivingPlayers();
+    if (living.length === 0) return state.units.p1;
+    if (living.length === 1) return living[0];
+    let best = living[0], bestDist = Infinity;
+    living.forEach((u) => {
+      const d = calcGridDistHalf(ph.row, ph.col, u.row, u.col) + Math.hypot(ph.row - u.row, ph.col - u.col) * 0.05;
+      if (d < bestDist) { bestDist = d; best = u; }
+    });
+    return best;
+  }
+
+  function pickNightWatcherMove(ph, targetOverride = null) {
+    const p1 = targetOverride || pickPhantasmTarget(ph);
     const spec = PHANTASM_CATALOG[ph.phantasmType] || PHANTASM_CATALOG.night_watcher;
     const others = getLivingPhantasms().filter((o) => o.id !== ph.id);
     const cands = getPhantasmMoveCandidates(ph, spec.moveHalf || 3);
@@ -7613,8 +7719,8 @@
     return best;
   }
 
-  function pickChasePhantasmMove(ph) {
-    const p1 = state.units.p1;
+  function pickChasePhantasmMove(ph, targetOverride = null) {
+    const p1 = targetOverride || pickPhantasmTarget(ph);
     const spec = PHANTASM_CATALOG[ph.phantasmType] || PHANTASM_CATALOG.lesser_husk;
     const others = getLivingPhantasms().filter((o) => o.id !== ph.id);
     const cands = getPhantasmMoveCandidates(ph, spec.moveHalf || 3);
@@ -7707,73 +7813,276 @@
   }
 
   function actSinglePhantasm(ph) {
-    const p1 = state.units.p1;
-    const spec = PHANTASM_CATALOG[ph.phantasmType] || PHANTASM_CATALOG.night_watcher;
-
-    // Post-eruption movement step for Rogue Guardian (erupted first while stationary, now moves up to 3px without attacking again!)
-    if (ph.pendingPostEruptMove) {
-      ph.pendingPostEruptMove = false;
-      const moveAfter = pickChasePhantasmMove(ph);
-      if (moveAfter && (moveAfter.row !== ph.row || moveAfter.col !== ph.col)) {
-        const fromLbl = coordLabel(ph.row, ph.col);
-        const toLbl = coordLabel(moveAfter.row, moveAfter.col);
-        animateObjectAlongPath(ph.id, moveAfter.path, 0.16, () => {
-          triggerCrumbleAt(moveAfter.row, moveAfter.col);
-          syncDroneHuntLocks();
-          pushLog(`${ph.name} scuttled ${fromLbl} → ${toLbl} after erupting.`);
-          state.busy = true;
-          scheduleTimeout(stepNextPhantasmAI, 220);
-        });
-      } else {
-        scheduleTimeout(stepNextPhantasmAI, 200);
-      }
+    const p1 = pickPhantasmTarget(ph);
+    if (!p1 || p1.hp <= 0) {
+      finishPhantasmTurn();
       return;
     }
+    const spec = PHANTASM_CATALOG[ph.phantasmType] || PHANTASM_CATALOG.night_watcher;
 
-    // Rogue Guardian: if Grav Eruption defensive mode was triggered, ERUPT FIRST while stationary (pulls <= 2px, 100 DMG CRUSH AOE), then move afterward!
-    if (ph.phantasmType === "rogue_guardian" && ph.gravCharging) {
-      ph.gravCharging = false;
-      const gravId = spec.secondaryCardId || "grav_eruption";
-      const gravCard = BATTLE_CARDS[gravId];
-      const rangeHalf = spec.gravRangeHalf || 4;
-      const distHalf = calcGridDistHalf(ph.row, ph.col, p1.row, p1.col);
-      const fromLbl = coordLabel(ph.row, ph.col);
+    // Builder-strategy Phantasm (Rogue Builder):
+    // 1) ~50% chance when non-Concrete walkable tiles are nearby: ignore player, move there & pave it into Concrete!
+    // 2) Otherwise, if a Tile Stone can be shoved at the player with Builder Shove (3 STR Solar Palm stats), move & shove it!
+    // 3) Otherwise, move into position & construct a Tile Stone lined up to shove next turn!
+    if (spec.strategy === "builder") {
+      const cands = getPhantasmMoveCandidates(ph, spec.moveHalf || 6);
+      const others = getLivingPhantasms().filter((o) => o.id !== ph.id);
+      const nonConcreteCands = cands.filter((c) => {
+        const tt = tileAt(c.row, c.col);
+        if (tt === "concrete" || tt === "void" || tt === "lava") return false;
+        if (state.protectedTiles && state.protectedTiles.has(tileKey(c.row, c.col))) return false;
+        return true;
+      });
 
-      if (distHalf <= rangeHalf) {
-        // Queue post-eruption 3px move right after the player resolves the Grav Eruption reaction!
-        ph.pendingPostEruptMove = true;
-        if (Array.isArray(state.pveAiQueue)) state.pveAiQueue.unshift(ph.id);
-        const triggerPrompt = (pulledFrom) => {
-          state.busy = false;
-          state.pveAiPaused = true;
-          state.hitFx = { row: ph.row, col: ph.col, text: "GRAV ERUPTION!", fxType: "attack", framesLeft: 48, maxFrames: 48 };
-          pushLog(`${ph.name} (${fromLbl}) unleashed ${gravCard.name} (100 DMG CRUSH AOE)!`);
-          openReactionPrompt(ph.id, "p1", gravId, { isShot: false, pulledFrom });
-        };
-        if (distHalf > 0 && !isEntityRooted(p1)) {
-          const pulledFrom = { row: p1.row, col: p1.col };
-          const p1FromLbl = coordLabel(p1.row, p1.col);
-          pushLog(`${ph.name}'s ${gravCard.name} pulled ${p1.name} ${p1FromLbl} → ${fromLbl}!`);
-          animateUnitAlongPath("p1", [{ row: p1.row, col: p1.col }, { row: ph.row, col: ph.col }], 0.2, () => {
+      // Helper: find a Tile Stone that Rogue Builder can shove straight at P1 this turn!
+      const findBuilderShovePlan = () => {
+        const stones = state.objects.filter((o) => isTileStoneObject(o));
+        let bestPlan = null;
+        stones.forEach((st) => {
+          const dr = p1.row - st.row;
+          const dc = p1.col - st.col;
+          if (dr === 0 && dc === 0) return;
+          // Must be collinear along one of the 8 cardinal/diagonal rays
+          if (dr !== 0 && dc !== 0 && Math.abs(dr) !== Math.abs(dc)) return;
+          const sDr = Math.sign(dr);
+          const sDc = Math.sign(dc);
+          const steps = Math.max(Math.abs(dr), Math.abs(dc));
+          // Verify clear stone slide path between st and p1 (no void/cloud/heavy/other objects)
+          let pathClear = true;
+          for (let s = 1; s < steps; s++) {
+            const mr = st.row + sDr * s, mc = st.col + sDc * s;
+            const mt = tileAt(mr, mc);
+            if (mt === "void" || mt === "cloud") { pathClear = false; break; }
+            if (mt !== "mist") {
+              const blockingObj = state.objects.some((o) => o.id !== st.id && o.id !== ph.id && o.row === mr && o.col === mc && !(isScoutDroneObject(o) && o.airborne));
+              if (blockingObj) { pathClear = false; break; }
+            }
+          }
+          if (!pathClear) return;
+
+          // Preferred shove spot: directly behind the Tile Stone opposite P1 (within 3px Solar Palm push range!)
+          const behindR = st.row - sDr;
+          const behindC = st.col - sDc;
+          const behindCand = cands.find((c) => c.row === behindR && c.col === behindC);
+          if (behindCand && calcGridDistHalf(behindR, behindC, p1.row, p1.col) <= 6) {
+            const score = 200 - behindCand.costHalf * 4 + (st.hp >= 100 ? 10 : 0);
+            if (!bestPlan || score > bestPlan.score) {
+              bestPlan = { stone: st, moveCand: behindCand, score };
+            }
+            return;
+          }
+          // Fallback shove spot: any reachable tile adjacent to st if st is within 2px of P1
+          if (calcGridDistHalf(st.row, st.col, p1.row, p1.col) <= 4) {
+            const adjCands = cands.filter((c) => {
+              const cheb = Math.max(Math.abs(c.row - st.row), Math.abs(c.col - st.col));
+              return cheb === 1 && !(c.row === p1.row && c.col === p1.col) && calcGridDistHalf(c.row, c.col, p1.row, p1.col) <= 6;
+            });
+            adjCands.forEach((ac) => {
+              const score = 120 - ac.costHalf * 4;
+              if (!bestPlan || score > bestPlan.score) {
+                bestPlan = { stone: st, moveCand: ac, score };
+              }
+            });
+          }
+        });
+        return bestPlan;
+      };
+
+      const moveAndDo = (moveCand, verb, onArrived) => {
+        if (moveCand && (moveCand.row !== ph.row || moveCand.col !== ph.col)) {
+          const fromLbl = coordLabel(ph.row, ph.col);
+          const toLbl = coordLabel(moveCand.row, moveCand.col);
+          animateObjectAlongPath(ph.id, moveCand.path, 0.15, () => {
+            triggerCrumbleAt(moveCand.row, moveCand.col);
             syncDroneHuntLocks();
-            triggerPrompt(pulledFrom);
+            pushLog(`${ph.name} ${verb} ${fromLbl} → ${toLbl}.`);
+            state.busy = true;
+            scheduleTimeout(onArrived, 220);
           });
         } else {
-          triggerPrompt(null);
+          scheduleTimeout(onArrived, 180);
         }
+      };
+
+      // Behavior 2: ~50% chance to ignore the player and pave a nearby non-Concrete tile into Concrete!
+      if (nonConcreteCands.length > 0 && Math.random() < 0.5) {
+        // Favor specialist/beneficial terrain (Reinforced, Training Mat, Fog, Soil, etc.) & avoid crowding other phantasms
+        const scoredPave = nonConcreteCands.map((c) => {
+          const tt = tileAt(c.row, c.col);
+          let sc = 50 - c.costHalf * 3;
+          if (tt === "metal" || tt === "training_mat" || tt === "mist") sc += 26;
+          else if (tt === "earth" || tt === "ocean" || tt === "ice" || tt === "circuit") sc += 14;
+          if (others.some((o) => o.row === c.row && o.col === c.col)) sc -= 18;
+          sc += Math.random() * 14;
+          return { cand: c, score: sc };
+        });
+        scoredPave.sort((a, b) => b.score - a.score);
+        const pick = scoredPave[0].cand;
+        moveAndDo(pick, "scuttled", () => {
+          if (state.winnerId || !objectById(ph.id) || ph.hp <= 0) {
+            scheduleTimeout(stepNextPhantasmAI, 120);
+            return;
+          }
+          const curT = tileAt(ph.row, ph.col);
+          if (curT !== "concrete" && curT !== "void") {
+            const oldLabel = (TILE_META[curT] && TILE_META[curT].label) || curT;
+            state.grid[ph.row][ph.col] = "concrete";
+            state.crumbleTimers.delete(tileKey(ph.row, ph.col));
+            syncStructureFloorStates(true);
+            state.hitFx = { row: ph.row, col: ph.col, text: "PAVED CONCRETE!", fxType: "block", framesLeft: 46, maxFrames: 46 };
+            pushLog(`${ph.name} ignored ${p1.name} and paved ${oldLabel} at ${coordLabel(ph.row, ph.col)} into a Concrete Tile!`);
+          }
+          scheduleTimeout(stepNextPhantasmAI, 280);
+        });
         return;
       }
 
-      // Player escaped > 2px away — Grav Eruption misses harmlessly, then Guardian moves!
-      state.hitFx = { row: ph.row, col: ph.col, text: "ERUPTION WHIFFED!", fxType: "block", framesLeft: 48, maxFrames: 48 };
-      pushLog(`${ph.name} (${fromLbl}) unleashed ${gravCard.name}, but ${p1.name} escaped outside its 2px AOE!`);
-      ph.pendingPostEruptMove = true;
-      if (Array.isArray(state.pveAiQueue)) state.pveAiQueue.unshift(ph.id);
-      scheduleTimeout(stepNextPhantasmAI, 320);
+      // Anti-SECURE Behavior: If the current target is SECURE (or HEAVY — immune to Tile Stone slams!),
+      // actively prefer firing Rubble Shotgun (<= 3px SHOT, 3 STR = 60 DMG) over Tile Stone shove/place!
+      const targetIsSecure = Boolean(p1 && (p1.classId === "secure" || isEntityHeavy(p1)));
+      if (targetIsSecure) {
+        let bestShotMove = null;
+        let bestShotScore = -Infinity;
+        cands.forEach((c) => {
+          const d = calcGridDistHalf(c.row, c.col, p1.row, p1.col);
+          if (d === 0 || d > 6) return; // <= 3px range!
+          if (!hasLineOfSight(c.row, c.col, p1.row, p1.col, ph.id)) return;
+          const t = tileAt(c.row, c.col);
+          let sc = 100 - Math.abs(d - 5) * 8;
+          if (t === "void") sc -= 90;
+          else if (t === "lava") sc -= 50;
+          else if (t === "ocean" || t === "ice") sc -= 6;
+          if (others.some((o) => o.row === c.row && o.col === c.col)) sc -= 24;
+          sc += (Math.random() - 0.5) * 1.5;
+          if (sc > bestShotScore) {
+            bestShotScore = sc;
+            bestShotMove = c;
+          }
+        });
+        if (bestShotMove) {
+          moveAndDo(bestShotMove, "scuttled", () => {
+            if (state.winnerId || !objectById(ph.id) || ph.hp <= 0) {
+              scheduleTimeout(stepNextPhantasmAI, 120);
+              return;
+            }
+            const distHalf = calcGridDistHalf(ph.row, ph.col, p1.row, p1.col);
+            const losOk = distHalf > 0 && distHalf <= 6 && hasLineOfSight(ph.row, ph.col, p1.row, p1.col, ph.id);
+            if (losOk) {
+              state.busy = false;
+              state.pveAiPaused = true;
+              fireShotBeam(ph, p1, "#f59e0b");
+              pushLog(`${ph.name} (${coordLabel(ph.row, ph.col)}) spotted a HEAVY SECURE target and fired Rubble Shotgun (SHOT, ${formatMp(distHalf)}px) at ${p1.name}!`);
+              openReactionPrompt(ph.id, p1.id, "rubble_shotgun", { isShot: true });
+              return;
+            }
+            scheduleTimeout(stepNextPhantasmAI, 220);
+          });
+          return;
+        }
+        // Not in 3px LOS yet: scuttle closer to get into Rubble Shotgun range next turn!
+        const closeMove = pickChasePhantasmMove(ph, p1);
+        moveAndDo(closeMove, "scuttled", () => scheduleTimeout(stepNextPhantasmAI, 220));
+        return;
+      }
+
+      // Behavior 1: Shove a nearby Tile Stone straight at the player with Builder Shove!
+      const shovePlan = findBuilderShovePlan();
+      if (shovePlan) {
+        moveAndDo(shovePlan.moveCand, "scuttled", () => {
+          if (state.winnerId || !objectById(ph.id) || ph.hp <= 0 || !objectById(shovePlan.stone.id)) {
+            scheduleTimeout(stepNextPhantasmAI, 120);
+            return;
+          }
+          const stLbl = coordLabel(shovePlan.stone.row, shovePlan.stone.col);
+          pushLog(`${ph.name} unleashed Builder Shove on the Tile Stone at ${stLbl}!`);
+          resolveTileStoneSlide(ph, shovePlan.stone, p1.row, p1.col, "shoved", {
+            cardId: "builder_shove",
+            traceFromStone: true,
+            onDone: () => {
+              if (!state.pendingAttack && !state.winnerId) {
+                state.busy = true;
+                scheduleTimeout(stepNextPhantasmAI, 240);
+              }
+            }
+          });
+        });
+        return;
+      }
+
+      // Behavior 3: No shovable Tile Stone — move into position & place a Tile Stone lined up to shove next turn!
+      let bestPlace = null;
+      cands.forEach((c) => {
+        const cTile = tileAt(c.row, c.col);
+        let baseScore = 0;
+        if (cTile === "void") baseScore -= 90;
+        else if (cTile === "lava") baseScore -= 50;
+        else if (cTile === "ocean" || cTile === "ice") baseScore -= 6;
+        if (others.some((o) => o.row === c.row && o.col === c.col)) baseScore -= 24;
+        if (c.row === p1.row && c.col === p1.col) baseScore -= 25;
+
+        for (let dr = -1; dr <= 1; dr++) {
+          for (let dc = -1; dc <= 1; dc++) {
+            if (dr === 0 && dc === 0) continue;
+            const pr = c.row + dr, pc = c.col + dc;
+            if (!canCreateTileStoneOn(pr, pc)) continue;
+            if (unitsAt(pr, pc).length > 0 || objectAt(pr, pc)) continue;
+            const dStoneP1 = calcGridDistHalf(pr, pc, p1.row, p1.col);
+            const rdr = p1.row - pr, rdc = p1.col - pc;
+            const collinear = (rdr === 0 || rdc === 0 || Math.abs(rdr) === Math.abs(rdc));
+            const linedUpBehind = collinear && (c.row === pr - Math.sign(rdr)) && (c.col === pc - Math.sign(rdc));
+            let sc = baseScore + 120 - dStoneP1 * 14;
+            if (linedUpBehind && dStoneP1 <= 4) sc += 90;
+            else if (collinear && dStoneP1 <= 4) sc += 40;
+            if (tileAt(pr, pc) === "metal") sc += 12;
+            sc += (Math.random() - 0.5) * 2.0;
+            if (!bestPlace || sc > bestPlace.score) {
+              bestPlace = { moveCand: c, placeR: pr, placeC: pc, score: sc };
+            }
+          }
+        }
+      });
+
+      if (bestPlace) {
+        moveAndDo(bestPlace.moveCand, "scuttled", () => {
+          if (state.winnerId || !objectById(ph.id) || ph.hp <= 0) {
+            scheduleTimeout(stepNextPhantasmAI, 120);
+            return;
+          }
+          const pr = bestPlace.placeR, pc = bestPlace.placeC;
+          if (canCreateTileStoneOn(pr, pc) && unitsAt(pr, pc).length === 0 && !objectAt(pr, pc)) {
+            const mimicTile = tileAt(pr, pc);
+            const targetOnMetal = mimicTile === "metal";
+            const reinforcedBonus = isOnTileType(ph, "metal") || targetOnMetal;
+            const stoneMaxHp = calcTileStoneHp(ph, targetOnMetal);
+            state.objects.push({
+              id: `obj_${++state.objSeq}`,
+              kind: "tile_stone",
+              name: "Tile Stone",
+              ownerId: "p2",
+              row: pr,
+              col: pc,
+              hp: stoneMaxHp,
+              maxHp: stoneMaxHp,
+              massive: true,
+              reinforcedBonus,
+              mimicTile
+            });
+            state.hitFx = { row: pr, col: pc, text: "TILE STONE!", fxType: "block", framesLeft: 44, maxFrames: 44 };
+            pushLog(`${ph.name} constructed a Tile Stone (${stoneMaxHp} HP) at ${coordLabel(pr, pc)}, lining up a Builder Shove for next turn!`);
+            syncDroneHuntLocks();
+          }
+          scheduleTimeout(stepNextPhantasmAI, 280);
+        });
+        return;
+      }
+
+      // Fallback: no valid place spot nearby — simply close distance toward P1
+      const fallbackMove = pickChasePhantasmMove(ph);
+      moveAndDo(fallbackMove, "scuttled", () => scheduleTimeout(stepNextPhantasmAI, 220));
       return;
     }
 
-    // Chase-strategy Phantasms (Lesser Husk, Stinger Swarm, Black Racer, Rogue Guardian)
+    // Chase-strategy Phantasms (Lesser Husk, Stinger Swarm, Black Racer)
     if (spec.strategy === "chase") {
       const tryChaseAttack = () => {
         if (state.winnerId || !objectById(ph.id) || ph.hp <= 0) {
@@ -7800,14 +8109,14 @@
             }
             state.busy = false;
             state.pveAiPaused = true;
-            openReactionPrompt(ph.id, "p1", atkCardId, { isShot: false, isTeleport: !!teleportedFrom, teleportedFrom });
+            openReactionPrompt(ph.id, p1.id, atkCardId, { isShot: false, isTeleport: !!teleportedFrom, teleportedFrom });
             return;
           }
           scheduleTimeout(stepNextPhantasmAI, 220);
           return;
         }
 
-        // Lunge / Melee (Lesser Husk Feral Swipe, Black Racer Whip Strike, Rogue Guardian Claw Grapple — 2px lunge!)
+        // Lunge / Melee (Lesser Husk Feral Swipe, Black Racer Whip Strike — 2px lunge!)
         const lungeInfo = findPhantasmLungePath(ph, p1, spec.lungeRangeHalf || 4);
         if (lungeInfo) {
           const fromLbl = coordLabel(ph.row, ph.col);
@@ -7821,26 +8130,26 @@
               pushLog(`${ph.name} lunged ${fromLbl} → ${toLbl} with ${atkCard.name} (${atkCard.counterStyle} MELEE) at ${p1.name}!`);
               state.busy = false;
               state.pveAiPaused = true;
-              openReactionPrompt(ph.id, "p1", atkCardId, { isShot: false, isLunge: true, lungedFrom, lungePath: lungeInfo.path });
+              openReactionPrompt(ph.id, p1.id, atkCardId, { isShot: false, isLunge: true, lungedFrom, lungePath: lungeInfo.path });
             });
           } else {
             pushLog(`${ph.name} (${toLbl}) struck ${p1.name} with ${atkCard.name} (${atkCard.counterStyle} MELEE)!`);
             state.busy = false;
             state.pveAiPaused = true;
-            openReactionPrompt(ph.id, "p1", atkCardId, { isShot: false });
+            openReactionPrompt(ph.id, p1.id, atkCardId, { isShot: false });
           }
           return;
         }
         scheduleTimeout(stepNextPhantasmAI, 220);
       };
 
-      const move = pickChasePhantasmMove(ph);
+      const move = pickChasePhantasmMove(ph, p1);
       if (move && (move.row !== ph.row || move.col !== ph.col)) {
         const fromLbl = coordLabel(ph.row, ph.col);
         const toLbl = coordLabel(move.row, move.col);
         const moveVerb = ph.phantasmType === "stinger_swarm" ? "buzzed"
           : ph.phantasmType === "black_racer" ? "slithered"
-          : ph.phantasmType === "rogue_guardian" ? "scuttled"
+          : ph.phantasmType === "rogue_builder" ? "scuttled"
           : "shambled";
         animateObjectAlongPath(ph.id, move.path, 0.15, () => {
           triggerCrumbleAt(move.row, move.col);
@@ -7872,13 +8181,13 @@
         state.pveAiPaused = true;
         fireShotBeam(ph, p1, "#f43f5e");
         pushLog(`${ph.name} (${coordLabel(ph.row, ph.col)}) unleashed ${atkCard.name} (SHOT, ${formatMp(distHalf)}px) at ${p1.name}!`);
-        openReactionPrompt(ph.id, "p1", atkCardId, { isShot: true });
+        openReactionPrompt(ph.id, p1.id, atkCardId, { isShot: true });
         return;
       }
       scheduleTimeout(stepNextPhantasmAI, 240);
     };
 
-    const move = pickNightWatcherMove(ph);
+    const move = pickNightWatcherMove(ph, p1);
     if (move && (move.row !== ph.row || move.col !== ph.col)) {
       const fromLbl = coordLabel(ph.row, ph.col);
       const toLbl = coordLabel(move.row, move.col);
@@ -7913,12 +8222,23 @@
     pushLog(`--- Round ${state.roundCount} completed ---`);
     tickCrumbleTimers();
 
-    state.activeSide = "p1";
+    const firstAliveId = isCoopGauntletMode()
+      ? (state.units.p1.hp > 0 ? "p1" : (state.units.p2.hp > 0 ? "p2" : null))
+      : "p1";
+    if (!firstAliveId) {
+      state.winnerId = "phantasms";
+      state.busy = false;
+      refreshReachable();
+      syncUI();
+      return;
+    }
+    state.activeSide = firstAliveId;
     state.hasAttackedThisTurn = false;
     state.hasBracedThisTurn = false;
     state.mpSpentThisTurnHalf = 0;
     pruneExpiredCommands(state.units.p1);
-    const nextUnit = state.units.p1;
+    if (isCoopGauntletMode()) pruneExpiredCommands(state.units.p2);
+    const nextUnit = state.units[firstAliveId];
 
     if (nextUnit.demonTime) {
       nextUnit.demonTime = false;
@@ -7939,7 +8259,7 @@
         pushLog(`${nextUnit.name}'s Siege Mode refreshed its 25 HP Barrier!`);
       }
     }
-    const nextDrone = getUnitScoutDrone("p1");
+    const nextDrone = getUnitScoutDrone(firstAliveId);
     if (nextDrone && !nextDrone.airborne && tileAt(nextDrone.row, nextDrone.col) === "lava") {
       nextDrone.hp = Math.max(0, nextDrone.hp - LAVA_DMG);
       if (nextDrone.hp <= 0) {
@@ -8295,8 +8615,7 @@
       pushLog(`${victim.name} was struck by ${sourceLabel} for ${finalDmg} DMG! (${victim.hp}/${victim.maxHp} HP)`);
     }
     if (victim.hp <= 0 && !state.winnerId) {
-      state.winnerId = opponentIdOf(victim.id);
-      pushLog(`${state.units[state.winnerId].name} wins the battle!`);
+      handlePlayerZeroHp(victim, pusher);
     }
   }
 
@@ -8311,7 +8630,8 @@
     const stepCoords = [];
     let dr = Math.sign(destRow - startRow);
     let dc = Math.sign(destCol - startCol);
-    if (!isAdmin && verb === "pushed" && pusher) {
+    const traceFromStone = Boolean(opts && opts.traceFromStone);
+    if (!isAdmin && !traceFromStone && verb === "pushed" && pusher) {
       if (destRow === pusher.row && destCol === pusher.col) {
         stepCoords.push({ row: destRow, col: destCol });
       } else {
@@ -8368,7 +8688,7 @@
         continue;
       }
 
-      const heavyUnit = hitUnits.find((u) => isEntityHeavy(u));
+      const heavyUnit = hitUnits.find((u) => isEntityHeavy(u) || areUnitsAllied(pusher, u));
       const heavyObj = hitObjs.find((o) => isObjectHeavy(o));
       if (heavyUnit || heavyObj) {
         heavyBlocker = heavyUnit || heavyObj;
@@ -8423,6 +8743,10 @@
         }
       }
       if (inspectPt) state.inspectedTile = inspectPt;
+      if (opts && typeof opts.onDone === "function") {
+        opts.onDone();
+        return;
+      }
       refreshReachable();
       syncUI();
     };
@@ -8453,8 +8777,13 @@
       }
 
       if (heavyBlocker) {
-        state.hitFx = { row: heavyBlocker.row, col: heavyBlocker.col, text: "HEAVY! BLOCKED", fxType: "block", framesLeft: 48, maxFrames: 48 };
-        pushLog(`${actorPrefix} Tile Stone (${fromLabel} → ${toLabel}), stopped right before ${heavyBlocker.name} (HEAVY)!`);
+        const isAllyStop = Boolean(pusher && areUnitsAllied(pusher, heavyBlocker));
+        state.hitFx = { row: heavyBlocker.row, col: heavyBlocker.col, text: isAllyStop ? "ALLY! STOPPED" : "HEAVY! BLOCKED", fxType: "block", framesLeft: 48, maxFrames: 48 };
+        pushLog(
+          isAllyStop
+            ? `${actorPrefix} Tile Stone (${fromLabel} → ${toLabel}), stopped safely before allied ${heavyBlocker.name} (0 DMG)!`
+            : `${actorPrefix} Tile Stone (${fromLabel} → ${toLabel}), stopped right before ${heavyBlocker.name} (HEAVY)!`
+        );
         finishAndFollow({ row: stone.row, col: stone.col });
         return;
       }
@@ -8462,10 +8791,16 @@
       if (impact) {
         const enemyTarget = !noDamage && pusher ? impact.units.find((u) => u.id !== pusher.id) : null;
         if (enemyTarget) {
-          const palmDmg = calcCardDamage(BATTLE_CARDS.solar_palm, pusher, false);
+          const shoveCardId = (opts && opts.cardId) || "solar_palm";
+          const shoveCard = BATTLE_CARDS[shoveCardId] || BATTLE_CARDS.solar_palm;
+          const palmDmg = calcCardDamage(shoveCard, pusher, false);
           const slamDmg = Math.min(stone.hp, palmDmg);
           pushLog(`${actorPrefix} Tile Stone (${fromLabel} → ${coordLabel(impact.row, impact.col)}) straight at ${enemyTarget.name} (${slamDmg} STR-capped DMG) — ${enemyTarget.name} may react!`);
-          openReactionPrompt(pusher.id, enemyTarget.id, "solar_palm", {
+          if (isPhantasmObject(pusher)) {
+            state.busy = false;
+            state.pveAiPaused = true;
+          }
+          openReactionPrompt(pusher.id, enemyTarget.id, shoveCardId, {
             isShot: false,
             isStoneSlam: true,
             slamDmg,
@@ -9258,7 +9593,7 @@
   }
 
   function getEnemyAttackInfo(attacker, target, card, copyKind = null) {
-    if (isPveMode() && attacker && attacker.id === "p1") {
+    if (isPveMode() && attacker && (attacker.id === "p1" || attacker.id === "p2")) {
       return { canHit: false, asShot: false, strike: { canHit: false, isLunge: false, path: null, costHalf: Infinity }, losBlocked: false, canPullEnemy: false, pullOnly: false };
     }
     const isMeleeOnly = copyKind === "melee_only";
@@ -10740,6 +11075,8 @@
         return;
       }
       if (inspectPt) state.inspectedTile = inspectPt;
+      if (resumePveAiQueueIfPending()) return;
+      if (onTutorialReactionResolved()) return;
       refreshReachable();
       syncUI();
     };
@@ -10788,8 +11125,7 @@
       if (chip > 0) {
         pushLog(`${defender.name} took ${chip} chip DMG from the pushed Tile Stone (${defender.hp}/${defender.maxHp} HP) and stopped it!`);
         if (defender.hp <= 0) {
-          state.winnerId = attacker.id;
-          pushLog(`${attacker.name} wins the battle!`);
+          handlePlayerZeroHp(defender, attacker);
         }
       } else {
         pushLog(`${defender.name} completely blocked and stopped the pushed Tile Stone (0 DMG)!`);
@@ -10930,7 +11266,7 @@
     if (rangePen.defBonus > 0) badges.push(`<span class="prb-badge pos">${rangePen.label}</span>`);
     return isSlam
       ? `
-        <span>Incoming: <strong>${attacker.name}'s Pushed Tile Stone</strong> (${atkDmg} STR-capped DMG)</span>
+        <span>Incoming: <strong>${attacker.name}'s ${atkCard && atkCard.id === "builder_shove" ? "Builder Shove · Tile Stone" : "Pushed Tile Stone"}</strong> (${atkDmg} STR-capped DMG)</span>
         <span style="display:inline-flex;gap:5px;align-items:center;flex-wrap:wrap">${badges.join("")}</span>
       `
       : `
@@ -13193,8 +13529,12 @@
     if (chipDmg > 0) {
       pushLog(`${defender.name} took ${chipDmg} chip DMG (${defender.hp}/${defender.maxHp} HP).`);
       if (defender.hp <= 0) {
-        state.winnerId = isPhantasmObject(attacker) ? "phantasms" : attacker.id;
-        pushLog(state.winnerId === "phantasms" ? "Phantasms win the battle!" : `${attacker.name} wins the battle!`);
+        if (handlePlayerZeroHp(defender, attacker)) {
+          refreshReachable();
+          syncUI();
+          return;
+        }
+        if (resumePveAiQueueIfPending()) return;
         refreshReachable();
         syncUI();
         return;
@@ -13291,8 +13631,12 @@
         syncUI();
         return;
       }
-      state.winnerId = isPhantasmObject(dealer) ? "phantasms" : dealer.id;
-      pushLog(state.winnerId === "phantasms" ? "Phantasms win the battle!" : `${dealer.name} wins the battle!`);
+      if (handlePlayerZeroHp(victim, dealer)) {
+        refreshReachable();
+        syncUI();
+        return;
+      }
+      if (resumePveAiQueueIfPending()) return;
       refreshReachable();
       syncUI();
       return;
@@ -16122,6 +16466,7 @@
     state.battlefieldName = state.battlefieldName || "The Battlefield";
     state.baseGrid = saved.grid.map((r) => [...r]);
     state.baseObjects = Array.isArray(saved.baseObjects) ? saved.baseObjects.map((o) => ({ ...o })) : [];
+    state.basePhantasms = makeDefaultPhantasms(GRID_SIZE);
     state.spawns = { p1: { ...saved.spawns.p1 }, p2: { ...saved.spawns.p2 } };
     if (isPveMode()) state.basePhantasms = makeDefaultPhantasms(GRID_SIZE);
     resetBattlefield();
@@ -17401,7 +17746,7 @@
         return;
       }
 
-      if (obj.phantasmType === "rogue_guardian") {
+      if (obj.phantasmType === "rogue_builder" || obj.phantasmType === "rogue_guardian") {
         const phase = state.tick + seed * 13;
         const fIdx = state.animate ? Math.floor(phase / 12) % sprites.rogueGuardianFrames.length : 0;
         const groundP = proj.project(wx, wy, zFloor + 0.35);
@@ -17582,7 +17927,7 @@
           ctx.imageSmoothingEnabled = false;
           ctx.drawImage(sp, snapDev(cx + 13.5 * pxScale + extraOff - rw * 0.5), snapDev(fy - rh * 0.84), rw, rh);
           ctx.restore();
-        } else if (ph.phantasmType === "rogue_guardian") {
+        } else if (ph.phantasmType === "rogue_builder" || ph.phantasmType === "rogue_guardian") {
           // Rogue Guardian Clash: threatening stance with BOTH metallic crab claws raised high above its head!
           const seed = (ph.id && ph.id.charCodeAt(ph.id.length - 1)) || 0;
           const phase = state.tick + seed * 13;
@@ -17785,7 +18130,9 @@
         drawPveClash3D(pveClashPhantasms, clashWx, clashWy, zFloor);
       }
     } else {
-      const activeUids3D = isPveMode() ? ["p1"] : ["p1", "p2"];
+      const activeUids3D = isSoloPveMode()
+        ? ["p1"]
+        : ["p1", "p2"].filter((u) => !isCoopGauntletMode() || state.units[u].hp > 0);
       const unitRenderList = activeUids3D.map((uid) => {
         const anim = state.activePathAnim;
         let colF, rowF, zFloor, moveTarget = null;
@@ -17995,6 +18342,8 @@
     const palSoftHex = activePal3D === "red" ? "#ffa8b2"
       : activePal3D === "green" ? "#86efac"
       : activePal3D === "purple" ? "#e9d5ff"
+      : activePal3D === "yellow" ? "#fef08a"
+      : activePal3D === "fuchsia" ? "#fbcfe8"
       : "#93e1ff";
     if (state.showCoords) {
       ctx.save();
@@ -18031,14 +18380,20 @@
       const holoAccent = activePal3D === "red" ? "#ff4558"
         : activePal3D === "green" ? "#22c55e"
         : activePal3D === "purple" ? "#c048ff"
+        : activePal3D === "yellow" ? "#facc15"
+        : activePal3D === "fuchsia" ? "#f43fb5"
         : "#38bdf8";
       const holoRgb = activePal3D === "red" ? "255, 69, 88"
         : activePal3D === "green" ? "34, 197, 94"
         : activePal3D === "purple" ? "192, 72, 255"
+        : activePal3D === "yellow" ? "250, 204, 21"
+        : activePal3D === "fuchsia" ? "244, 63, 181"
         : "56, 189, 248";
       const holoSoftRgb = activePal3D === "red" ? "255, 163, 173"
         : activePal3D === "green" ? "134, 239, 172"
         : activePal3D === "purple" ? "233, 213, 255"
+        : activePal3D === "yellow" ? "254, 240, 138"
+        : activePal3D === "fuchsia" ? "251, 207, 232"
         : "147, 225, 255";
 
       const edgeOffset = state.showCoords ? 50 : 38;
@@ -18992,7 +19347,9 @@
     const p2Pos = getUnitDrawPos("p2");
 
     // Subtle ground shadows + Brace for Impact shield aura
-    const drawUids2D = isPveMode() ? [["p1", p1Pos]] : [["p1", p1Pos], ["p2", p2Pos]];
+    const drawUids2D = isSoloPveMode()
+      ? [["p1", p1Pos]]
+      : [["p1", p1Pos], ["p2", p2Pos]].filter(([u]) => !isCoopGauntletMode() || state.units[u].hp > 0);
     drawUids2D.forEach(([uid, pos]) => {
       ctx.save();
       ctx.fillStyle = "rgba(0, 0, 0, 0.42)";
@@ -19017,8 +19374,8 @@
 
     const hIdx1 = state.animate ? Math.floor(state.tick / 10) % HELMET_FRAMES : 0;
     const hIdx2 = state.animate ? Math.floor((state.tick + 32) / 10) % HELMET_FRAMES : 0;
-    if (!isPveMode()) ctx.drawImage(sprites.p2HelmetFrames[hIdx2], Math.round(p2Pos.x), Math.round(p2Pos.y));
-    ctx.drawImage(sprites.p1HelmetFrames[hIdx1], Math.round(p1Pos.x), Math.round(p1Pos.y));
+    if (!isSoloPveMode() && (!isCoopGauntletMode() || state.units.p2.hp > 0)) ctx.drawImage(sprites.p2HelmetFrames[hIdx2], Math.round(p2Pos.x), Math.round(p2Pos.y));
+    if (!isCoopGauntletMode() || state.units.p1.hp > 0) ctx.drawImage(sprites.p1HelmetFrames[hIdx1], Math.round(p1Pos.x), Math.round(p1Pos.y));
 
     if (p1Pos.shared) {
       const seamX = (p1Pos.x + p2Pos.x) * 0.5 + CELL / 2;
@@ -19070,7 +19427,7 @@
         ctx.drawImage(sprites.stingerSwarmFrames[0], Math.round(cx - 16), Math.round(cy - 16), 32, 32);
       } else if (obj.phantasmType === "black_racer") {
         ctx.drawImage(sprites.blackRacerHead, Math.round(cx - 15), Math.round(cy - 15), 30, 30);
-      } else if (obj.phantasmType === "rogue_guardian") {
+      } else if (obj.phantasmType === "rogue_builder" || obj.phantasmType === "rogue_guardian") {
         ctx.drawImage(sprites.rogueGuardianHead, Math.round(cx - 15), Math.round(cy - 15), 30, 30);
       } else {
         ctx.drawImage(sprites.ghostWingFrames[0], Math.round(cx - 16), Math.round(cy - 16), 32, 32);
@@ -19364,7 +19721,7 @@
       sctx.drawImage(sprites.p1, 10, 10, 28, 28, 2, 2, el.width - 4, el.height - 4);
     } else if (key === "p2") {
       sctx.drawImage(baseBg, 0, 0, el.width, el.height);
-      sctx.drawImage(isPveMode() ? sprites.ghostWingFrames[0] : sprites.p2, isPveMode() ? 0 : 10, isPveMode() ? 0 : 10, isPveMode() ? 32 : 28, isPveMode() ? 32 : 28, 2, 2, el.width - 4, el.height - 4);
+      sctx.drawImage(isSoloPveMode() ? sprites.ghostWingFrames[0] : sprites.p2, isSoloPveMode() ? 0 : 10, isSoloPveMode() ? 0 : 10, isSoloPveMode() ? 32 : 28, isSoloPveMode() ? 32 : 28, 2, 2, el.width - 4, el.height - 4);
     } else {
       sctx.drawImage(getTileSprite(key, ZERO_IDX), 0, 0, el.width, el.height);
     }
@@ -19398,12 +19755,14 @@
     const activeUnit = state.units[state.activeSide];
     const shared = areSharingSpace();
 
-    // Dynamic Blue / Red / Green / Purple UI theme based on active player's palette
+    // Dynamic Blue / Red / Green / Purple / Yellow / Fuchsia UI theme based on active player's palette
     const activePalKey = getActivePaletteKey();
     gameScreenEl.classList.toggle("theme-p1", activePalKey === "cyan");
     gameScreenEl.classList.toggle("theme-p2", activePalKey === "red");
     gameScreenEl.classList.toggle("theme-green", activePalKey === "green");
     gameScreenEl.classList.toggle("theme-purple", activePalKey === "purple");
+    gameScreenEl.classList.toggle("theme-yellow", activePalKey === "yellow");
+    gameScreenEl.classList.toggle("theme-fuchsia", activePalKey === "fuchsia");
 
     // Sync Admin Tile Painter, Object Placer & Entity Placer UI
     const mapEdBtn = document.getElementById("btn-map-editor");
@@ -19515,11 +19874,14 @@
       }
     }
 
-    document.getElementById("turn-pill").textContent = isOnline()
-      ? (isViewerTurn() ? `YOUR TURN (${state.activeSide.toUpperCase()})` : `${activeUnit.name.toUpperCase()} TURN`)
-      : isPveMode()
-        ? (isP1 ? "P1 TURN" : "PHANTASM TURN")
-        : (isP1 ? "P1 TURN" : "P2 TURN");
+    const isPhantasmActing = isCoopGauntletMode() && Boolean(state.pveAiQueue || state.pveAiPaused || net.guestPveAiActive);
+    document.getElementById("turn-pill").textContent = isPhantasmActing
+      ? "PHANTASM TURN"
+      : isOnline()
+        ? (isViewerTurn() ? `YOUR TURN (${state.activeSide.toUpperCase()})` : `${activeUnit.name.toUpperCase()} TURN`)
+        : isPveMode()
+          ? (isP1 ? "P1 TURN" : "PHANTASM TURN")
+          : (isP1 ? "P1 TURN" : "P2 TURN");
     const roundEl = document.getElementById("round-num");
     if (roundEl) roundEl.textContent = `ROUNDS ${state.roundCount}`;
     document.getElementById("turn-num").textContent = `TURN ${String(state.turnNumber).padStart(2, "0")}`;
@@ -19976,12 +20338,14 @@
     const p1NameEl = document.querySelector("#card-p1 .unit-name");
     const p2NameEl = document.querySelector("#card-p2 .unit-name");
     if (p1NameEl) {
-      p1NameEl.textContent = isOnline() && net.localSide === "p1" ? `${p1.name} (You)` : p1.name;
+      const p1Ko = isCoopGauntletMode() && p1.hp <= 0 ? " [KO]" : "";
+      p1NameEl.textContent = (isOnline() && net.localSide === "p1" ? `${p1.name} (You)` : p1.name) + p1Ko;
     }
     if (p2NameEl) {
-      p2NameEl.textContent = isPveMode()
+      const p2Ko = isCoopGauntletMode() && p2.hp <= 0 ? " [KO]" : "";
+      p2NameEl.textContent = isSoloPveMode()
         ? `Foes: ${getLivingPhantasms().length}`
-        : (isOnline() && net.localSide === "p2" ? `${p2.name} (You)` : p2.name);
+        : ((isOnline() && net.localSide === "p2" ? `${p2.name} (You)` : p2.name) + p2Ko);
     }
 
     // Victory overlay (suppressed in Gauntlet Mode — handled by Gauntlet Wave Cleared / Run Ended overlay!)
@@ -19989,7 +20353,7 @@
     if (state.winnerId && isGauntletMode()) {
       victoryOverlayEl.classList.remove("open");
       victoryOverlayEl.setAttribute("aria-hidden", "true");
-      if (state.gauntlet && !state.gauntlet.modalKind) {
+      if (state.gauntlet && (!state.gauntlet.modalKind || (gauntletWaveOverlayEl && !gauntletWaveOverlayEl.classList.contains("open")))) {
         handleGauntletWaveOutcome(state.winnerId);
       }
     } else if (state.winnerId) {
@@ -20387,7 +20751,7 @@
         const spec = PHANTASM_CATALOG[obj.phantasmType] || PHANTASM_CATALOG.night_watcher;
         const hpPct = Math.max(0, Math.min(100, (obj.hp / Math.max(1, obj.maxHp)) * 100));
         const pBadges = [];
-        if (obj.gravCharging) pBadges.push(`<span class="msp-badge danger">DEFENSIVE MODE: ABOUT TO ERUPT!</span>`);
+        if (isObjectHeavy(obj)) pBadges.push(`<span class="msp-badge heavy">HEAVY · Stops Pushed Stones</span>`);
         if (obj.defenseBuff > 0) pBadges.push(`<span class="msp-badge warn">BARRIER: ${obj.defenseBuff} HP</span>`);
         if (obj.hunted) pBadges.push(`<span class="msp-badge danger">HUNTED: Incoming SHOTs are SMART &amp; HOMING</span>`);
         sections.push(`
@@ -21345,6 +21709,26 @@
     }
     const classesRevealed = areOnlineClassesReady();
     return {
+      appMode: state.appMode,
+      gameMode: state.gameMode,
+      lobbyMode: net.lobbyMode || "duel",
+      playerColors: { p1: net.playerColors.p1 || P1_PAL_KEY, p2: net.playerColors.p2 || P2_PAL_KEY },
+      gauntlet: state.gauntlet ? {
+        isCoop: !!state.gauntlet.isCoop,
+        classId: state.gauntlet.classId,
+        p2ClassId: state.gauntlet.p2ClassId || "memory",
+        wave: state.gauntlet.wave,
+        wavesCleared: state.gauntlet.wavesCleared,
+        themeName: state.gauntlet.themeName,
+        gridSize: state.gauntlet.gridSize,
+        waveStartPhantasms: state.gauntlet.waveStartPhantasms,
+        totalKills: state.gauntlet.totalKills,
+        elapsedMs: state.gauntlet.elapsedMs,
+        timerRunning: !!state.gauntlet.timerRunning,
+        modalKind: state.gauntlet.modalKind || null,
+        carriedHp: state.gauntlet.carriedHp,
+        carriedHpP2: state.gauntlet.carriedHpP2
+      } : null,
       battlefieldName: state.battlefieldName,
       gridSize: GRID_SIZE,
       grid: state.grid.map((r) => [...r]),
@@ -21367,6 +21751,7 @@
       mpSpentThisTurnHalf: state.mpSpentThisTurnHalf,
       matchStarted: net.matchStarted,
       firstTurnSide: net.firstTurnSide,
+      pveAiActive: Boolean(state.pveAiQueue || state.pveAiPaused),
       classReady: { p1: !!net.classReady.p1, p2: !!net.classReady.p2 },
       playerClasses: { p1: classesRevealed ? net.playerClasses.p1 : null, p2: net.playerClasses.p2 },
       restartRequester: net.restartRequester || null,
@@ -21449,6 +21834,30 @@
       getBoardFrameSprite(GRID_SIZE);
     }
     state.battlefieldName = snap.battlefieldName || state.battlefieldName;
+    if (snap.lobbyMode) net.lobbyMode = snap.lobbyMode;
+    if (snap.lobbyMode === "coop_gauntlet") {
+      state.appMode = "gauntlet";
+      state.gameMode = "pve";
+    } else if (snap.appMode) {
+      state.appMode = snap.appMode;
+      if (snap.gameMode) state.gameMode = snap.gameMode;
+    }
+    if (snap.playerColors && snap.playerColors.p1 && snap.playerColors.p2) {
+      net.playerColors = { p1: snap.playerColors.p1, p2: snap.playerColors.p2 };
+      applyPlayerPalette(net.playerColors.p1, false, false, net.playerColors.p2);
+    }
+    if (snap.gauntlet) {
+      const prevWave = state.gauntlet ? state.gauntlet.wave : 0;
+      state.gauntlet = {
+        ...snap.gauntlet,
+        lastTickMs: performance.now()
+      };
+      if (snap.gauntlet.wave !== prevWave && !snap.gauntlet.modalKind) {
+        closeGauntletModals();
+      }
+    } else if (net.lobbyMode !== "coop_gauntlet") {
+      state.gauntlet = null;
+    }
     state.grid = snap.grid.map((r) => [...r]);
     state.baseGrid = snap.baseGrid.map((r) => [...r]);
     state.baseObjects = Array.isArray(snap.baseObjects) ? snap.baseObjects.map((o) => ({ ...o })) : [];
@@ -21464,6 +21873,7 @@
     state.busy = false;
     net.matchStarted = !!snap.matchStarted;
     net.firstTurnSide = snap.firstTurnSide || "p1";
+    net.guestPveAiActive = !!snap.pveAiActive;
     const wasP2ClassReady = !!net.classReady.p2;
     const prevRestartReq = net.restartRequester;
     net.restartRequester = (snap.restartRequester === "p1" || snap.restartRequester === "p2") ? snap.restartRequester : null;
@@ -22185,11 +22595,75 @@
     if (!body) return;
     body.innerHTML = "";
     const side = net.localSide || "p1";
+    const otherSide = side === "p1" ? "p2" : "p1";
+    const myColor = net.playerColors[side] || (side === "p1" ? P1_PAL_KEY : P2_PAL_KEY);
+    const otherColor = net.playerColors[otherSide] || (otherSide === "p1" ? P1_PAL_KEY : P2_PAL_KEY);
+    const modeLabel = isCoopGauntletMode() ? "Co-Op Gauntlet" : "Online Duel";
+
+    // Online Setup Header: Battle Name + Color Scheme Picker (works in BOTH Online Duel & Co-Op Gauntlet!)
+    const buildOnlineSetupBox = () => {
+      const box = document.createElement("div");
+      box.className = "online-setup-box";
+
+      // Name row
+      const nameRow = document.createElement("div");
+      nameRow.className = "online-setup-row";
+      const nameLbl = document.createElement("span");
+      nameLbl.className = "online-setup-label";
+      nameLbl.textContent = "Battle Name";
+      const nameInp = document.createElement("input");
+      nameInp.type = "text";
+      nameInp.className = "mp-input";
+      nameInp.style.flex = "1";
+      nameInp.style.maxWidth = "220px";
+      nameInp.maxLength = 18;
+      nameInp.placeholder = side === "p1" ? "Player 1" : "Player 2";
+      nameInp.value = net.playerNames[side] || "";
+      nameInp.addEventListener("change", () => applyLocalPlayerName(nameInp.value, true));
+      nameInp.addEventListener("blur", () => applyLocalPlayerName(nameInp.value, true));
+      nameRow.appendChild(nameLbl);
+      nameRow.appendChild(nameInp);
+      box.appendChild(nameRow);
+
+      // Color row (all 6 colors; same color gives P2 a darker shade!)
+      const colRow = document.createElement("div");
+      colRow.className = "online-setup-row";
+      const colLbl = document.createElement("span");
+      colLbl.className = "online-setup-label";
+      colLbl.textContent = "Color Scheme";
+      const swatches = document.createElement("div");
+      swatches.className = "online-color-swatches";
+      PALETTE_CYCLE.forEach((pk) => {
+        const sBtn = document.createElement("button");
+        sBtn.type = "button";
+        sBtn.className = "color-swatch-btn" + (myColor === pk ? " selected" : "");
+        sBtn.style.setProperty("--swatch-hex", PALETTE_HEX[pk] || "#38bdf8");
+        sBtn.dataset.colorKey = pk;
+        sBtn.innerHTML = `<span class="color-swatch-dot"></span>${PALETTE_LABELS[pk] || pk}`;
+        sBtn.addEventListener("click", () => {
+          applyLocalPlayerColor(pk);
+          renderClassModal();
+        });
+        swatches.appendChild(sBtn);
+      });
+      colRow.appendChild(colLbl);
+      colRow.appendChild(swatches);
+      box.appendChild(colRow);
+
+      if (myColor === otherColor) {
+        const note = document.createElement("div");
+        note.className = "online-same-color-note";
+        note.textContent = `★ Both players picked ${PALETTE_LABELS[myColor]} — Player 2 will wear a darker ${PALETTE_LABELS[myColor]} shade so you can tell each other apart!`;
+        box.appendChild(note);
+      }
+      return box;
+    };
 
     // Step 1: Names ONLY (no stats or descriptions until clicked!)
     if (!net.classPendingId) {
-      if (titleEl) titleEl.textContent = `Select Your Class (${side.toUpperCase()})`;
-      if (subEl) subEl.textContent = "Choose a class to inspect its features before confirming.";
+      if (titleEl) titleEl.textContent = `${modeLabel} — Setup (${side.toUpperCase()})`;
+      if (subEl) subEl.textContent = "Pick your Battle Name, Color Scheme, and Class before locking in.";
+      body.appendChild(buildOnlineSetupBox());
       const grid = document.createElement("div");
       grid.className = "class-name-grid";
       CLASS_ORDER_ONLINE.forEach((cid) => {
@@ -22218,6 +22692,7 @@
     }
     if (titleEl) titleEl.textContent = `Confirm Class — ${cls.name}`;
     if (subEl) subEl.textContent = "Review preset stats and permanent Commands before locking in.";
+    body.appendChild(buildOnlineSetupBox());
 
     const card = document.createElement("div");
     card.className = "class-confirm-card";
@@ -22292,12 +22767,39 @@
     body.appendChild(card);
   }
 
+  function applyOnlineColors() {
+    if (!isOnline()) return;
+    const p1c = PALETTE_CYCLE.includes(net.playerColors.p1) ? net.playerColors.p1 : "green";
+    const p2c = PALETTE_CYCLE.includes(net.playerColors.p2) ? net.playerColors.p2 : "red";
+    applyPlayerPalette(p1c, false, true, p2c);
+  }
+
+  function applyLocalPlayerColor(palKey) {
+    if (!isOnline() || !PALETTE_CYCLE.includes(palKey)) return;
+    const side = net.localSide || "p1";
+    net.playerColors[side] = palKey;
+    applyOnlineColors();
+    if (isHost()) {
+      net.lastSentSig = "";
+      broadcastNetState(true);
+    } else if (isGuest() && net.conn && net.conn.open) {
+      try { net.conn.send({ type: "SET_COLOR", color: palKey }); } catch (_) {}
+    }
+  }
+
   function announceClassesLockedIfReady() {
     if (!isHost() || !areOnlineClassesReady()) return;
     const p1 = state.units.p1;
     const p2 = state.units.p2;
     const c1 = getUnitClass(p1).name;
     const c2 = getUnitClass(p2).name;
+    if (isCoopGauntletMode()) {
+      const msg = `Co-Op Gauntlet ready! ${p1.name} (${c1}) & ${p2.name} (${c2}) — launching Wave 1!`;
+      pushLog(`[Co-Op] ${msg}`);
+      pushSystemChat(msg);
+      startCoopGauntletRun(net.playerClasses.p1 || "memory", net.playerClasses.p2 || "memory");
+      return;
+    }
     const msg = `Classes locked! ${p1.name} (${c1}) vs ${p2.name} (${c2}) — Battle begins!`;
     pushLog(`[Online] ${msg}`);
     pushSystemChat(msg);
@@ -22355,6 +22857,7 @@
   function leaveOnlineMatch() {
     destroyPeer();
     net.mode = "local";
+    net.lobbyMode = "duel";
     net.localSide = null;
     net.actingAsSide = null;
     net.status = "offline";
@@ -22377,6 +22880,11 @@
     net.lastAppliedRestartSeq = 0;
     net.restartModalDismissed = false;
     net.playerNames = { p1: "Player 1", p2: "Player 2" };
+    const localP1Pal = hasUnlockedPaletteSwap() ? loadSavedP1Palette() : "green";
+    applyPlayerPalette(localP1Pal, false, false);
+    net.playerColors = { p1: P1_PAL_KEY, p2: P2_PAL_KEY };
+    closeGauntletModals();
+    state.gauntlet = null;
     state.selectedClasses = { p1: "memory", p2: "memory" };
     state.units.p1.name = "Player 1";
     state.units.p2.name = "Player 2";
@@ -22409,8 +22917,11 @@
       renderMpModal();
       return;
     }
+    const chosenLobbyMode = net.lobbyMode === "coop_gauntlet" ? "coop_gauntlet" : "duel";
     destroyPeer();
-    state.gameMode = "pvp";
+    net.lobbyMode = chosenLobbyMode;
+    state.appMode = chosenLobbyMode === "coop_gauntlet" ? "gauntlet" : "online";
+    state.gameMode = chosenLobbyMode === "coop_gauntlet" ? "pve" : "pvp";
     const code = generateRoomCode();
     net.mode = "host";
     net.localSide = "p1";
@@ -22430,6 +22941,8 @@
     net.lastAppliedRestartSeq = 0;
     net.restartModalDismissed = false;
     net.playerNames = { p1: sanitizePlayerName(net.savedMyName, "Player 1"), p2: "Player 2" };
+    net.playerColors = { p1: P1_PAL_KEY, p2: P2_PAL_KEY };
+    applyOnlineColors();
     net.lastSentSig = "";
 
     const peer = new Peer(PEER_PREFIX + code.toLowerCase(), { debug: 1 });
@@ -22476,6 +22989,14 @@
           pushSystemChat(`${clean} is ready as Player 2.`);
           syncUI();
           broadcastNetState(true);
+        } else if (data.type === "SET_COLOR") {
+          if (PALETTE_CYCLE.includes(data.color)) {
+            net.playerColors.p2 = data.color;
+            applyOnlineColors();
+            net.lastSentSig = "";
+            if (net.classPromptOpen) renderClassModal();
+            broadcastNetState(true);
+          }
         } else if (data.type === "SET_CLASS") {
           if (CLASS_ORDER_ONLINE.includes(data.classId) && !net.matchStarted) {
             net.playerClasses.p2 = data.classId;
@@ -22601,15 +23122,21 @@
     syncUI();
   }
 
-  function openMpModal(prefillCode = "") {
+  function openMpModal(prefillCode = "", preferredMode = null) {
     if (isCardModalOpen()) closeCardModal();
     if (state.statsEditorUnitId) closeStatsModal();
     if (net.chatOpen) closeChatModal();
     hideEntityTooltip();
     hideCursorTooltip();
+    if (!isOnline() && (preferredMode === "duel" || preferredMode === "coop_gauntlet")) {
+      net.lobbyMode = preferredMode;
+    }
     net.modalOpen = true;
     const titleEl = document.getElementById("mp-modal-title");
-    if (titleEl) titleEl.innerHTML = `Online Match (Peer-to-Peer)<span class="mp-version-tag">${BUILD_VERSION}</span>`;
+    if (titleEl) {
+      const mLbl = net.lobbyMode === "coop_gauntlet" ? "Co-Op Gauntlet Lobby" : "Online Match (Peer-to-Peer)";
+      titleEl.innerHTML = `${mLbl}<span class="mp-version-tag">${BUILD_VERSION}</span>`;
+    }
     renderMpModal(prefillCode);
     if (mpOverlayEl) {
       mpOverlayEl.classList.add("open");
@@ -22638,38 +23165,70 @@
     }
 
     if (!isOnline()) {
+      const isCoopPick = net.lobbyMode === "coop_gauntlet";
       const hostCard = document.createElement("div");
       hostCard.className = "mp-card";
       hostCard.innerHTML = `
-        <div class="mp-card-title">Host Online Match (Player 1)</div>
-        <div class="mp-card-desc">Creates a Room Code &amp; invite link for your friend. You keep Admin Console access and can pass the first turn to P2 until the first move is made.</div>
+        <div class="mp-card-title">${isCoopPick ? "Host Co-Op Gauntlet Room (Player 1)" : "Host Online Duel (Player 1)"}</div>
+        <div class="mp-card-desc">${isCoopPick
+          ? "Team up online with a friend to survive endless Phantasm waves together! Both players choose their Name, Color, and Class before Wave 1 begins."
+          : "Creates a Room Code &amp; invite link for your friend. Both players choose their Name, Color, and Class before the duel begins."
+        }</div>
       `;
-      const sizeLabel = document.createElement("div");
-      sizeLabel.className = "mp-card-desc";
-      sizeLabel.style.marginBottom = "4px";
-      sizeLabel.textContent = "Battlefield Size:";
-      hostCard.appendChild(sizeLabel);
-      const sizeRow = document.createElement("div");
-      sizeRow.className = "mp-row";
-      sizeRow.style.marginBottom = "8px";
-      VALID_GRID_SIZES.forEach((sz) => {
-        const sBtn = document.createElement("button");
-        sBtn.type = "button";
-        sBtn.className = "mp-btn" + (net.hostSelectedSize === sz ? " primary" : "");
-        sBtn.style.flex = "1";
-        sBtn.dataset.mpSize = String(sz);
-        sBtn.textContent = `${sz}×${sz}`;
-        sBtn.addEventListener("click", () => {
-          net.hostSelectedSize = sz;
+      const modeRow = document.createElement("div");
+      modeRow.className = "mp-row";
+      modeRow.style.marginBottom = "8px";
+      [
+        { id: "duel", label: "⚔ Online Duel (1v1)" },
+        { id: "coop_gauntlet", label: "🤝 Co-Op Gauntlet (2P)" }
+      ].forEach((m) => {
+        const mBtn = document.createElement("button");
+        mBtn.type = "button";
+        mBtn.className = "mp-btn" + (net.lobbyMode === m.id ? " primary" : "");
+        mBtn.style.flex = "1";
+        mBtn.dataset.lobbyMode = m.id;
+        mBtn.textContent = m.label;
+        mBtn.addEventListener("click", () => {
+          net.lobbyMode = m.id;
+          const titleEl = document.getElementById("mp-modal-title");
+          if (titleEl) {
+            const mLbl = m.id === "coop_gauntlet" ? "Co-Op Gauntlet Lobby" : "Online Match (Peer-to-Peer)";
+            titleEl.innerHTML = `${mLbl}<span class="mp-version-tag">${BUILD_VERSION}</span>`;
+          }
           renderMpModal(prefillCode);
         });
-        sizeRow.appendChild(sBtn);
+        modeRow.appendChild(mBtn);
       });
-      hostCard.appendChild(sizeRow);
+      hostCard.appendChild(modeRow);
+
+      if (!isCoopPick) {
+        const sizeLabel = document.createElement("div");
+        sizeLabel.className = "mp-card-desc";
+        sizeLabel.style.marginBottom = "4px";
+        sizeLabel.textContent = "Battlefield Size:";
+        hostCard.appendChild(sizeLabel);
+        const sizeRow = document.createElement("div");
+        sizeRow.className = "mp-row";
+        sizeRow.style.marginBottom = "8px";
+        VALID_GRID_SIZES.forEach((sz) => {
+          const sBtn = document.createElement("button");
+          sBtn.type = "button";
+          sBtn.className = "mp-btn" + (net.hostSelectedSize === sz ? " primary" : "");
+          sBtn.style.flex = "1";
+          sBtn.dataset.mpSize = String(sz);
+          sBtn.textContent = `${sz}×${sz}`;
+          sBtn.addEventListener("click", () => {
+            net.hostSelectedSize = sz;
+            renderMpModal(prefillCode);
+          });
+          sizeRow.appendChild(sBtn);
+        });
+        hostCard.appendChild(sizeRow);
+      }
       const hostBtn = document.createElement("button");
       hostBtn.type = "button";
       hostBtn.className = "mp-btn primary";
-      hostBtn.textContent = "Host New Room (Player 1)";
+      hostBtn.textContent = isCoopPick ? "Host Co-Op Gauntlet Room (Player 1)" : "Host New Room (Player 1)";
       hostBtn.addEventListener("click", hostOnlineMatch);
       hostCard.appendChild(hostBtn);
       body.appendChild(hostCard);
@@ -23516,6 +24075,7 @@
     state.battlefieldName = "The Battlefield";
     state.baseGrid = saved.grid.map((r) => [...r]);
     state.baseObjects = Array.isArray(saved.baseObjects) ? saved.baseObjects.map((o) => ({ ...o })) : [];
+    state.basePhantasms = makeDefaultPhantasms(GRID_SIZE);
     state.spawns = { p1: { ...saved.spawns.p1 }, p2: { ...saved.spawns.p2 } };
     // Sandbox defaults both fighters to TESTER class (full card pool + customizable stats)
     state.selectedClasses.p1 = "tester";
@@ -23549,6 +24109,7 @@
     state.battlefieldName = "Online Arena";
     state.baseGrid = saved.grid.map((r) => [...r]);
     state.baseObjects = Array.isArray(saved.baseObjects) ? saved.baseObjects.map((o) => ({ ...o })) : [];
+    state.basePhantasms = makeDefaultPhantasms(GRID_SIZE);
     state.spawns = { p1: { ...saved.spawns.p1 }, p2: { ...saved.spawns.p2 } };
     state.selectedClasses.p1 = "memory";
     state.selectedClasses.p2 = "memory";
@@ -24653,6 +25214,59 @@
     return { record: next, isNewRecord };
   }
 
+  function loadCoopGauntletRecord() {
+    try {
+      const raw = localStorage.getItem(GAUNTLET_COOP_RECORD_KEY);
+      if (raw) {
+        const r = JSON.parse(raw);
+        if (r && typeof r === "object") {
+          return {
+            bestCleared: Number(r.bestCleared) || 0,
+            bestReached: Number(r.bestReached) || 0,
+            bestTimeMs: Number(r.bestTimeMs) || 0,
+            bestClearedTimeMs: Number(r.bestClearedTimeMs) || 0,
+            p1ClassId: r.p1ClassId || "memory",
+            p2ClassId: r.p2ClassId || "memory",
+            runs: Number(r.runs) || 0
+          };
+        }
+      }
+    } catch (_) {}
+    return { bestCleared: 0, bestReached: 0, bestTimeMs: 0, bestClearedTimeMs: 0, p1ClassId: "memory", p2ClassId: "memory", runs: 0 };
+  }
+
+  function recordCoopGauntletProgress(p1ClassId, p2ClassId, wavesCleared, waveReached, elapsedMs, isRunEnd = false) {
+    const prev = loadCoopGauntletRecord();
+    const next = { ...prev };
+    if (isRunEnd) next.runs = prev.runs + 1;
+    let isNewRecord = false;
+    if (wavesCleared > prev.bestCleared) {
+      next.bestCleared = wavesCleared;
+      next.bestClearedTimeMs = elapsedMs;
+      next.p1ClassId = p1ClassId;
+      next.p2ClassId = p2ClassId;
+      isNewRecord = true;
+    } else if (wavesCleared > 0 && wavesCleared === prev.bestCleared && (prev.bestClearedTimeMs === 0 || elapsedMs < prev.bestClearedTimeMs)) {
+      next.bestClearedTimeMs = elapsedMs;
+      next.p1ClassId = p1ClassId;
+      next.p2ClassId = p2ClassId;
+      isNewRecord = true;
+    }
+    if (waveReached > prev.bestReached) {
+      next.bestReached = waveReached;
+      next.bestTimeMs = elapsedMs;
+      if (wavesCleared === 0) {
+        next.p1ClassId = p1ClassId;
+        next.p2ClassId = p2ClassId;
+        isNewRecord = true;
+      }
+    } else if (waveReached === prev.bestReached && elapsedMs > prev.bestTimeMs && wavesCleared === 0) {
+      next.bestTimeMs = elapsedMs;
+    }
+    try { localStorage.setItem(GAUNTLET_COOP_RECORD_KEY, JSON.stringify(next)); } catch (_) {}
+    return { record: next, isNewRecord };
+  }
+
   function formatGauntletTime(ms) {
     const totalSec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
     const mins = Math.floor(totalSec / 60);
@@ -24706,17 +25320,35 @@
     const timerEl = document.getElementById("gauntlet-timer-pill");
     const bestEl = document.getElementById("gauntlet-best-pill");
     const p1 = state.units.p1;
+    const p2 = state.units.p2;
     const living = getLivingPhantasms().length;
-    const rec = getGauntletRecordForClass(g.classId);
-    if (waveEl) waveEl.textContent = `WAVE ${g.wave}`;
+    if (waveEl) waveEl.textContent = isCoopGauntletMode() ? `CO-OP WAVE ${g.wave}` : `WAVE ${g.wave}`;
     if (themeEl) themeEl.textContent = `${g.themeName} · ${g.gridSize}×${g.gridSize}`;
     if (foesEl) foesEl.textContent = `Phantasms: ${living}/${g.waveStartPhantasms}`;
-    if (hpEl && p1) hpEl.textContent = `HP: ${p1.hp}/${p1.maxHp}`;
+    if (hpEl && p1) {
+      if (isCoopGauntletMode() && p2) {
+        const s1 = p1.hp > 0 ? `${p1.hp}/${p1.maxHp}` : "KO";
+        const s2 = p2.hp > 0 ? `${p2.hp}/${p2.maxHp}` : "KO";
+        hpEl.textContent = `P1: ${s1} · P2: ${s2}`;
+      } else {
+        hpEl.textContent = `HP: ${p1.hp}/${p1.maxHp}`;
+      }
+    }
     if (timerEl) timerEl.textContent = `⏱ ${formatGauntletTime(g.elapsedMs)}`;
     if (bestEl) {
-      bestEl.textContent = rec.bestCleared > 0
-        ? `Best: W${rec.bestCleared} · ${formatGauntletTime(rec.bestClearedTimeMs)}`
-        : "Best: —";
+      if (isCoopGauntletMode()) {
+        const crec = loadCoopGauntletRecord();
+        const c1 = (PLAYER_CLASSES[crec.p1ClassId] && PLAYER_CLASSES[crec.p1ClassId].name) || "MEMORY";
+        const c2 = (PLAYER_CLASSES[crec.p2ClassId] && PLAYER_CLASSES[crec.p2ClassId].name) || "MEMORY";
+        bestEl.textContent = crec.bestCleared > 0
+          ? `Co-Op Best: W${crec.bestCleared} · ${formatGauntletTime(crec.bestClearedTimeMs)} (${c1}+${c2})`
+          : "Co-Op Best: —";
+      } else {
+        const rec = getGauntletRecordForClass(g.classId);
+        bestEl.textContent = rec.bestCleared > 0
+          ? `Best: W${rec.bestCleared} · ${formatGauntletTime(rec.bestClearedTimeMs)}`
+          : "Best: —";
+      }
     }
   }
 
@@ -24751,19 +25383,19 @@
       return ["black_racer", pickOne(["night_watcher", "stinger_swarm"]), pickOne(["lesser_husk", "stinger_swarm"])];
     }
     if (wave === 4) {
-      const roster = ["rogue_guardian", pickOne(["night_watcher", "stinger_swarm"]), pickOne(["lesser_husk", "black_racer"])];
+      const roster = ["rogue_builder", pickOne(["night_watcher", "stinger_swarm"]), pickOne(["lesser_husk", "black_racer"])];
       if (gridSize >= 7) roster.push(pickOne(["night_watcher", "stinger_swarm"]));
       return roster;
     }
     if (wave === 5) {
-      return ["rogue_guardian", "black_racer", pickOne(["stinger_swarm", "lesser_husk"]), pickOne(["night_watcher", "stinger_swarm"])];
+      return ["rogue_builder", "black_racer", pickOne(["stinger_swarm", "lesser_husk"]), pickOne(["night_watcher", "stinger_swarm"])];
     }
     const maxCap = gridSize === 5 ? 5 : gridSize === 7 ? 6 : 7;
     const count = Math.min(maxCap, 3 + Math.floor(wave / 2));
-    const guardians = Math.min(3, 1 + Math.floor((wave - 4) / 3));
+    const builders = Math.min(3, 1 + Math.floor((wave - 4) / 3));
     const racers = Math.min(2, 1 + Math.floor((wave - 5) / 4));
     const roster = [];
-    for (let i = 0; i < guardians && roster.length < count; i++) roster.push("rogue_guardian");
+    for (let i = 0; i < builders && roster.length < count; i++) roster.push("rogue_builder");
     for (let i = 0; i < racers && roster.length < count; i++) roster.push("black_racer");
     const fillerPool = ["stinger_swarm", "night_watcher", "lesser_husk", "black_racer"];
     while (roster.length < count) roster.push(pickOne(fillerPool));
@@ -25354,8 +25986,25 @@
       `;
     }).join("");
 
+    const coopRec = loadCoopGauntletRecord();
+    const coopC1 = (PLAYER_CLASSES[coopRec.p1ClassId] && PLAYER_CLASSES[coopRec.p1ClassId].name) || "MEMORY";
+    const coopC2 = (PLAYER_CLASSES[coopRec.p2ClassId] && PLAYER_CLASSES[coopRec.p2ClassId].name) || "MEMORY";
+    const coopRecText = coopRec.bestCleared > 0
+      ? `★ Co-Op Best: ${coopRec.bestCleared} Wave${coopRec.bestCleared === 1 ? "" : "s"} Cleared (${formatGauntletTime(coopRec.bestClearedTimeMs)}) · ${coopC1} + ${coopC2}`
+      : coopRec.bestReached > 0
+        ? `Co-Op Best Reached: Wave ${coopRec.bestReached} (${formatGauntletTime(coopRec.bestTimeMs)}) · ${coopC1} + ${coopC2}`
+        : "No Co-Op Gauntlet record yet";
+
     gauntletSelectBodyEl.innerHTML = `
       <div class="gauntlet-class-grid">${cardsHtml}</div>
+      <div class="gauntlet-coop-box">
+        <div class="gauntlet-coop-info">
+          <div class="gauntlet-coop-title">🤝 Co-Op Gauntlet (2-Player Online)</div>
+          <div class="gauntlet-coop-desc">Team up with a friend online! Zero friendly fire, shared Phantasm waves, custom color schemes, and KO'd allies revive at +100 HP on the next wave.</div>
+          <div class="gauntlet-coop-rec${coopRec.bestCleared === 0 && coopRec.bestReached === 0 ? " empty" : ""}">${coopRecText}</div>
+        </div>
+        <button type="button" id="btn-gauntlet-coop-lobby" class="gauntlet-coop-btn">🤝 Co-Op Gauntlet Lobby</button>
+      </div>
       <div class="mc-actions">
         <button type="button" id="btn-gauntlet-back-hub" class="mc-btn">← Back to Main Menu</button>
       </div>
@@ -25364,6 +26013,13 @@
     gauntletSelectBodyEl.querySelectorAll("[data-gauntlet-class]").forEach((btn) => {
       btn.addEventListener("click", () => startGauntletRun(btn.dataset.gauntletClass));
     });
+    const coopLobbyBtn = document.getElementById("btn-gauntlet-coop-lobby");
+    if (coopLobbyBtn) {
+      coopLobbyBtn.addEventListener("click", () => {
+        closeGauntletModals();
+        openMpModal("", "coop_gauntlet");
+      });
+    }
     const backBtn = document.getElementById("btn-gauntlet-back-hub");
     if (backBtn) backBtn.addEventListener("click", () => enterMainMenu());
 
@@ -25461,7 +26117,9 @@
     const cls = PLAYER_CLASSES[validClass];
     const startHp = 500 + cls.stats.tgh * 100;
     state.gauntlet = {
+      isCoop: false,
       classId: validClass,
+      p2ClassId: "memory",
       wave: 0,
       wavesCleared: 0,
       themeName: "",
@@ -25472,9 +26130,113 @@
       timerRunning: false,
       lastTickMs: 0,
       modalKind: null,
-      carriedHp: startHp
+      carriedHp: startHp,
+      carriedHpP2: startHp
     };
     launchGauntletWave(1, startHp);
+  }
+
+  function launchCoopGauntletWave(waveNum, carriedHpP1, carriedHpP2) {
+    if (!state.gauntlet || !isHost()) return;
+    closeGauntletModals();
+    const g = state.gauntlet;
+    const gen = generateGauntletWave(waveNum);
+
+    // Find an open safe tile adjacent to P1 for P2 (clearing any hazard/structure on P2's spawn!)
+    let p2Spawn = null;
+    for (let dr = -1; dr <= 1 && !p2Spawn; dr++) {
+      for (let dc = -1; dc <= 1 && !p2Spawn; dc++) {
+        if (dr === 0 && dc === 0) continue;
+        const nr = gen.p1Spawn.row + dr, nc = gen.p1Spawn.col + dc;
+        if (nr < 0 || nr >= gen.size || nc < 0 || nc >= gen.size) continue;
+        const hasPh = gen.phantasms.some((ph) => ph.row === nr && ph.col === nc);
+        if (hasPh) continue;
+        p2Spawn = { row: nr, col: nc };
+      }
+    }
+    if (!p2Spawn) p2Spawn = { row: Math.max(0, gen.p1Spawn.row - 1), col: gen.p1Spawn.col };
+    // Scrub P2's exact spawn tile of hazards & structures so P2 spawns safely beside P1!
+    const p2t = gen.grid[p2Spawn.row][p2Spawn.col];
+    if (p2t === "lava" || p2t === "void" || p2t === "coal" || p2t === "cracked" || p2t === "thin_ice" || (p2t === "ocean" && gen.mainFloor !== "ocean") || (p2t === "cloud" && gen.mainFloor !== "cloud")) {
+      gen.grid[p2Spawn.row][p2Spawn.col] = gen.mainFloor;
+    }
+    gen.objects = gen.objects.filter((o) => !(o.row === p2Spawn.row && o.col === p2Spawn.col));
+
+    g.isCoop = true;
+    g.wave = waveNum;
+    g.themeName = gen.themeName;
+    g.gridSize = gen.size;
+    g.waveStartPhantasms = gen.phantasms.length;
+    g.modalKind = null;
+    g.timerRunning = true;
+    g.lastTickMs = performance.now();
+    lastGauntletTimerSec = -1;
+
+    state.appMode = "gauntlet";
+    state.gameMode = "pve";
+    GRID_SIZE = gen.size;
+    lastProj3D = null;
+    getBoardFrameSprite(GRID_SIZE);
+
+    state.battlefieldName = `Co-Op Gauntlet Wave ${waveNum} — ${gen.themeName}`;
+    state.baseGrid = gen.grid.map((r) => [...r]);
+    state.baseObjects = gen.objects.map((o) => ({ ...o }));
+    state.basePhantasms = gen.phantasms.map((p) => ({ ...p }));
+    state.spawns = {
+      p1: { ...gen.p1Spawn },
+      p2: { ...p2Spawn }
+    };
+    state.selectedClasses.p1 = g.classId;
+    state.selectedClasses.p2 = g.p2ClassId || "memory";
+
+    resizeBattlefieldCanvas();
+    resetBattlefield();
+
+    // Restore persistent HP for both players (KO'd players were revived to +100 HP!)
+    const p1 = state.units.p1;
+    const p2 = state.units.p2;
+    if (Number.isFinite(carriedHpP1)) p1.hp = Math.max(1, Math.min(p1.maxHp, carriedHpP1));
+    if (Number.isFinite(carriedHpP2)) p2.hp = Math.max(1, Math.min(p2.maxHp, carriedHpP2));
+    g.carriedHp = p1.hp;
+    g.carriedHpP2 = p2.hp;
+    net.matchStarted = true;
+    applyOnlineColors();
+
+    centerCameraOnTile(p1.row, p1.col, true);
+    state.log = [
+      `[Co-Op Gauntlet · Wave ${waveNum}] ${gen.themeName} (${gen.size}×${gen.size}) — ${gen.phantasms.length} Phantasms detected! ${p1.name}: ${p1.hp}/${p1.maxHp} HP · ${p2.name}: ${p2.hp}/${p2.maxHp} HP.`
+    ];
+    renderLog();
+    refreshReachable();
+    syncUI();
+    net.lastSentSig = "";
+    broadcastNetState(true);
+  }
+
+  function startCoopGauntletRun(p1ClassId, p2ClassId) {
+    if (!isHost()) return;
+    const c1 = GAUNTLET_CLASSES.includes(p1ClassId) ? p1ClassId : "memory";
+    const c2 = GAUNTLET_CLASSES.includes(p2ClassId) ? p2ClassId : "memory";
+    const hp1 = 500 + PLAYER_CLASSES[c1].stats.tgh * 100;
+    const hp2 = 500 + PLAYER_CLASSES[c2].stats.tgh * 100;
+    state.gauntlet = {
+      isCoop: true,
+      classId: c1,
+      p2ClassId: c2,
+      wave: 0,
+      wavesCleared: 0,
+      themeName: "",
+      gridSize: 5,
+      waveStartPhantasms: 0,
+      totalKills: 0,
+      elapsedMs: 0,
+      timerRunning: false,
+      lastTickMs: 0,
+      modalKind: null,
+      carriedHp: hp1,
+      carriedHpP2: hp2
+    };
+    launchCoopGauntletWave(1, hp1, hp2);
   }
 
   function handleGauntletWaveOutcome(winnerId) {
@@ -25485,8 +26247,113 @@
     g.timerRunning = false;
 
     const p1 = state.units.p1;
+    const p2 = state.units.p2;
     const cls = PLAYER_CLASSES[g.classId] || PLAYER_CLASSES.memory;
+    const cls2 = PLAYER_CLASSES[g.p2ClassId || (p2 && p2.classId) || "memory"] || PLAYER_CLASSES.memory;
     const timeStr = formatGauntletTime(g.elapsedMs);
+
+    // Co-Op Gauntlet Wave Cleared / Run Ended flow (tracks single Co-Op record with both classes + +100 HP heal/revive!)
+    if (isCoopGauntletMode()) {
+      const p1ClsId = g.classId || (p1 && p1.classId) || "memory";
+      const p2ClsId = g.p2ClassId || (p2 && p2.classId) || "memory";
+      if (winnerId === "p1") {
+        g.modalKind = "cleared";
+        g.wavesCleared = g.wave;
+        if (!isGuest()) g.totalKills += g.waveStartPhantasms;
+        const prev1 = p1 ? p1.hp : 0, max1 = p1 ? p1.maxHp : (500 + cls.stats.tgh * 100);
+        const prev2 = p2 ? p2.hp : 0, max2 = p2 ? p2.maxHp : (500 + cls2.stats.tgh * 100);
+        const healed1 = Math.min(max1, prev1 + GAUNTLET_WAVE_HEAL);
+        const healed2 = Math.min(max2, prev2 + GAUNTLET_WAVE_HEAL);
+        g.carriedHp = healed1;
+        g.carriedHpP2 = healed2;
+        const { record, isNewRecord } = recordCoopGauntletProgress(p1ClsId, p2ClsId, g.wavesCleared, g.wave, g.elapsedMs, false);
+        const recC1 = (PLAYER_CLASSES[record.p1ClassId] && PLAYER_CLASSES[record.p1ClassId].name) || "MEMORY";
+        const recC2 = (PLAYER_CLASSES[record.p2ClassId] && PLAYER_CLASSES[record.p2ClassId].name) || "MEMORY";
+        if (gauntletWaveModalEl) gauntletWaveModalEl.className = "deck-modal gauntlet-wave-modal cleared";
+        if (gauntletWaveTitleEl) gauntletWaveTitleEl.textContent = `Co-Op Wave ${g.wave} Cleared!`;
+        if (gauntletWaveSubEl) gauntletWaveSubEl.textContent = `${cls.name} + ${cls2.name} · ${g.themeName} (${g.gridSize}×${g.gridSize})`;
+        gauntletWaveBodyEl.innerHTML = `
+          ${isNewRecord ? `<div class="gw-record-banner">★ NEW CO-OP RECORD — ${g.wavesCleared} Wave${g.wavesCleared === 1 ? "" : "s"} Cleared (${timeStr})!</div>` : ""}
+          <div class="gw-stats-grid">
+            <div class="gw-stat-box">
+              <div class="gw-stat-lbl">${p1.name} (${cls.name})</div>
+              <div class="gw-stat-val heal">${prev1 === 0 ? `KO → ${healed1}/${max1} (REVIVED!)` : `${prev1} → ${healed1}/${max1}`}</div>
+            </div>
+            <div class="gw-stat-box">
+              <div class="gw-stat-lbl">${p2.name} (${cls2.name})</div>
+              <div class="gw-stat-val heal">${prev2 === 0 ? `KO → ${healed2}/${max2} (REVIVED!)` : `${prev2} → ${healed2}/${max2}`}</div>
+            </div>
+            <div class="gw-stat-box">
+              <div class="gw-stat-lbl">Run Time</div>
+              <div class="gw-stat-val">${timeStr}</div>
+            </div>
+            <div class="gw-stat-box">
+              <div class="gw-stat-lbl">Co-Op Record (${recC1} + ${recC2})</div>
+              <div class="gw-stat-val warn">W${record.bestCleared} · ${formatGauntletTime(record.bestClearedTimeMs)}</div>
+            </div>
+          </div>
+          <div class="gw-note">All Decks, Hands, Discards, Commands &amp; MP reset between waves. Surviving players heal +100 HP and KO'd allies revive at 100 HP!</div>
+          <div class="mc-actions">
+            <button type="button" id="btn-gw-menu" class="mc-btn">← Leave &amp; Main Menu</button>
+            ${isHost()
+              ? `<button type="button" id="btn-gw-next" class="mc-btn primary">▶ Begin Wave ${g.wave + 1}</button>`
+              : `<button type="button" class="mc-btn" disabled>Waiting for Host to start Wave ${g.wave + 1}…</button>`}
+          </div>
+        `;
+        const nextBtn = document.getElementById("btn-gw-next");
+        const menuBtn = document.getElementById("btn-gw-menu");
+        if (nextBtn) nextBtn.addEventListener("click", () => launchCoopGauntletWave(g.wave + 1, healed1, healed2));
+        if (menuBtn) menuBtn.addEventListener("click", () => enterMainMenu());
+      } else {
+        g.modalKind = "defeat";
+        if (!isGuest()) {
+          const waveKills = Math.max(0, g.waveStartPhantasms - getLivingPhantasms().length);
+          g.totalKills += waveKills;
+        }
+        const { record, isNewRecord } = recordCoopGauntletProgress(p1ClsId, p2ClsId, g.wavesCleared, g.wave, g.elapsedMs, true);
+        const recC1 = (PLAYER_CLASSES[record.p1ClassId] && PLAYER_CLASSES[record.p1ClassId].name) || "MEMORY";
+        const recC2 = (PLAYER_CLASSES[record.p2ClassId] && PLAYER_CLASSES[record.p2ClassId].name) || "MEMORY";
+        if (gauntletWaveModalEl) gauntletWaveModalEl.className = "deck-modal gauntlet-wave-modal defeat";
+        if (gauntletWaveTitleEl) gauntletWaveTitleEl.textContent = `Co-Op Gauntlet Ended — Wave ${g.wave}`;
+        if (gauntletWaveSubEl) gauntletWaveSubEl.textContent = `${cls.name} + ${cls2.name} fell in ${g.themeName} (${g.gridSize}×${g.gridSize})`;
+        gauntletWaveBodyEl.innerHTML = `
+          ${isNewRecord ? `<div class="gw-record-banner">★ NEW CO-OP GAUNTLET RECORD!</div>` : ""}
+          <div class="gw-stats-grid">
+            <div class="gw-stat-box">
+              <div class="gw-stat-lbl">Waves Cleared</div>
+              <div class="gw-stat-val">${g.wavesCleared} (Fell on W${g.wave})</div>
+            </div>
+            <div class="gw-stat-box">
+              <div class="gw-stat-lbl">Survival Time</div>
+              <div class="gw-stat-val">${timeStr}</div>
+            </div>
+            <div class="gw-stat-box">
+              <div class="gw-stat-lbl">Team Classes</div>
+              <div class="gw-stat-val">${cls.name} + ${cls2.name}</div>
+            </div>
+            <div class="gw-stat-box">
+              <div class="gw-stat-lbl">Co-Op Record (${recC1} + ${recC2})</div>
+              <div class="gw-stat-val warn">${record.bestCleared > 0 ? `W${record.bestCleared} · ${formatGauntletTime(record.bestClearedTimeMs)}` : `Reached W${record.bestReached} · ${formatGauntletTime(record.bestTimeMs)}`}</div>
+            </div>
+          </div>
+          <div class="mc-actions">
+            <button type="button" id="btn-gw-menu" class="mc-btn">← Main Menu</button>
+            ${isHost()
+              ? `<button type="button" id="btn-gw-retry" class="mc-btn primary">↻ Retry Co-Op (${cls.name} + ${cls2.name})</button>`
+              : `<button type="button" class="mc-btn" disabled>Waiting for Host…</button>`}
+          </div>
+        `;
+        const retryBtn = document.getElementById("btn-gw-retry");
+        const menuBtn = document.getElementById("btn-gw-menu");
+        if (retryBtn) retryBtn.addEventListener("click", () => startCoopGauntletRun(p1ClsId, p2ClsId));
+        if (menuBtn) menuBtn.addEventListener("click", () => enterMainMenu());
+      }
+      gauntletWaveOverlayEl.classList.add("open");
+      gauntletWaveOverlayEl.setAttribute("aria-hidden", "false");
+      syncGauntletHud();
+      if (isHost()) broadcastNetState(true);
+      return;
+    }
 
     if (winnerId === "p1") {
       g.modalKind = "cleared";

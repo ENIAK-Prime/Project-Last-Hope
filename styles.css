@@ -71,6 +71,40 @@
   --screen-glow: rgba(168, 85, 247, 0.22);
 }
 
+.game-screen.theme-yellow {
+  --screen-bg: #0e0a01;
+  --hud-bg: rgba(24, 18, 3, 0.88);
+  --hud-card: rgba(38, 28, 6, 0.84);
+  --hud-active-bg: rgba(66, 48, 10, 0.85);
+  --hud-border: rgba(250, 204, 21, 0.32);
+  --hud-border-bright: rgba(253, 224, 71, 0.72);
+  --accent: #facc15;
+  --accent-soft: #fef08a;
+  --accent-dark: #211702;
+  --accent-btn-top: #eab308;
+  --accent-btn-bot: #a16207;
+  --text-main: #fefce8;
+  --text-muted: #cbb974;
+  --screen-glow: rgba(234, 179, 8, 0.20);
+}
+
+.game-screen.theme-fuchsia {
+  --screen-bg: #10020b;
+  --hud-bg: rgba(26, 4, 19, 0.88);
+  --hud-card: rgba(42, 8, 30, 0.84);
+  --hud-active-bg: rgba(74, 14, 52, 0.85);
+  --hud-border: rgba(244, 63, 181, 0.34);
+  --hud-border-bright: rgba(249, 130, 210, 0.72);
+  --accent: #f43fb5;
+  --accent-soft: #fbcfe8;
+  --accent-dark: #240418;
+  --accent-btn-top: #ec4899;
+  --accent-btn-bot: #9d174d;
+  --text-main: #fdf2f8;
+  --text-muted: #d18eb8;
+  --screen-glow: rgba(236, 72, 153, 0.22);
+}
+
 * {
   box-sizing: border-box;
   margin: 0;
@@ -5675,4 +5709,130 @@ body {
 .hub-tip-text {
   vertical-align: middle;
   color: var(--accent-soft);
+}
+
+/* Online Color & Name Picker inside Class Selection Modal */
+.online-setup-box {
+  background: rgba(10, 18, 32, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 10px;
+  padding: 11px 13px;
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.online-setup-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.online-setup-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #94a3b8;
+  min-width: 92px;
+}
+.online-color-swatches {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.color-swatch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  background: rgba(15, 23, 42, 0.85);
+  color: #e2e8f0;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.color-swatch-btn:hover {
+  transform: translateY(-1px);
+  border-color: rgba(255, 255, 255, 0.6);
+}
+.color-swatch-btn.selected {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.22), 0 0 12px var(--swatch-hex, #38bdf8);
+  background: rgba(30, 41, 59, 0.96);
+  color: #ffffff;
+}
+.color-swatch-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--swatch-hex, #38bdf8);
+  box-shadow: 0 0 6px var(--swatch-hex, #38bdf8);
+  flex-shrink: 0;
+}
+.online-same-color-note {
+  font-size: 0.72rem;
+  color: #fde047;
+  padding-left: 2px;
+}
+
+/* Co-Op Gauntlet Banner / Action Card inside Gauntlet Class Select */
+.gauntlet-coop-box {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  background: linear-gradient(135deg, rgba(14, 42, 74, 0.78), rgba(20, 24, 52, 0.84));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.gauntlet-coop-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 220px;
+}
+.gauntlet-coop-title {
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: #e0f2fe;
+  letter-spacing: 0.02em;
+}
+.gauntlet-coop-desc {
+  font-size: 0.76rem;
+  color: #bae6fd;
+  line-height: 1.35;
+}
+.gauntlet-coop-rec {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #fde047;
+  margin-top: 2px;
+}
+.gauntlet-coop-rec.empty {
+  color: #94a3b8;
+  font-weight: 500;
+}
+.gauntlet-coop-btn {
+  padding: 9px 15px;
+  border-radius: 8px;
+  border: 1px solid rgba(125, 211, 252, 0.75);
+  background: linear-gradient(180deg, #0284c7, #0369a1);
+  color: #f0f9ff;
+  font-size: 0.82rem;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(2, 132, 199, 0.35);
+}
+.gauntlet-coop-btn:hover {
+  filter: brightness(1.12);
 }
