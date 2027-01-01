@@ -1878,12 +1878,12 @@
   };
 
   // ---------------------------------------------------------------------------
-  // Online Multiplayer State (PeerJS / WebRTC — Host-Authoritative)
+  // Online Multiplayer State (Cloudflare WebSocket Room Relay — Host-Authoritative)
   // Camera & display settings (viewMode, projMode, showCoords, animate) stay
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
-  const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v148";
+  const RELAY_WS_BASE = "wss://plh-relay.project-last-hope.workers.dev";
+  const BUILD_VERSION = "v149";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
   const TUTORIAL_VISITED_KEY = "plh_tutorial_visited_v1";
   const SANDBOX_TOUR_SEEN_KEY = "plh_sandbox_tour_seen_v1";
@@ -1936,7 +1936,7 @@
       tile: "dark",
       title: "Online Duel",
       shortLabel: "ONLINE DUEL",
-      subtitle: "Peer-to-Peer 1v1 Match vs. a Friend",
+      subtitle: "Online 1v1 Match vs. a Friend",
       question: "Start an Online Duel?",
       desc: "Host a room or join a friend's room code for a live 1v1 tactical duel with pre-battle Class selection, selectable battlefield sizes, live chat, and mutual rematch/restart.",
       detail: "Opens the Online Match lobby immediately. You can return to the Main Menu anytime.",
@@ -2199,8 +2199,9 @@
     actingAsSide: null,  // temporary "p2" while Host executes a validated Guest action
     status: "offline",   // "offline" | "connecting" | "waiting" | "connected" | "error"
     roomCode: "",
-    peer: null,
+    ws: null,
     conn: null,
+    pingTimer: null,
     errorMsg: "",
     matchStarted: false,
     firstTurnSide: "p1",
@@ -23530,7 +23531,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Online Multiplayer Engine (PeerJS / WebRTC — Host-Authoritative Sync)
+  // Online Multiplayer Engine (Cloudflare WebSocket Relay — Host-Authoritative Sync)
   // ---------------------------------------------------------------------------
   function generateRoomCode() {
     const digits = String(1000 + Math.floor(Math.random() * 9000));
@@ -24301,6 +24302,43 @@
     }
   }
 
+  function buildRelayWsUrl(roomCode, role) {
+    return `${RELAY_WS_BASE}/room/${encodeURIComponent(String(roomCode || "").toUpperCase())}?role=${encodeURIComponent(role)}`;
+  }
+
+  function makeWsConn(ws) {
+    return {
+      get open() {
+        return Boolean(ws && ws.readyState === WebSocket.OPEN && net.ws === ws);
+      },
+      send(obj) {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify(obj));
+        }
+      },
+      close() {
+        try { ws.close(); } catch (_) {}
+      }
+    };
+  }
+
+  function startWsKeepalive(ws) {
+    if (net.pingTimer) {
+      clearInterval(net.pingTimer);
+      net.pingTimer = null;
+    }
+    net.pingTimer = setInterval(() => {
+      if (net.ws !== ws || !ws || ws.readyState !== WebSocket.OPEN) {
+        if (net.pingTimer) {
+          clearInterval(net.pingTimer);
+          net.pingTimer = null;
+        }
+        return;
+      }
+      try { ws.send('{"type":"SYS_PING"}'); } catch (_) {}
+    }, 25000);
+  }
+
   function destroyPeer() {
     if (net.connectTimer) {
       clearTimeout(net.connectTimer);
@@ -24310,15 +24348,17 @@
       clearInterval(net.syncRetryTimer);
       net.syncRetryTimer = null;
     }
+    if (net.pingTimer) {
+      clearInterval(net.pingTimer);
+      net.pingTimer = null;
+    }
     net.hasReceivedSync = false;
     net.waitingForInitialSync = false;
-    if (net.conn) {
-      try { net.conn.close(); } catch (_) {}
-      net.conn = null;
-    }
-    if (net.peer) {
-      try { net.peer.destroy(); } catch (_) {}
-      net.peer = null;
+    const oldWs = net.ws;
+    net.ws = null;
+    net.conn = null;
+    if (oldWs) {
+      try { oldWs.close(1000, "Client left room"); } catch (_) {}
     }
   }
 
@@ -24872,8 +24912,8 @@
   }
 
   function hostOnlineMatch() {
-    if (typeof Peer === "undefined") {
-      net.errorMsg = "Online service (PeerJS) didn't load — check your internet connection or play Local Hot-Seat.";
+    if (typeof WebSocket === "undefined") {
+      net.errorMsg = "WebSockets are not supported in this browser — play Local Hot-Seat instead.";
       renderMpModal();
       return;
     }
@@ -24928,10 +24968,26 @@
     applyOnlineColors();
     net.lastSentSig = "";
 
-    const peer = new Peer(PEER_PREFIX + code.toLowerCase(), { debug: 1 });
-    net.peer = peer;
+    let ws;
+    try {
+      ws = new WebSocket(buildRelayWsUrl(code, "host"));
+    } catch (_) {
+      net.status = "error";
+      net.errorMsg = "Could not connect to the online room server. Check your internet connection and try again.";
+      syncUI();
+      return;
+    }
+    net.ws = ws;
 
-    peer.on("open", () => {
+    let roomOpened = false;
+    const onHostRoomOpen = () => {
+      if (roomOpened || net.ws !== ws) return;
+      roomOpened = true;
+      if (net.connectTimer) {
+        clearTimeout(net.connectTimer);
+        net.connectTimer = null;
+      }
+      startWsKeepalive(ws);
       net.status = "waiting";
       if (VALID_GRID_SIZES.includes(net.hostSelectedSize) && net.hostSelectedSize !== GRID_SIZE) {
         setBattlefieldSize(net.hostSelectedSize, { fromOnline: true, silent: true });
@@ -24941,72 +24997,56 @@
       pushLog(`[Online] Hosting Room ${code} (${GRID_SIZE}×${GRID_SIZE}) as ${net.playerNames.p1}. Share the Room Code or Invite Link with Player 2!`);
       openNameModal("show_mp");
       syncUI();
+    };
+
+    const onHostPeerJoined = () => {
+      if (net.ws !== ws) return;
+      if (!roomOpened) onHostRoomOpen();
+      if (net.conn && net.status === "connected") return;
+      net.conn = makeWsConn(ws);
+      net.status = "connected";
+      net.errorMsg = "";
+      net.lastSentSig = "";
+      pushLog(`[Online] Player 2 joined Room ${code}! Match ready.`);
+      pushSystemChat("Player 2 connected! Say hi!");
+      refreshReachable();
+      syncUI();
+      broadcastNetState(true);
+    };
+
+    net.connectTimer = setTimeout(() => {
+      if (isHost() && net.ws === ws && net.status === "connecting") {
+        net.status = "error";
+        net.errorMsg = "Timed out reaching the online room server. Check your internet connection and try hosting again.";
+        try { ws.close(); } catch (_) {}
+        syncUI();
+      }
+    }, 15000);
+
+    ws.addEventListener("open", () => {
+      if (net.ws !== ws) return;
+      onHostRoomOpen();
     });
 
-    peer.on("connection", (conn) => {
-      if (net.conn && net.conn.open && net.conn !== conn) {
-        try { conn.close(); } catch (_) {}
+    ws.addEventListener("message", (ev) => {
+      if (net.ws !== ws) return;
+      let data;
+      try {
+        data = typeof ev.data === "string" ? JSON.parse(ev.data) : null;
+      } catch (_) {
         return;
       }
-      net.conn = conn;
-      let opened = false;
-      const onHostConnOpen = () => {
-        if (opened || net.conn !== conn) return;
-        opened = true;
-        net.status = "connected";
-        net.errorMsg = "";
-        net.lastSentSig = "";
-        pushLog(`[Online] Player 2 joined Room ${code}! Match ready.`);
-        pushSystemChat("Player 2 connected! Say hi!");
-        refreshReachable();
-        syncUI();
-        broadcastNetState(true);
-      };
-      if (conn.open) onHostConnOpen();
-      else conn.on("open", onHostConnOpen);
-      conn.on("data", (data) => {
-        if (!data) return;
-        if (net.conn === conn && !opened) onHostConnOpen();
-        if (data.type === "REQUEST_SYNC") {
-          net.lastSentSig = "";
-          broadcastNetState(true);
-        } else if (data.type === "ACTION") handleGuestAction(data);
-        else if (data.type === "RESTART_CTRL") handleHostRestartMessage("p2", data.decision);
-        else if (data.type === "CHAT" && data.msg) receiveChatMessage(data.msg);
-        else if (data.type === "SET_NAME") {
-          const clean = sanitizePlayerName(data.name, "Player 2");
-          net.playerNames.p2 = clean;
-          state.units.p2.name = clean;
-          pushLog(`[Online] Player 2 entered the arena as ${clean}!`);
-          pushSystemChat(`${clean} is ready as Player 2.`);
-          syncUI();
-          broadcastNetState(true);
-        } else if (data.type === "SET_COLOR") {
-          if (PALETTE_CYCLE.includes(data.color)) {
-            net.playerColors.p2 = data.color;
-            applyOnlineColors();
-            net.lastSentSig = "";
-            if (net.classPromptOpen) renderClassModal();
-            broadcastNetState(true);
-          }
-        } else if (data.type === "SET_CLASS") {
-          if (CLASS_ORDER_ONLINE.includes(data.classId) && !net.matchStarted) {
-            net.playerClasses.p2 = data.classId;
-            net.classReady.p2 = true;
-            setUnitClass("p2", data.classId, { fromOnline: true, resetHp: true, silent: true });
-            net.lastSentSig = "";
-            if (areOnlineClassesReady()) {
-              announceClassesLockedIfReady();
-            } else {
-              pushLog(`[Online] ${state.units.p2.name} locked in their class!`);
-            }
-            refreshReachable();
-            syncUI();
-            broadcastNetState(true);
-          }
-        }
-      });
-      conn.on("close", () => {
+      if (!data || typeof data !== "object") return;
+      if (data.type === "SYS_PONG") return;
+      if (data.type === "SYS_ROOM_READY") {
+        onHostRoomOpen();
+        return;
+      }
+      if (data.type === "SYS_PEER_JOINED") {
+        onHostPeerJoined();
+        return;
+      }
+      if (data.type === "SYS_PEER_LEFT") {
         if (isHost()) {
           net.conn = null;
           net.status = "waiting";
@@ -25016,25 +25056,88 @@
           refreshReachable();
           syncUI();
         }
-      });
-      conn.on("error", () => {
-        net.errorMsg = "Connection hiccup with Player 2.";
+        return;
+      }
+      if (data.type === "SYS_ERROR") {
+        if (net.connectTimer) { clearTimeout(net.connectTimer); net.connectTimer = null; }
+        net.conn = null;
+        net.status = "error";
+        net.errorMsg = data.message || "Could not keep the room open. Try hosting again.";
         syncUI();
-      });
+        return;
+      }
+
+      if (!net.conn) onHostPeerJoined();
+
+      if (data.type === "REQUEST_SYNC") {
+        net.lastSentSig = "";
+        broadcastNetState(true);
+      } else if (data.type === "ACTION") handleGuestAction(data);
+      else if (data.type === "RESTART_CTRL") handleHostRestartMessage("p2", data.decision);
+      else if (data.type === "CHAT" && data.msg) receiveChatMessage(data.msg);
+      else if (data.type === "SET_NAME") {
+        const clean = sanitizePlayerName(data.name, "Player 2");
+        net.playerNames.p2 = clean;
+        state.units.p2.name = clean;
+        pushLog(`[Online] Player 2 entered the arena as ${clean}!`);
+        pushSystemChat(`${clean} is ready as Player 2.`);
+        syncUI();
+        broadcastNetState(true);
+      } else if (data.type === "SET_COLOR") {
+        if (PALETTE_CYCLE.includes(data.color)) {
+          net.playerColors.p2 = data.color;
+          applyOnlineColors();
+          net.lastSentSig = "";
+          if (net.classPromptOpen) renderClassModal();
+          broadcastNetState(true);
+        }
+      } else if (data.type === "SET_CLASS") {
+        if (CLASS_ORDER_ONLINE.includes(data.classId) && !net.matchStarted) {
+          net.playerClasses.p2 = data.classId;
+          net.classReady.p2 = true;
+          setUnitClass("p2", data.classId, { fromOnline: true, resetHp: true, silent: true });
+          net.lastSentSig = "";
+          if (areOnlineClassesReady()) {
+            announceClassesLockedIfReady();
+          } else {
+            pushLog(`[Online] ${state.units.p2.name} locked in their class!`);
+          }
+          refreshReachable();
+          syncUI();
+          broadcastNetState(true);
+        }
+      }
     });
 
-    peer.on("error", (err) => {
-      net.status = "error";
-      net.errorMsg = `Could not open room (${err && err.type ? err.type : "network error"}). Try hosting again.`;
-      syncUI();
+    ws.addEventListener("close", () => {
+      if (isHost() && net.ws === ws) {
+        if (net.connectTimer) { clearTimeout(net.connectTimer); net.connectTimer = null; }
+        if (net.pingTimer) { clearInterval(net.pingTimer); net.pingTimer = null; }
+        net.ws = null;
+        net.conn = null;
+        if (net.status !== "error") {
+          net.status = "error";
+          net.errorMsg = roomOpened
+            ? "Connection to the online room server was closed. Host a new room to continue."
+            : "Could not reach the online room server. Check your internet connection and try hosting again.";
+        }
+        syncUI();
+      }
+    });
+
+    ws.addEventListener("error", () => {
+      if (isHost() && net.ws === ws && net.status === "connecting") {
+        net.errorMsg = "Could not connect to the online room server.";
+        syncUI();
+      }
     });
 
     syncUI();
   }
 
   function joinOnlineMatch(rawCode) {
-    if (typeof Peer === "undefined") {
-      net.errorMsg = "Online service (PeerJS) didn't load — check your internet connection or play Local Hot-Seat.";
+    if (typeof WebSocket === "undefined") {
+      net.errorMsg = "WebSockets are not supported in this browser — play Local Hot-Seat instead.";
       renderMpModal();
       return;
     }
@@ -25075,96 +25178,157 @@
     exitAdminBoardModes();
     closeStatsModal();
 
-    const peer = new Peer(undefined, { debug: 1 });
-    net.peer = peer;
+    let ws;
+    try {
+      ws = new WebSocket(buildRelayWsUrl(code, "guest"));
+    } catch (_) {
+      net.status = "error";
+      net.errorMsg = `Could not connect to Room ${code}. Check your internet connection and try again.`;
+      openMpModal(code);
+      syncUI();
+      return;
+    }
+    net.ws = ws;
+
+    let opened = false;
+    const onGuestConnOpen = () => {
+      if (opened || net.ws !== ws) return;
+      opened = true;
+      if (net.connectTimer) {
+        clearTimeout(net.connectTimer);
+        net.connectTimer = null;
+      }
+      const conn = makeWsConn(ws);
+      net.conn = conn;
+      startWsKeepalive(ws);
+      net.status = "connected";
+      net.errorMsg = "";
+      pushSystemChat(`Connected to Room ${code}!`);
+      try { conn.send({ type: "REQUEST_SYNC" }); } catch (_) {}
+      let syncTries = 0;
+      if (net.syncRetryTimer) clearInterval(net.syncRetryTimer);
+      net.syncRetryTimer = setInterval(() => {
+        if (!isGuest() || net.ws !== ws || net.hasReceivedSync || !conn.open || syncTries >= 12) {
+          if (net.syncRetryTimer) { clearInterval(net.syncRetryTimer); net.syncRetryTimer = null; }
+          return;
+        }
+        syncTries++;
+        try { conn.send({ type: "REQUEST_SYNC" }); } catch (_) {}
+      }, 700);
+      if (net.hasReceivedSync) {
+        if (!net.namePromptOpen && !net.classPromptOpen && !net.matchStarted) openNameModal(null);
+      } else {
+        net.waitingForInitialSync = true;
+        setTimeout(() => {
+          if (isGuest() && net.ws === ws && net.waitingForInitialSync) {
+            net.waitingForInitialSync = false;
+            if (!net.namePromptOpen && !net.classPromptOpen && !net.matchStarted) openNameModal(null);
+          }
+        }, 700);
+      }
+      syncUI();
+    };
 
     net.connectTimer = setTimeout(() => {
-      if (isGuest() && net.peer === peer && net.status === "connecting") {
+      if (isGuest() && net.ws === ws && net.status === "connecting") {
         net.status = "error";
-        net.errorMsg = `Timed out connecting to Room ${code}. Make sure the Host still has the room open and neither player has a VPN/firewall blocking peer-to-peer connections.`;
+        net.errorMsg = `Timed out connecting to Room ${code}. Check your internet connection and make sure the Host still has the room open.`;
+        try { ws.close(); } catch (_) {}
         openMpModal(code);
         syncUI();
       }
     }, 15000);
 
-    peer.on("open", () => {
-      if (net.peer !== peer) return;
-      const conn = peer.connect(PEER_PREFIX + code.toLowerCase(), { reliable: true, serialization: "json" });
-      net.conn = conn;
-      let opened = false;
-      const onGuestConnOpen = () => {
-        if (opened || net.conn !== conn) return;
-        opened = true;
-        if (net.connectTimer) {
-          clearTimeout(net.connectTimer);
-          net.connectTimer = null;
-        }
-        net.status = "connected";
-        net.errorMsg = "";
-        pushSystemChat(`Connected to Room ${code}!`);
-        try { conn.send({ type: "REQUEST_SYNC" }); } catch (_) {}
-        let syncTries = 0;
-        if (net.syncRetryTimer) clearInterval(net.syncRetryTimer);
-        net.syncRetryTimer = setInterval(() => {
-          if (!isGuest() || net.conn !== conn || net.hasReceivedSync || !conn.open || syncTries >= 12) {
-            if (net.syncRetryTimer) { clearInterval(net.syncRetryTimer); net.syncRetryTimer = null; }
-            return;
-          }
-          syncTries++;
-          try { conn.send({ type: "REQUEST_SYNC" }); } catch (_) {}
-        }, 700);
-        if (net.hasReceivedSync) {
-          if (!net.namePromptOpen && !net.classPromptOpen && !net.matchStarted) openNameModal(null);
-        } else {
-          net.waitingForInitialSync = true;
-          setTimeout(() => {
-            if (isGuest() && net.conn === conn && net.waitingForInitialSync) {
-              net.waitingForInitialSync = false;
-              if (!net.namePromptOpen && !net.classPromptOpen && !net.matchStarted) openNameModal(null);
-            }
-          }, 700);
-        }
-        syncUI();
-      };
-      if (conn.open) onGuestConnOpen();
-      else conn.on("open", onGuestConnOpen);
-      conn.on("data", (data) => {
-        if (!data) return;
-        if (net.conn === conn && !opened) onGuestConnOpen();
-        if (data.type === "SYNC" && data.snapshot) {
-          applySyncSnapshot(data.snapshot);
-        } else if (data.type === "CHAT" && data.msg) {
-          receiveChatMessage(data.msg);
-        }
-      });
-      conn.on("close", () => {
-        if (isGuest() && net.conn === conn) {
-          if (net.connectTimer) { clearTimeout(net.connectTimer); net.connectTimer = null; }
-          if (net.syncRetryTimer) { clearInterval(net.syncRetryTimer); net.syncRetryTimer = null; }
-          net.status = "error";
-          net.errorMsg = "Disconnected from Host. You can rejoin with the same Room Code or switch to Local Hot-Seat.";
-          openMpModal();
-          syncUI();
-        }
-      });
-      conn.on("error", () => {
-        if (isGuest() && net.conn === conn) {
-          if (net.connectTimer) { clearTimeout(net.connectTimer); net.connectTimer = null; }
-          net.status = "error";
-          net.errorMsg = `Could not reach Room ${code}. Double-check the Room Code and make sure the Host still has the page open.`;
-          syncUI();
-        }
-      });
+    ws.addEventListener("open", () => {
+      if (net.ws !== ws) return;
+      startWsKeepalive(ws);
     });
 
-    peer.on("error", (err) => {
-      if (net.peer !== peer) return;
-      if (net.connectTimer) { clearTimeout(net.connectTimer); net.connectTimer = null; }
-      net.status = "error";
-      net.errorMsg = err && err.type === "peer-unavailable"
-        ? `Room ${code} was not found. Make sure the Host has opened the room and check the code.`
-        : `Connection failed (${err && err.type ? err.type : "network error"}).`;
-      syncUI();
+    ws.addEventListener("message", (ev) => {
+      if (net.ws !== ws) return;
+      let data;
+      try {
+        data = typeof ev.data === "string" ? JSON.parse(ev.data) : null;
+      } catch (_) {
+        return;
+      }
+      if (!data || typeof data !== "object") return;
+      if (data.type === "SYS_PONG") return;
+
+      if (data.type === "SYS_ERROR") {
+        if (net.connectTimer) { clearTimeout(net.connectTimer); net.connectTimer = null; }
+        if (net.syncRetryTimer) { clearInterval(net.syncRetryTimer); net.syncRetryTimer = null; }
+        if (net.pingTimer) { clearInterval(net.pingTimer); net.pingTimer = null; }
+        net.ws = null;
+        net.conn = null;
+        try { ws.close(); } catch (_) {}
+        net.errorMsg = data.code === "room-not-found"
+          ? `Room ${code} was not found. Make sure the Host has opened the room and check the code.`
+          : (data.message || `Could not join Room ${code}.`);
+        if (!opened && (data.code === "room-not-found" || data.code === "room-full")) {
+          // Return to lobby form with error banner & prefilled code so Guest can fix typos immediately
+          net.mode = "local";
+          net.localSide = null;
+          net.status = "offline";
+        } else {
+          net.status = "error";
+        }
+        openMpModal(code);
+        syncUI();
+        return;
+      }
+
+      if (data.type === "SYS_PEER_JOINED") {
+        onGuestConnOpen();
+        return;
+      }
+
+      if (data.type === "SYS_PEER_LEFT") {
+        if (net.connectTimer) { clearTimeout(net.connectTimer); net.connectTimer = null; }
+        if (net.syncRetryTimer) { clearInterval(net.syncRetryTimer); net.syncRetryTimer = null; }
+        if (net.pingTimer) { clearInterval(net.pingTimer); net.pingTimer = null; }
+        net.conn = null;
+        net.status = "error";
+        net.errorMsg = "Disconnected from Host. You can rejoin with the same Room Code or switch to Local Hot-Seat.";
+        openMpModal();
+        syncUI();
+        return;
+      }
+
+      if (!opened) onGuestConnOpen();
+      if (data.type === "SYNC" && data.snapshot) {
+        applySyncSnapshot(data.snapshot);
+      } else if (data.type === "CHAT" && data.msg) {
+        receiveChatMessage(data.msg);
+      }
+    });
+
+    ws.addEventListener("close", () => {
+      if (isGuest() && net.ws === ws) {
+        if (net.connectTimer) { clearTimeout(net.connectTimer); net.connectTimer = null; }
+        if (net.syncRetryTimer) { clearInterval(net.syncRetryTimer); net.syncRetryTimer = null; }
+        if (net.pingTimer) { clearInterval(net.pingTimer); net.pingTimer = null; }
+        net.ws = null;
+        net.conn = null;
+        if (net.status !== "error") {
+          net.status = "error";
+          net.errorMsg = opened
+            ? "Disconnected from Host. You can rejoin with the same Room Code or switch to Local Hot-Seat."
+            : `Could not reach Room ${code}. Check your internet connection and make sure the Host still has the room open.`;
+          openMpModal();
+        }
+        syncUI();
+      }
+    });
+
+    ws.addEventListener("error", () => {
+      if (isGuest() && net.ws === ws && net.status === "connecting") {
+        if (net.connectTimer) { clearTimeout(net.connectTimer); net.connectTimer = null; }
+        net.status = "error";
+        net.errorMsg = `Could not reach Room ${code}. Check your internet connection and make sure the Host still has the room open.`;
+        openMpModal(code);
+        syncUI();
+      }
     });
 
     syncUI();
@@ -25182,7 +25346,7 @@
     net.modalOpen = true;
     const titleEl = document.getElementById("mp-modal-title");
     if (titleEl) {
-      const mLbl = net.lobbyMode === "coop_gauntlet" ? "Co-Op Gauntlet Lobby" : "Online Match (Peer-to-Peer)";
+      const mLbl = net.lobbyMode === "coop_gauntlet" ? "Co-Op Gauntlet Lobby" : "Online Match";
       titleEl.innerHTML = `${mLbl}<span class="mp-version-tag">${BUILD_VERSION}</span>`;
     }
     renderMpModal(prefillCode);
@@ -25240,7 +25404,7 @@
           net.lobbyMode = m.id;
           const titleEl = document.getElementById("mp-modal-title");
           if (titleEl) {
-            const mLbl = m.id === "coop_gauntlet" ? "Co-Op Gauntlet Lobby" : "Online Match (Peer-to-Peer)";
+            const mLbl = m.id === "coop_gauntlet" ? "Co-Op Gauntlet Lobby" : "Online Match";
             titleEl.innerHTML = `${mLbl}<span class="mp-version-tag">${BUILD_VERSION}</span>`;
           }
           renderMpModal(prefillCode);
@@ -25309,17 +25473,10 @@
       joinCard.appendChild(row);
       body.appendChild(joinCard);
 
-      const vpnNote = document.createElement("div");
-      vpnNote.className = "mp-card-desc";
-      vpnNote.textContent = "Note: Active VPNs or strict firewalls may block peer-to-peer rooms — pause your VPN if a room won't connect.";
-      body.appendChild(vpnNote);
-
-      if (typeof Peer === "undefined") {
-        const note = document.createElement("div");
-        note.className = "mp-status-box";
-        note.textContent = "Loading PeerJS online service… (Requires internet; Local Hot-Seat always works offline.)";
-        body.appendChild(note);
-      }
+      const relayNote = document.createElement("div");
+      relayNote.className = "mp-card-desc";
+      relayNote.textContent = "Runs over secure HTTPS/WebSocket relay (port 443) — works globally across VPNs, mobile data, and firewalls.";
+      body.appendChild(relayNote);
       return;
     }
 
@@ -25330,7 +25487,7 @@
         ? "Connected! Player 2 is in the match."
         : net.status === "waiting"
           ? "Room open! Waiting for Player 2 to join…"
-          : "Connecting to PeerJS room service…";
+          : "Connecting to online room server…";
       body.appendChild(statusBox);
 
       const codeCard = document.createElement("div");
@@ -28591,18 +28748,7 @@
         enterOnlineDuelMode(true);
         openMpModal(norm, "duel");
       }
-      let waitTries = 0;
-      const waitForPeer = () => {
-        if (typeof Peer !== "undefined") {
-          joinOnlineMatch(norm);
-        } else if (waitTries < 24) {
-          waitTries++;
-          setTimeout(waitForPeer, 250);
-        } else {
-          renderMpModal(norm);
-        }
-      };
-      waitForPeer();
+      joinOnlineMatch(norm);
     }
   } catch (_) {}
 
