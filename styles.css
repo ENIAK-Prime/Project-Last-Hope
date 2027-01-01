@@ -1780,6 +1780,12 @@ body {
   border-color: #ef4444;
 }
 
+.card-tag-pill.tag-grenade {
+  background: rgba(249, 115, 22, 0.30);
+  color: #ffedd5;
+  border-color: #f97316;
+}
+
 /* Lunging Tag (Dark Red — matches BREACH) */
 .card-tag-pill.tag-lunge {
   background: rgba(127, 29, 29, 0.54);
@@ -2015,6 +2021,13 @@ body {
   background: rgba(6, 182, 212, 0.24);
   color: #a5f3fc;
   border-color: rgba(34, 211, 238, 0.72);
+  border-style: dashed;
+}
+
+.card-tag-pill.tag-grenade-only {
+  background: rgba(249, 115, 22, 0.24);
+  color: #fed7aa;
+  border-color: rgba(251, 146, 60, 0.78);
   border-style: dashed;
 }
 

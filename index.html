@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Project Last Hope — 5×5 Battle Prototype</title>
-  <link rel="stylesheet" href="styles.css?v=141" />
+  <link rel="stylesheet" href="styles.css?v=144" />
 </head>
 <body>
   <div class="viewport-wrap">
@@ -148,6 +148,9 @@
             </div>
             <button id="btn-reachable" class="hud-mini-btn active" type="button" style="width:100%" title="Toggle reachable movement space highlights">
               Reachable Spaces: ON
+            </button>
+            <button id="btn-safe-render" class="hud-mini-btn" type="button" style="width:100%;margin-top:6px" title="Use software canvas rendering to prevent Chrome GPU tile glitches">
+              Safe Render (Chrome Fix): OFF
             </button>
           </div>
         </div>
@@ -520,6 +523,6 @@
   </div>
 
   <script async src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-  <script src="battlefield.js?v=141"></script>
+  <script src="battlefield.js?v=144"></script>
 </body>
 </html>
