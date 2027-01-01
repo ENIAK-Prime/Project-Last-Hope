@@ -733,12 +733,13 @@
       moveHalf: 6,               // 3px per turn
       strategy: "builder",       // 1) Shove Tile Stone at player (Builder Shove) | 2) ~50% pave non-Concrete -> Concrete | 3) Place Tile Stone to shove next turn
       attackCardId: "builder_shove",
-      defenseKind: "none",
+      defenseKind: "stone_block", // Once per turn: attempts a Tile Stone BLOCK reaction (2 STR), raising a 200 HP Tile Stone to absorb the hit!
+      turnBarrierHp: 25,          // Refreshes a 25 HP Barrier every turn
       heavy: true,               // SECURE HEAVY perk: unaffected by / stops pushed Tile Stones!
       airborne: false,
       stats: { tgh: 2, mbl: 2, tac: 2 },
       description: "A friendly maintenance crab-bot gone rogue, obsessively paving arenas back into flat concrete and shoving Tile Stones at intruders.",
-      huntingAdvice: "Watch out whenever it drops a Tile Stone — it'll shove it straight at you next turn! It's HEAVY too, so pushing stones back at it won't work."
+      huntingAdvice: "It refreshes a 25 HP barrier every turn and can slam down a Tile Stone once per turn to BLOCK an attack! It's HEAVY too, so pushing stones back at it won't work."
     }
   };
 
@@ -1883,7 +1884,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const RELAY_WS_BASE = "wss://plh-relay.project-last-hope.workers.dev";
-  const BUILD_VERSION = "v149";
+  const BUILD_VERSION = "v150";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
   const TUTORIAL_VISITED_KEY = "plh_tutorial_visited_v1";
   const SANDBOX_TOUR_SEEN_KEY = "plh_sandbox_tour_seen_v1";
@@ -2276,6 +2277,8 @@
   const areSharingSpace = () =>
     !isSoloPveMode() && state.units.p1.hp > 0 && state.units.p2.hp > 0 &&
     state.units.p1.row === state.units.p2.row && state.units.p1.col === state.units.p2.col;
+  const areHostilePlayersSharingSpace = () => !isCoopGauntletMode() && areSharingSpace();
+  const MAX_ENTITIES_PER_TILE = 4;
 
   function makeDefaultPhantasms(size = GRID_SIZE) {
     if (size === 9) {
@@ -2302,6 +2305,7 @@
   function makePhantasmObj(typeId, row, col) {
     const normId = normalizePhantasmTypeId(typeId);
     const spec = PHANTASM_CATALOG[normId] || PHANTASM_CATALOG.night_watcher;
+    const initBarrier = spec.turnBarrierHp || 0;
     return {
       id: `obj_${++state.objSeq}`,
       kind: "phantasm",
@@ -2316,8 +2320,9 @@
       heavy: !!spec.heavy,
       airborne: !!spec.airborne,
       stats: { ...spec.stats },
-      defenseBuff: 0,
-      defenseBuffType: null,
+      defenseBuff: initBarrier,
+      defenseBuffType: initBarrier > 0 ? "barrier" : null,
+      stoneBlockUsedThisTurn: false,
       gravCharging: false,
       mblPenalty: 0,
       mblPenaltySource: null,
@@ -2538,6 +2543,37 @@
     if (state.units.p1.hp > 0 && state.units.p1.row === row && state.units.p1.col === col) list.push(state.units.p1);
     if (!isSoloPveMode() && state.units.p2.hp > 0 && state.units.p2.row === row && state.units.p2.col === col) list.push(state.units.p2);
     return list;
+  }
+
+  function entitiesAt(row, col, ignoreId = null) {
+    const list = [];
+    if (state.units.p1.hp > 0 && state.units.p1.id !== ignoreId && state.units.p1.row === row && state.units.p1.col === col) {
+      list.push(state.units.p1);
+    }
+    if (!isSoloPveMode() && state.units.p2.hp > 0 && state.units.p2.id !== ignoreId && state.units.p2.row === row && state.units.p2.col === col) {
+      list.push(state.units.p2);
+    }
+    for (let i = 0; i < state.objects.length; i++) {
+      const o = state.objects[i];
+      if (isPhantasmObject(o) && o.hp > 0 && o.id !== ignoreId && o.row === row && o.col === col) {
+        list.push(o);
+      }
+    }
+    return list;
+  }
+
+  function isTileAtEntityCap(row, col, ignoreId = null) {
+    return entitiesAt(row, col, ignoreId).length >= MAX_ENTITIES_PER_TILE;
+  }
+
+  function getSharedTileSlotOffset(row, col, entityId, spacing = 13) {
+    const ents = entitiesAt(row, col);
+    if (ents.length <= 1) return { idx: 0, count: ents.length, dx: 0 };
+    const idx = ents.findIndex((e) => e.id === entityId);
+    if (idx < 0) return { idx: 0, count: ents.length, dx: 0 };
+    const step = ents.length === 2 ? spacing : ents.length === 3 ? spacing * 0.82 : spacing * 0.68;
+    const dx = (idx - (ents.length - 1) / 2) * step;
+    return { idx, count: ents.length, dx };
   }
 
   function objectAt(row, col, ignoreId = null) {
@@ -3247,6 +3283,7 @@
 
         if (nr < 0 || nr >= GRID_SIZE || nc < 0 || nc >= GRID_SIZE) continue;
         if (isMassiveAt(nr, nc)) continue;
+        if (isTileAtEntityCap(nr, nc, moverId)) continue;
         if (isMenuMode()) {
           const hm = getHubModeAt(nr, nc);
           if (hm && isHubModeLocked(hm)) continue;
@@ -3306,6 +3343,7 @@
         const stepCost = DIRS[i][2];
         if (nr < 0 || nr >= GRID_SIZE || nc < 0 || nc >= GRID_SIZE) continue;
         if (isMassiveAt(nr, nc)) continue;
+        if (isTileAtEntityCap(nr, nc, fromUnit.id)) continue;
         const nextCost = cur.cost + stepCost;
         if (nextCost > maxHalfPts) continue;
         const nKey = tileKey(nr, nc);
@@ -7392,15 +7430,23 @@
       };
     }
     const u = state.units[unitId];
-    const shared = areSharingSpace();
-    const shove = shared && state.animate
-      ? (CLASH_SHOVE_TL[Math.floor(state.tick / CLASH_SHOVE_BEAT) % CLASH_SHOVE_TL.length] - 0.5)
-      : 0;
-    const offsetX = shared ? (unitId === "p1" ? -10.5 : 10.5) + shove : 0;
+    const shared = areHostilePlayersSharingSpace();
+    if (shared) {
+      const shove = state.animate
+        ? (CLASH_SHOVE_TL[Math.floor(state.tick / CLASH_SHOVE_BEAT) % CLASH_SHOVE_TL.length] - 0.5)
+        : 0;
+      const offsetX = (unitId === "p1" ? -10.5 : 10.5) + shove;
+      return {
+        x: ORIGIN_X + u.col * CELL + offsetX,
+        y: ORIGIN_Y + u.row * CELL,
+        shared: true
+      };
+    }
+    const slot = getSharedTileSlotOffset(u.row, u.col, u.id, 13);
     return {
-      x: ORIGIN_X + u.col * CELL + offsetX,
+      x: ORIGIN_X + u.col * CELL + slot.dx,
       y: ORIGIN_Y + u.row * CELL,
-      shared
+      shared: false
     };
   }
 
@@ -7877,6 +7923,7 @@
         const nr = cur.row + dr, nc = cur.col + dc;
         if (nr < 0 || nr >= GRID_SIZE || nc < 0 || nc >= GRID_SIZE) continue;
         if (isMassiveAt(nr, nc, ph.id)) continue;
+        if (isTileAtEntityCap(nr, nc, ph.id)) continue;
         const k = tileKey(nr, nc);
         const prev = bestCost.get(k);
         if (prev === undefined || ncHalf < prev) {
@@ -7997,6 +8044,15 @@
 
     const aliveStart = getLivingPhantasms();
     aliveStart.forEach((ph) => {
+      ph.stoneBlockUsedThisTurn = false;
+      const phSpecTurn = PHANTASM_CATALOG[ph.phantasmType];
+      if (phSpecTurn && phSpecTurn.turnBarrierHp) {
+        if ((ph.defenseBuff || 0) < phSpecTurn.turnBarrierHp) {
+          ph.defenseBuff = phSpecTurn.turnBarrierHp;
+          ph.defenseBuffType = "barrier";
+          pushLog(`${ph.name} (${coordLabel(ph.row, ph.col)}) refreshed its ${phSpecTurn.turnBarrierHp} HP Barrier!`);
+        }
+      }
       if (!ph.airborne && tileAt(ph.row, ph.col) === "lava") {
         ph.hp = Math.max(0, ph.hp - LAVA_DMG);
         if (ph.hp <= 0) {
@@ -10531,7 +10587,79 @@
           }
         }
 
-        // 3. Rogue Guardian: When HP < 150, uses Grav Eruption as BLOCK reaction (3 STR -> 50 HP barrier, primes eruption for next turn!)
+        // 3. Rogue Builder: Once per turn, attempts a Tile Stone BLOCK reaction (2 STR), raising a 200 HP Tile Stone on an adjacent tile toward the attacker!
+        if (phSpec.defenseKind === "stone_block" && !obj.stoneBlockUsedThisTurn) {
+          const isValidStoneSpot = (r, c) =>
+            r >= 0 && r < GRID_SIZE && c >= 0 && c < GRID_SIZE &&
+            canCreateTileStoneOn(r, c) && tileAt(r, c) !== "mist" &&
+            !objectAt(r, c) && entitiesAt(r, c).length === 0;
+          const adjSpots = [];
+          for (let dr = -1; dr <= 1; dr++) {
+            for (let dc = -1; dc <= 1; dc++) {
+              if (dr === 0 && dc === 0) continue;
+              const sr = obj.row + dr, sc = obj.col + dc;
+              if (!isValidStoneSpot(sr, sc)) continue;
+              const breaksLos = !hasLineOfSight(activeUnit.row, activeUnit.col, obj.row, obj.col, null, { row: sr, col: sc });
+              const distToAtk = Math.hypot(sr - activeUnit.row, sc - activeUnit.col);
+              adjSpots.push({ row: sr, col: sc, breaksLos, distToAtk });
+            }
+          }
+          if (adjSpots.length > 0) {
+            adjSpots.sort((a, b) => (b.breaksLos ? 1 : 0) - (a.breaksLos ? 1 : 0) || a.distToAtk - b.distToAtk);
+            const spot = adjSpots[0];
+            obj.stoneBlockUsedThisTurn = true;
+            const atkStatVal = effectiveStat(activeUnit, card.statKey);
+            const defStatVal = effectiveStat(obj, "tgh");
+            const reinfBonus = (!obj.airborne && tileAt(obj.row, obj.col) === "metal") ? 2 : 0;
+            const rangePen = asShot ? getShotRangePenalty(card, activeUnit, obj, true) : { defBonus: 0 };
+            const placeStone = () => {
+              const mimicTile = tileAt(spot.row, spot.col);
+              const reinforcedBonus = mimicTile === "metal" || tileAt(obj.row, obj.col) === "metal";
+              const stHp = reinforcedBonus ? 250 : 200;
+              const newStone = {
+                id: `obj_${++state.objSeq}`,
+                kind: "tile_stone",
+                name: "Tile Stone",
+                ownerId: "p2",
+                row: spot.row,
+                col: spot.col,
+                hp: stHp,
+                maxHp: stHp,
+                massive: true,
+                reinforcedBonus,
+                mimicTile
+              };
+              state.objects.push(newStone);
+              return newStone;
+            };
+            if (card.phasing) {
+              const newStone = placeStone();
+              pushLog(`${obj.name} raised a Tile Stone at ${coordLabel(spot.row, spot.col)} (${newStone.hp} HP) to BLOCK, but PHASING ${card.name} passes straight through!`);
+            } else {
+              const res = roll1d8Prb((defStatVal - atkStatVal) + reinfBonus + rangePen.defBonus);
+              if (res.succeeded) {
+                const newStone = placeStone();
+                const stoneDmg = Math.min(newStone.hp, dmg);
+                newStone.hp = Math.max(0, newStone.hp - stoneDmg);
+                const destroyed = newStone.hp <= 0;
+                if (destroyed) {
+                  state.objects = state.objects.filter((o) => o.id !== newStone.id);
+                }
+                state.hitFx = { row: spot.row, col: spot.col, text: destroyed ? "STONE SHATTERED!" : "STONE BLOCK!", fxType: "block", framesLeft: 46, maxFrames: 46 };
+                pushLog(`${obj.name} BLOCKED ${card.name} by setting a Tile Stone at ${coordLabel(spot.row, spot.col)} (${formatPrb(res.prb)}, d8: ${res.rollStr}) — stone absorbed ${dmg} DMG${destroyed ? " and shattered!" : ` (${newStone.hp}/${newStone.maxHp} HP left)!`}${barrierNote}${fangsNote}`);
+                if (isGrenade && card.aoe) {
+                  applyGrenadeAoeSplashAt(activeUnit, card, obj.row, obj.col, obj.id, dmg);
+                }
+                refreshReachable();
+                syncUI();
+                return;
+              }
+              pushLog(`${obj.name}'s Tile Stone BLOCK failed (${formatPrb(res.prb)}, d8: ${res.rollStr})!`);
+            }
+          }
+        }
+
+        // 4. Rogue Guardian (legacy): When HP < 150, uses Grav Eruption as BLOCK reaction (3 STR -> 50 HP barrier, primes eruption for next turn!)
         let applyGravBarrierAfter = false;
         if (phSpec.defenseKind === "grav_block" && obj.hp < (phSpec.gravThresholdHp || 150)) {
           const atkStatVal = effectiveStat(activeUnit, card.statKey);
@@ -12156,6 +12284,711 @@
     syncUI();
   }
 
+  function isAoeHittingBothCoopPlayers(pa) {
+    if (!pa || !isCoopGauntletMode()) return false;
+    const defender = state.units[pa.defenderId];
+    const ally = state.units[opponentIdOf(pa.defenderId)];
+    const attacker = getCombatUnitById(pa.attackerId);
+    const atkCard = BATTLE_CARDS[pa.atkCardId];
+    if (!defender || !ally || ally.hp <= 0) return false;
+    if (pa.isStoneSlam) {
+      if (ally.row === pa.slamImpactRow && ally.col === pa.slamImpactCol) return true;
+      if (Array.isArray(pa.slamRemainingSteps) && pa.slamRemainingSteps.some((s) => s.row === ally.row && s.col === ally.col)) return true;
+      return false;
+    }
+    if (pa.isGrenade && atkCard && atkCard.aoe) {
+      return ally.row === defender.row && ally.col === defender.col;
+    }
+    if (atkCard && atkCard.aoe && attacker) {
+      return calcGridDistHalf(attacker.row, attacker.col, ally.row, ally.col) <= (atkCard.aoeRangeHalf || 4);
+    }
+    return false;
+  }
+
+  function findCoopRescueCoverTile(pa, attacker, defender, ignoreStoneId = null) {
+    if (!pa || !attacker || !defender) return null;
+    const atkCard = BATTLE_CARDS[pa.atkCardId];
+    if (pa.isGrenade || pa.isStoneSlam || (atkCard && (atkCard.kind === "grenade" || atkCard.smartShot))) return null;
+    const isSolidOpen = (r, c) =>
+      r >= 0 && r < GRID_SIZE && c >= 0 && c < GRID_SIZE &&
+      canCreateTileStoneOn(r, c) && tileAt(r, c) !== "mist" &&
+      !objectAt(r, c, ignoreStoneId) && entitiesAt(r, c).length === 0;
+
+    if (pa.isShot) {
+      if (Math.max(Math.abs(attacker.row - defender.row), Math.abs(attacker.col - defender.col)) <= 1) return null;
+      const prefR = defender.row + Math.sign(attacker.row - defender.row);
+      const prefC = defender.col + Math.sign(attacker.col - defender.col);
+      if (isSolidOpen(prefR, prefC) && !hasLineOfSight(attacker.row, attacker.col, defender.row, defender.col, ignoreStoneId, { row: prefR, col: prefC })) {
+        return { row: prefR, col: prefC, mode: "shot", bounceRow: null, bounceCol: null };
+      }
+      const cands = [];
+      for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
+          if (dr === 0 && dc === 0) continue;
+          const r = defender.row + dr, c = defender.col + dc;
+          if (!isSolidOpen(r, c)) continue;
+          if (!hasLineOfSight(attacker.row, attacker.col, defender.row, defender.col, ignoreStoneId, { row: r, col: c })) {
+            cands.push({ row: r, col: c, d: Math.hypot(r - attacker.row, c - attacker.col) });
+          }
+        }
+      }
+      if (cands.length > 0) {
+        cands.sort((a, b) => a.d - b.d);
+        return { row: cands[0].row, col: cands[0].col, mode: "shot", bounceRow: null, bounceCol: null };
+      }
+      return null;
+    }
+
+    if (pa.isLunge && pa.lungedFrom) {
+      const origDr = Math.abs(pa.lungedFrom.row - defender.row);
+      const origDc = Math.abs(pa.lungedFrom.col - defender.col);
+      if (Math.max(origDr, origDc) <= 1) return null;
+      const stepR = Math.sign(pa.lungedFrom.row - defender.row);
+      const stepC = Math.sign(pa.lungedFrom.col - defender.col);
+      const placeR = defender.row + stepR;
+      const placeC = defender.col + stepC;
+      const bounceR = placeR + stepR;
+      const bounceC = placeC + stepC;
+      const canBounce = bounceR >= 0 && bounceR < GRID_SIZE && bounceC >= 0 && bounceC < GRID_SIZE && !isMassiveAt(bounceR, bounceC, ignoreStoneId);
+      if (isSolidOpen(placeR, placeC) && canBounce) {
+        return { row: placeR, col: placeC, mode: "lunge", bounceRow: bounceR, bounceCol: bounceC };
+      }
+    }
+    return null;
+  }
+
+  function getValidRescueOptions(pa, ally) {
+    if (!pa || !ally || ally.hp <= 0 || !isCoopGauntletMode()) return [];
+    const defender = state.units[pa.defenderId];
+    const attacker = getCombatUnitById(pa.attackerId);
+    const atkCard = BATTLE_CARDS[pa.atkCardId];
+    if (!defender || !attacker || !atkCard || defender.id === ally.id) return [];
+    if (isAoeHittingBothCoopPlayers(pa)) return [];
+
+    // Gather all usable card sources in ally's hand + unused permanent commands
+    const sources = [];
+    ally.hand.forEach((entry, handIdx) => {
+      const cid = handCardId(entry);
+      const ck = handCopyKind(entry);
+      if (ck === "shot_only" || ck === "grenade_only") return;
+      if (BATTLE_CARDS[cid]) sources.push({ cardId: cid, srcKind: "hand", handIdx, commandId: null, copyKind: ck });
+    });
+    getUnitCommands(ally).forEach((cid) => {
+      if (!isCommandUsed(ally, cid) && BATTLE_CARDS[cid]) {
+        sources.push({ cardId: cid, srcKind: "command", handIdx: null, commandId: cid, copyKind: null });
+      }
+    });
+
+    const opts = [];
+    const seen = new Set();
+    const pushOpt = (opt) => {
+      const key = `${opt.rescueKind}|${opt.cardId}|${opt.srcKind}|${opt.copyKind || ""}|${opt.stoneId || ""}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      opts.push(opt);
+    };
+
+    const palmRangeHalf = 6 + siegeRangeBonusHalf(ally);
+    const stonePlaceRangeHalf = 3 + siegeRangeBonusHalf(ally); // Strictly adjacent (1px card / 1.5px diag) + Siege bonus
+
+    sources.forEach((src) => {
+      const card = BATTLE_CARDS[src.cardId];
+      if (!card) return;
+
+      // 1. Solar Palm — PULL Ally to safety (STR, Valor min 3)
+      if (src.cardId === "solar_palm") {
+        const allyDistHalf = calcGridDistHalf(ally.row, ally.col, defender.row, defender.col);
+        if (defender.siegeState !== "active" && allyDistHalf > 0 && allyDistHalf <= palmRangeHalf && hasLineOfSight(ally.row, ally.col, defender.row, defender.col)) {
+          const curDist = Math.hypot(defender.row - ally.row, defender.col - ally.col);
+          const slamDanger = new Set(
+            pa.isStoneSlam
+              ? [tileKey(pa.slamImpactRow, pa.slamImpactCol), ...(Array.isArray(pa.slamRemainingSteps) ? pa.slamRemainingSteps.map((s) => tileKey(s.row, s.col)) : [])]
+              : []
+          );
+          const pullCands = [];
+          for (let r = 0; r < GRID_SIZE; r++) {
+            for (let c = 0; c < GRID_SIZE; c++) {
+              if (r === defender.row && c === defender.col) continue;
+              if (isMassiveAt(r, c) || isTileAtEntityCap(r, c, defender.id)) continue;
+              if (slamDanger.has(tileKey(r, c))) continue;
+              const dFromDef = calcGridDistHalf(defender.row, defender.col, r, c);
+              if (dFromDef === 0 || dFromDef > 4) continue; // pull up to 2px toward rescuer
+              const dToAlly = Math.hypot(r - ally.row, c - ally.col);
+              if (dToAlly >= curDist - 0.05) continue;
+              pullCands.push({ row: r, col: c, dToAlly, dFromDef });
+            }
+          }
+          if (pullCands.length > 0) {
+            pullCands.sort((a, b) => a.dToAlly - b.dToAlly || b.dFromDef - a.dFromDef);
+            const land = pullCands[0];
+            pushOpt({
+              ...src,
+              rescueKind: "pull_ally",
+              statKey: "tgh",
+              statLabel: "STR",
+              effReactKind: "DODGE",
+              label: "Solar Palm · Yoink Ally",
+              desc: `Pull ${defender.name} to safety at ${coordLabel(land.row, land.col)}! On fail, ${defender.name} takes the hit.`,
+              landRow: land.row,
+              landCol: land.col
+            });
+          }
+        }
+
+        // 2. Solar Palm — PUSH Tile Stone into line of fire (STR, Valor min 3)
+        if (!pa.isGrenade && !pa.isStoneSlam && !(atkCard.kind === "grenade" || atkCard.smartShot) && (pa.isShot || (pa.isLunge && pa.lungedFrom))) {
+          state.objects.forEach((st) => {
+            if (!isStructureObject(st) || isObjectRooted(st)) return;
+            const dAllyStone = calcGridDistHalf(ally.row, ally.col, st.row, st.col);
+            if (dAllyStone === 0 || dAllyStone > palmRangeHalf) return;
+            if (!hasLineOfSight(ally.row, ally.col, st.row, st.col, st.id)) return;
+            const cover = findCoopRescueCoverTile(pa, attacker, defender, st.id);
+            if (!cover) return;
+            if (st.row === cover.row && st.col === cover.col) return;
+            if (calcGridDistHalf(st.row, st.col, cover.row, cover.col) > palmRangeHalf) return;
+            pushOpt({
+              ...src,
+              rescueKind: "push_stone",
+              statKey: "tgh",
+              statLabel: "STR",
+              effReactKind: "BLOCK",
+              label: `Solar Palm · Shove Stone (${coordLabel(st.row, st.col)} → ${coordLabel(cover.row, cover.col)})`,
+              desc: `Shove the Tile Stone in front of ${defender.name} to block ${atkCard.name}! On fail, ${defender.name} takes the hit.`,
+              stoneId: st.id,
+              placeRow: cover.row,
+              placeCol: cover.col,
+              coverMode: cover.mode,
+              bounceRow: cover.bounceRow,
+              bounceCol: cover.bounceCol
+            });
+          });
+        }
+      }
+
+      // 3. Tile Stone — Drop Cover for Ally (TAC, Valor min 3)
+      if (src.cardId === "tile_stone") {
+        const cover = findCoopRescueCoverTile(pa, attacker, defender, null);
+        if (cover && calcGridDistHalf(ally.row, ally.col, cover.row, cover.col) <= stonePlaceRangeHalf) {
+          pushOpt({
+            ...src,
+            rescueKind: "drop_cover",
+            statKey: "tac",
+            statLabel: "TAC",
+            effReactKind: "BLOCK",
+            label: `Tile Stone · Shield Ally (${coordLabel(cover.row, cover.col)})`,
+            desc: `Drop a Tile Stone at ${coordLabel(cover.row, cover.col)} to intercept ${atkCard.name}! On fail, ${defender.name} takes the hit.`,
+            placeRow: cover.row,
+            placeCol: cover.col,
+            coverMode: cover.mode,
+            bounceRow: cover.bounceRow,
+            bounceCol: cover.bounceCol
+          });
+        }
+      }
+
+      // 4. Hawk Tracer — Sniper Intercept (TAC, Valor min 3)
+      if (card.intercept && (pa.isShot || pa.isGrenade) && !pa.isStoneSlam) {
+        pushOpt({
+          ...src,
+          rescueKind: "intercept",
+          statKey: "tac",
+          statLabel: "TAC",
+          effReactKind: "COUNTER",
+          label: `${card.name} · Sniper Intercept`,
+          desc: pa.isGrenade
+            ? `Shoot ${atkCard.name} out of midair before it hits ${defender.name} (0 DMG to either side)! On fail, ${defender.name} takes the hit.`
+            : `Shoot down ${atkCard.name} and bounce PHASING damage back at ${attacker.name}! On fail, ${defender.name} takes the hit.`
+        });
+      }
+
+      // 5. Lunge / Teleport Melee Counter or Body-Block (TAC / STR / MBL, Valor min 3)
+      if (!pa.isShot && !pa.isGrenade && !pa.isStoneSlam && card.kind === "melee" && (card.reactionKind === "COUNTER" || card.blockStrike || card.dodgeCounter)) {
+        const alreadyThere = ally.row === defender.row && ally.col === defender.col;
+        const canEnterTile = alreadyThere || !isTileAtEntityCap(defender.row, defender.col, ally.id);
+        let canReach = alreadyThere;
+        if (!canReach && canEnterTile) {
+          if (card.teleportStrike) {
+            canReach = hasLineOfSight(ally.row, ally.col, defender.row, defender.col);
+          } else {
+            const maxLungeHalf = (card.lungeRangeHalf || (card.canLunge ? 4 : 2)) + siegeRangeBonusHalf(ally);
+            canReach = Boolean(findLungePath(ally, defender, maxLungeHalf));
+          }
+        }
+        if (canReach) {
+          const statKey = card.blockStrike ? "tgh" : (card.dodgeCounter ? "mbl" : "tac");
+          const statLabel = card.blockStrike ? "STR" : (card.dodgeCounter ? "MBL" : "TAC");
+          const effKind = card.blockStrike ? "BLOCK" : (card.dodgeCounter ? "DODGE" : "COUNTER");
+          pushOpt({
+            ...src,
+            rescueKind: "lunge_counter",
+            statKey,
+            statLabel,
+            effReactKind: effKind,
+            isBlockStrike: !!card.blockStrike,
+            isDodgeCounter: !!card.dodgeCounter,
+            label: `${card.name} · ${card.blockStrike ? "Body-Block Rescue" : "Lunge-In Counter"}`,
+            desc: card.blockStrike
+              ? `Jump into ${coordLabel(defender.row, defender.col)} to take the hit behind a +50 Barrier and smash ${attacker.name} back! (You take the hit instead of ${defender.name} even on fail!)`
+              : `Leap into ${coordLabel(defender.row, defender.col)} to counter ${attacker.name}'s ${atkCard.name}! On fail, YOU take the hit instead of ${defender.name}.`
+          });
+        }
+      }
+    });
+
+    return opts;
+  }
+
+  function computeRescuePrb(pa, attacker, atkCard, ally, opt) {
+    const defCard = BATTLE_CARDS[opt.cardId];
+    const isShot = !!pa.isShot;
+    const isGrenade = !!pa.isGrenade;
+    const atkStatVal = pa.isStoneSlam ? 3 : effectiveStat(attacker, atkCard.statKey);
+    const rawDefStat = effectiveStat(ally, opt.statKey);
+    // VALOR RULE: Any rescue roll whose governing stat is 1 or 2 defaults to 3!
+    const defStatVal = Math.max(3, rawDefStat);
+    const valorBoosted = rawDefStat < 3;
+    const statDiff = defStatVal - atkStatVal;
+
+    let styleAdv = 0;
+    let tileBonus = 0;
+    let tileBonusLabel = "";
+    let rangeBonus = 0;
+    let rangeBonusLabel = "";
+    let heavyPenalty = 0;
+    let prbMode = null;
+    let prbReason = null;
+
+    if ((opt.rescueKind === "push_stone" || opt.rescueKind === "drop_cover" || (opt.rescueKind === "lunge_counter" && opt.isBlockStrike)) && atkCard.phasing) {
+      prbMode = "phasing_block";
+      prbReason = "PHASING";
+    } else if (opt.rescueKind === "lunge_counter" && !opt.isBlockStrike && atkCard.counterStyle === "CRUSH") {
+      prbMode = "auto_fail";
+      prbReason = "CRUSH";
+    } else {
+      if (opt.rescueKind === "lunge_counter" && !opt.isBlockStrike && !opt.isDodgeCounter) {
+        styleAdv = counterStyleAdvantage(defCard.counterStyle, atkCard.counterStyle);
+        if (isOnTileType(ally, "training_mat")) { tileBonus = 2; tileBonusLabel = "Training Mat (+2)"; }
+      } else if (opt.rescueKind === "lunge_counter" && opt.isBlockStrike) {
+        if (isOnTileType(ally, "metal")) { tileBonus = 2; tileBonusLabel = "Reinforced Tile (+2)"; }
+      } else if (opt.rescueKind === "push_stone" || opt.rescueKind === "drop_cover") {
+        if (isOnTileType(ally, "metal")) { tileBonus = 2; tileBonusLabel = "Reinforced Tile (+2)"; }
+        if (isShot) {
+          const rp = getShotRangePenalty(atkCard, attacker, state.units[pa.defenderId], true);
+          rangeBonus = rp.defBonus; rangeBonusLabel = rp.label;
+        }
+      } else if (opt.rescueKind === "intercept") {
+        if (isOnTileType(ally, "training_mat")) { tileBonus = 2; tileBonusLabel = "Training Mat (+2)"; }
+        if (isShot && atkCard.heavyShot) heavyPenalty = -2;
+        if (isShot && !isGrenade) {
+          const rp = getShotRangePenalty(atkCard, attacker, state.units[pa.defenderId], true);
+          rangeBonus = rp.defBonus; rangeBonusLabel = rp.label;
+        }
+      }
+    }
+
+    const rawPrb = statDiff + styleAdv + tileBonus + rangeBonus + heavyPenalty;
+    const prb = Math.max(-4, Math.min(4, rawPrb));
+    const rule = PRB_CHART[String(prb)];
+    return {
+      prb,
+      rule,
+      prbMode,
+      prbReason,
+      atkStatVal,
+      defStatVal,
+      rawDefStat,
+      valorBoosted,
+      defStatLabel: opt.statLabel,
+      statDiff,
+      styleAdv,
+      tileBonus,
+      tileBonusLabel,
+      rangeBonus,
+      rangeBonusLabel,
+      heavyPenalty,
+      effKind: opt.effReactKind
+    };
+  }
+
+  function renderRescueChoose() {
+    const pa = state.pendingAttack;
+    if (!pa || pa.phase !== "rescue_choose") return;
+    const attacker = getCombatUnitById(pa.attackerId);
+    const defender = state.units[pa.defenderId];
+    const ally = state.units[pa.rescuerId];
+    const atkCard = BATTLE_CARDS[pa.atkCardId];
+    const isShot = !!pa.isShot;
+
+    document.getElementById("react-title").textContent = `🛡️ RESCUE ${defender.name}!`;
+    document.getElementById("react-sub").textContent =
+      `${defender.name} chose to take the hit — ${ally.name} can intervene! (VALOR: Stat 1–2 boosts to 3)`;
+
+    const body = document.getElementById("react-body");
+    body.innerHTML = "";
+
+    const banner = document.createElement("div");
+    banner.className = "react-incoming";
+    banner.innerHTML = formatIncomingBannerHtml(attacker, defender, atkCard, isShot);
+    body.appendChild(banner);
+
+    if (!isLocalPlayerSide(pa.rescuerId)) {
+      const waitBox = document.createElement("div");
+      waitBox.className = "react-wait-box";
+      waitBox.innerHTML = `Waiting for <strong>${ally.name}</strong> to decide whether to RESCUE ${defender.name}…`;
+      body.appendChild(waitBox);
+      return;
+    }
+
+    const opts = getValidRescueOptions(pa, ally);
+    if (opts.length === 0) {
+      resolveRescueSkip();
+      return;
+    }
+
+    const grid = document.createElement("div");
+    grid.className = "deck-cards";
+    opts.forEach((opt, idx) => {
+      const defCard = BATTLE_CARDS[opt.cardId];
+      const calc = computeRescuePrb(pa, attacker, atkCard, ally, opt);
+      const prbClass = calc.prbMode ? "mystery" : (calc.prb > 0 ? "pos" : calc.prb < 0 ? "neg" : "neu");
+      const el = document.createElement("div");
+      el.className = `battle-card kind-${defCard.kind}${opt.srcKind === "command" ? " card-command" : ""}`;
+      el.innerHTML = `
+        <div class="card-head">
+          <div class="card-name">${opt.label}</div>
+          <span class="prb-badge ${prbClass}">${formatPrb(calc.prb, calc)}</span>
+        </div>
+        <div class="card-tags-row">
+          <span class="card-tag-pill tag-command">RESCUE · ${opt.effReactKind}</span>
+          ${calc.valorBoosted ? `<span class="card-tag-pill tag-smart">VALOR! ${opt.statLabel} ${calc.rawDefStat}→3</span>` : `<span class="card-tag-pill">${opt.statLabel} ${calc.defStatVal}</span>`}
+          <span class="card-tag-pill">${opt.srcKind === "command" ? "COMMAND" : "DISCARDS"}</span>
+        </div>
+        <div class="card-stats">
+          <div class="card-stat-row"><span>${prbRuleText(calc.prb, calc)}</span></div>
+        </div>
+        <div class="card-flavor">${opt.desc}</div>
+        <div class="card-cta">Rescue with ${defCard.name}</div>
+      `;
+      el.addEventListener("click", () => startRescueClash(idx));
+      grid.appendChild(el);
+    });
+    body.appendChild(grid);
+
+    const footer = document.createElement("div");
+    footer.className = "react-footer";
+    const skipBtn = document.createElement("button");
+    skipBtn.type = "button";
+    skipBtn.className = "skip-react-btn";
+    skipBtn.textContent = `Let ${defender.name} Take the Hit`;
+    skipBtn.addEventListener("click", resolveRescueSkip);
+    footer.appendChild(skipBtn);
+    body.appendChild(footer);
+  }
+
+  function startRescueClash(optionIdx) {
+    const pa = state.pendingAttack;
+    if (!pa || pa.phase !== "rescue_choose" || !canControlSide(pa.rescuerId)) return;
+    if (isGuest()) {
+      sendGuestAction("RESCUE_REACT", { optionIdx });
+      const body = document.getElementById("react-body");
+      if (body) body.innerHTML = `<div class="react-wait-box">Rolling Rescue 1d8 Clash with Host…</div>`;
+      return;
+    }
+
+    const attacker = getCombatUnitById(pa.attackerId);
+    const defender = state.units[pa.defenderId];
+    const ally = state.units[pa.rescuerId];
+    const atkCard = BATTLE_CARDS[pa.atkCardId];
+    const opts = getValidRescueOptions(pa, ally);
+    const opt = opts[optionIdx];
+    if (!opt) return;
+
+    const defCard = BATTLE_CARDS[opt.cardId];
+    const calc = computeRescuePrb(pa, attacker, atkCard, ally, opt);
+
+    // Consume rescuer's card / command immediately
+    if (opt.srcKind === "command" && opt.commandId) {
+      markCommandUsed(ally, opt.commandId);
+    } else if (opt.srcKind === "hand" && opt.handIdx !== null && ally.hand[opt.handIdx] !== undefined) {
+      const removed = ally.hand.splice(opt.handIdx, 1)[0];
+      if (!handCopyKind(removed)) ally.discard.push(handCardId(removed));
+    }
+
+    // Deterministic 1d8 roll sequence on Host
+    const rolls = [];
+    let succeeded = false;
+    if (calc.prbMode === "auto_fail") {
+      const rolled = 1 + Math.floor(Math.random() * 8);
+      rolls.push({ val: rolled, kind: "fail" });
+      succeeded = false;
+    } else if (calc.prbMode === "phasing_block") {
+      const rolled = 1 + Math.floor(Math.random() * 8);
+      rolls.push({ val: rolled, kind: "safe" });
+      succeeded = true;
+    } else {
+      while (true) {
+        const rolled = 1 + Math.floor(Math.random() * 8);
+        if (rolled >= calc.rule.safeMin) {
+          rolls.push({ val: rolled, kind: "safe" });
+          succeeded = true;
+          break;
+        } else if (calc.rule.reroll !== null && rolled === calc.rule.reroll) {
+          rolls.push({ val: rolled, kind: "reroll" });
+        } else {
+          rolls.push({ val: rolled, kind: "fail" });
+          succeeded = false;
+          break;
+        }
+      }
+    }
+
+    const rollSummary = rolls.map((r) => r.val).join("→");
+    const valorNote = calc.valorBoosted ? ` [VALOR! ${opt.statLabel} ${calc.rawDefStat}→3]` : "";
+    pushLog(`🛡️ ${ally.name} attempted a RESCUE for ${defender.name} with ${opt.label}${valorNote} (${formatPrb(calc.prb, calc)}, d8: ${rollSummary})!`);
+
+    pa.phase = "clash";
+    pa.defCardId = opt.cardId;
+    pa.clash = {
+      clashId: ++state.clashSeq,
+      isRescue: true,
+      rescuerId: ally.id,
+      rescueOpt: { ...opt },
+      defCardId: opt.cardId,
+      usedCopyKind: opt.copyKind || null,
+      effReactKind: opt.effReactKind,
+      isBlockStrike: !!opt.isBlockStrike,
+      isIntercept: opt.rescueKind === "intercept",
+      calc,
+      rolls,
+      succeeded,
+      gainedPractice: false,
+      rollSummary
+    };
+
+    renderPendingAttackModal();
+    syncUI();
+  }
+
+  function resolveRescueSkip() {
+    const pa = state.pendingAttack;
+    if (!pa || pa.phase !== "rescue_choose" || !canControlSide(pa.rescuerId)) return;
+    if (isGuest()) {
+      sendGuestAction("RESCUE_SKIP", {});
+      return;
+    }
+    const attacker = getCombatUnitById(pa.attackerId);
+    const defender = state.units[pa.defenderId];
+    const ally = state.units[pa.rescuerId];
+    const atkCard = BATTLE_CARDS[pa.atkCardId];
+    const isShot = !!pa.isShot;
+    const isLunge = !!pa.isLunge;
+    const fromSiege = !!pa.fromSiege;
+    const teleportedFrom = pa.teleportedFrom ? { ...pa.teleportedFrom } : null;
+    const savedPa = pa.isStoneSlam ? { ...pa } : null;
+    pushLog(`${ally.name} held back — ${defender.name} takes the hit!`);
+    closeReactionOverlay();
+    if (savedPa) {
+      finalizeTileStoneSlam(savedPa, "hit");
+      return;
+    }
+    applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom, fromSiege });
+  }
+
+  function resolveRescueContinue(pa) {
+    const attacker = getCombatUnitById(pa.attackerId);
+    const defender = state.units[pa.defenderId];
+    const ally = state.units[pa.clash.rescuerId];
+    const atkCard = BATTLE_CARDS[pa.atkCardId];
+    const defCard = BATTLE_CARDS[pa.clash.defCardId];
+    const opt = pa.clash.rescueOpt;
+    const { succeeded, calc, rollSummary } = pa.clash;
+    const isShot = !!pa.isShot;
+    const isGrenade = !!pa.isGrenade;
+    const isLunge = !!pa.isLunge;
+    const fromSiege = !!pa.fromSiege;
+    const isStoneSlam = !!pa.isStoneSlam;
+    const teleportedFrom = pa.teleportedFrom ? { ...pa.teleportedFrom } : null;
+    const savedSlamPa = isStoneSlam ? { ...pa } : null;
+    const atkDmg = isStoneSlam ? pa.slamDmg : calcCardDamage(atkCard, attacker, isShot);
+
+    closeReactionOverlay();
+
+    const finishNoDamage = () => {
+      if (!state.winnerId && !resumePveAiQueueIfPending()) {
+        refreshReachable();
+        syncUI();
+      }
+    };
+
+    // 1. Solar Palm — Yoink Ally
+    if (opt.rescueKind === "pull_ally") {
+      if (succeeded) {
+        const oldLbl = coordLabel(defender.row, defender.col);
+        const newLbl = coordLabel(opt.landRow, opt.landCol);
+        defender.row = opt.landRow;
+        defender.col = opt.landCol;
+        state.hitFx = { row: defender.row, col: defender.col, text: "RESCUED!", fxType: "dodge", framesLeft: 48, maxFrames: 48 };
+        pushLog(`🛡️ RESCUE SUCCESS! ${ally.name} yanked ${defender.name} out of harm's way (${oldLbl} → ${newLbl}, d8: ${rollSummary})!`);
+        if (savedSlamPa) {
+          finalizeTileStoneSlam(savedSlamPa, "dodge");
+          return;
+        }
+        finishNoDamage();
+        return;
+      }
+      pushLog(`Rescue failed (d8: ${rollSummary}) — ${defender.name} takes the hit!`);
+      if (savedSlamPa) { finalizeTileStoneSlam(savedSlamPa, "hit"); return; }
+      applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom, fromSiege });
+      return;
+    }
+
+    // 2. Solar Palm — Push Tile Stone Into Path
+    if (opt.rescueKind === "push_stone") {
+      if (succeeded) {
+        const stone = objectById(opt.stoneId);
+        if (stone) {
+          const oldLbl = coordLabel(stone.row, stone.col);
+          const placeLbl = coordLabel(opt.placeRow, opt.placeCol);
+          stone.row = opt.placeRow;
+          stone.col = opt.placeCol;
+          if (calc.prbMode === "phasing_block") {
+            pushLog(`🛡️ ${ally.name} shoved Tile Stone ${oldLbl} → ${placeLbl}, but PHASING ${atkCard.name} passes straight through to hit ${defender.name}!`);
+            applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom, fromSiege });
+            return;
+          }
+          stone.hp = Math.max(0, stone.hp - atkDmg);
+          const broken = stone.hp <= 0;
+          if (broken) state.objects = state.objects.filter((o) => o.id !== stone.id);
+          if (opt.coverMode === "lunge" && Number.isFinite(opt.bounceRow) && Number.isFinite(opt.bounceCol)) {
+            attacker.row = opt.bounceRow;
+            attacker.col = opt.bounceCol;
+          }
+          state.hitFx = { row: opt.placeRow, col: opt.placeCol, text: "RESCUE BLOCK!", fxType: "block", framesLeft: 48, maxFrames: 48 };
+          pushLog(`🛡️ RESCUE BLOCK! ${ally.name} shoved Tile Stone ${oldLbl} → ${placeLbl} to shield ${defender.name} (${broken ? "stone shattered" : `${stone.hp}/${stone.maxHp} HP left`}, 0 DMG to ${defender.name})!`);
+          finishNoDamage();
+          return;
+        }
+      }
+      pushLog(`Rescue failed (d8: ${rollSummary}) — ${defender.name} takes the hit!`);
+      applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom, fromSiege });
+      return;
+    }
+
+    // 3. Tile Stone — Drop Cover for Ally
+    if (opt.rescueKind === "drop_cover") {
+      if (succeeded) {
+        const mimicTile = tileAt(opt.placeRow, opt.placeCol);
+        const targetOnMetal = mimicTile === "metal";
+        const reinforcedBonus = isOnTileType(ally, "metal") || targetOnMetal;
+        const stMaxHp = calcTileStoneHp(ally, targetOnMetal);
+        const newStone = {
+          id: `obj_${++state.objSeq}`,
+          kind: "tile_stone",
+          name: "Tile Stone",
+          ownerId: ally.id,
+          row: opt.placeRow,
+          col: opt.placeCol,
+          hp: stMaxHp,
+          maxHp: stMaxHp,
+          massive: true,
+          reinforcedBonus,
+          mimicTile
+        };
+        state.objects.push(newStone);
+        if (calc.prbMode === "phasing_block") {
+          pushLog(`🛡️ ${ally.name} raised a Tile Stone at ${coordLabel(opt.placeRow, opt.placeCol)}, but PHASING ${atkCard.name} passes straight through to hit ${defender.name}!`);
+          applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom, fromSiege });
+          return;
+        }
+        newStone.hp = Math.max(0, newStone.hp - atkDmg);
+        const broken = newStone.hp <= 0;
+        if (broken) state.objects = state.objects.filter((o) => o.id !== newStone.id);
+        if (opt.coverMode === "lunge" && Number.isFinite(opt.bounceRow) && Number.isFinite(opt.bounceCol)) {
+          attacker.row = opt.bounceRow;
+          attacker.col = opt.bounceCol;
+        }
+        state.hitFx = { row: opt.placeRow, col: opt.placeCol, text: "RESCUE COVER!", fxType: "block", framesLeft: 48, maxFrames: 48 };
+        pushLog(`🛡️ RESCUE COVER! ${ally.name} dropped a Tile Stone at ${coordLabel(opt.placeRow, opt.placeCol)} to save ${defender.name} (${broken ? "stone shattered" : `${newStone.hp}/${newStone.maxHp} HP left`}, 0 DMG to ${defender.name})!`);
+        finishNoDamage();
+        return;
+      }
+      pushLog(`Rescue failed (d8: ${rollSummary}) — ${defender.name} takes the hit!`);
+      applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom, fromSiege });
+      return;
+    }
+
+    // 4. Hawk Tracer — Sniper Intercept
+    if (opt.rescueKind === "intercept") {
+      if (succeeded) {
+        if (isGrenade) {
+          state.hitFx = { row: defender.row, col: defender.col, text: "INTERCEPTED!", fxType: "counter", framesLeft: 48, maxFrames: 48 };
+          pushLog(`🛡️ SNIPER RESCUE! ${ally.name}'s ${defCard.name} shot ${attacker.name}'s ${atkCard.name} out of midair — saving ${defender.name} (0 DMG to either side)!`);
+          finishNoDamage();
+          return;
+        }
+        const tracerDmg = calcCardDamage(defCard, ally, true);
+        const reflectDmg = defCard.interceptMinOwnDmg ? Math.max(atkDmg, tracerDmg) : atkDmg;
+        fireShotBeam(ally, attacker, "#38bdf8");
+        pushLog(`🛡️ SNIPER RESCUE! ${ally.name}'s ${defCard.name} intercepted ${atkCard.name} and reflected ${reflectDmg} PHASING DMG back at ${attacker.name}!`);
+        applyDamageHit(ally, attacker, defCard, "counter", true, { dmgOverride: reflectDmg, reflectedName: atkCard.name, reflectedPhasing: true, skipPush: true });
+        return;
+      }
+      pushLog(`Sniper Rescue failed (d8: ${rollSummary}) — ${defender.name} takes the hit!`);
+      applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom, fromSiege });
+      return;
+    }
+
+    // 5. Lunge-In / Body-Block Rescue ("Get down, Mr. President!"):
+    // Rescuer ALWAYS steps into defender's space; on fail, the RESCUER takes the damage instead of defender!
+    if (opt.rescueKind === "lunge_counter") {
+      const fromLbl = coordLabel(ally.row, ally.col);
+      const toLbl = coordLabel(defender.row, defender.col);
+      ally.row = defender.row;
+      ally.col = defender.col;
+      if (opt.isBlockStrike) {
+        const barHp = defCard.grantBarrierHp || 50;
+        if (succeeded && calc.prbMode !== "phasing_block") {
+          setUnitDefenseBuff(ally, Math.max(effectiveDefenseBuff(ally), barHp), "barrier");
+          pushLog(`🛡️ BODY-BLOCK RESCUE! ${ally.name} leaped (${fromLbl} → ${toLbl}) with ${defCard.name} (+${barHp} Barrier BEFORE hit) to shield ${defender.name}!`);
+          applyDamageHit(attacker, ally, atkCard, "attack", false, { isLunge, teleportedFrom, fromSiege, skipPush: true, deferPostResolution: true });
+          if (!state.winnerId && ally.hp > 0 && attacker && attacker.hp > 0) {
+            pushLog(`${ally.name} smashed back at ${attacker.name} with ${defCard.name}!`);
+            applyDamageHit(ally, attacker, defCard, "counter", false, { skipPush: true });
+            return;
+          }
+          finishNoDamage();
+          return;
+        }
+        // Failed block-strike or PHASING: rescuer still leaps in and takes hit BEFORE barrier, then Crush still strikes back!
+        pushLog(`🛡️ ${ally.name} leaped in (${fromLbl} → ${toLbl}) to shield ${defender.name}, taking the hit directly!`);
+        applyDamageHit(attacker, ally, atkCard, "attack", false, { isLunge, teleportedFrom, fromSiege, skipPush: true, deferPostResolution: true });
+        if (!state.winnerId && ally.hp > 0) {
+          setUnitDefenseBuff(ally, Math.max(effectiveDefenseBuff(ally), barHp), "barrier");
+          if (attacker && attacker.hp > 0) {
+            pushLog(`${ally.name}'s ${defCard.name} CRUSH still slammed ${attacker.name} back (+${barHp} Barrier)!`);
+            applyDamageHit(ally, attacker, defCard, "counter", false, { skipPush: true });
+            return;
+          }
+        }
+        finishNoDamage();
+        return;
+      }
+
+      if (succeeded) {
+        state.hitFx = { row: ally.row, col: ally.col, text: "RESCUE COUNTER!", fxType: "counter", framesLeft: 48, maxFrames: 48 };
+        pushLog(`🛡️ RESCUE COUNTER! ${ally.name} lunged (${fromLbl} → ${toLbl}) and countered ${attacker.name}'s ${atkCard.name} with ${defCard.name}!`);
+        applyDamageHit(ally, attacker, defCard, "counter", false, { skipPush: true });
+        return;
+      }
+
+      pushLog(`🛡️ Rescue Counter failed (d8: ${rollSummary}) — ${ally.name} leaped (${fromLbl} → ${toLbl}) in front of ${defender.name} and took the hit instead!`);
+      applyDamageHit(attacker, ally, atkCard, "attack", false, { isLunge, teleportedFrom, fromSiege });
+      return;
+    }
+
+    applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom, fromSiege });
+  }
+
   function resolveReactionSkip() {
     const pa = state.pendingAttack;
     if (!pa || !canControlSide(pa.defenderId)) return;
@@ -12171,6 +13004,22 @@
     const fromSiege = !!pa.fromSiege;
     const teleportedFrom = pa.teleportedFrom ? { ...pa.teleportedFrom } : null;
     const savedPa = pa.isStoneSlam ? { ...pa } : null;
+
+    // Co-Op RESCUE check: when defender picks "Take the hit", pass to alive ally if they have feasible rescue cards!
+    if (isCoopGauntletMode() && !pa.rescueAttempted && (pa.defenderId === "p1" || pa.defenderId === "p2")) {
+      const allyId = opponentIdOf(pa.defenderId);
+      const ally = state.units[allyId];
+      if (ally && ally.hp > 0 && getValidRescueOptions(pa, ally).length > 0) {
+        pa.rescueAttempted = true;
+        pa.phase = "rescue_choose";
+        pa.rescuerId = allyId;
+        pushLog(`${defender.name} chose to take the hit — ${ally.name} has a chance to RESCUE them!`);
+        renderPendingAttackModal();
+        syncUI();
+        return;
+      }
+    }
+
     closeReactionOverlay();
     if (savedPa) {
       finalizeTileStoneSlam(savedPa, "hit");
@@ -12291,7 +13140,9 @@
       }
       return;
     }
-    if (pa.phase === "quick_draw_choose" && isLocalPlayerSide(pa.defenderId)) {
+    if (pa.phase === "rescue_choose") {
+      renderRescueChoose();
+    } else if (pa.phase === "quick_draw_choose" && isLocalPlayerSide(pa.defenderId)) {
       renderReactionQuickDraw();
     } else if (pa.phase === "recall_choose" && isLocalPlayerSide(pa.defenderId)) {
       renderReactionRecall();
@@ -13934,6 +14785,10 @@
       sendGuestAction("REACT_CONTINUE", { returnToPulled: !!returnToPulled });
       return;
     }
+    if (pa.clash.isRescue) {
+      resolveRescueContinue(pa);
+      return;
+    }
     const attacker = getCombatUnitById(pa.attackerId);
     const defender = state.units[pa.defenderId];
     const atkCard = BATTLE_CARDS[pa.atkCardId];
@@ -14509,9 +15364,13 @@
                     ? "Evasive Dodge"
                     : "Defensive Block";
 
-    document.getElementById("react-title").textContent = `${kindTitle} — ${formatPrb(calc.prb, calc)}`;
-    document.getElementById("react-sub").textContent =
-      `${defender.name}'s ${defCard.name} (${isIntercept ? "INTERCEPT" : isDeflectShot ? "DEFLECT" : effReactKind}) vs ${attacker.name}'s ${pa.isStoneSlam ? "Pushed Tile Stone" : atkCard.name}`;
+    const isRescueClash = Boolean(pa.clash.isRescue);
+    const rescuerUnit = isRescueClash ? state.units[pa.clash.rescuerId] : null;
+    const clashTitlePrefix = isRescueClash ? "🛡️ RESCUE · " : "";
+    document.getElementById("react-title").textContent = `${clashTitlePrefix}${kindTitle} — ${formatPrb(calc.prb, calc)}`;
+    document.getElementById("react-sub").textContent = isRescueClash && rescuerUnit
+      ? `${rescuerUnit.name} rescuing ${defender.name} with ${defCard.name}${calc.valorBoosted ? " (VALOR! Stat → 3)" : ""} vs ${attacker.name}'s ${pa.isStoneSlam ? "Pushed Tile Stone" : atkCard.name}`
+      : `${defender.name}'s ${defCard.name} (${isIntercept ? "INTERCEPT" : isDeflectShot ? "DEFLECT" : effReactKind}) vs ${attacker.name}'s ${pa.isStoneSlam ? "Pushed Tile Stone" : atkCard.name}`;
 
     const body = document.getElementById("react-body");
     const statDiffStr = calc.statDiff > 0 ? `+${calc.statDiff}` : String(calc.statDiff);
@@ -14538,7 +15397,7 @@
         <div class="clash-steps">
           <div class="clash-step">
             <div class="clash-step-lbl">1. Stat Compare</div>
-            <div>Def ${calc.defStatLabel} (${calc.defStatVal}) vs Atk ${atkCard.statLabel} (${calc.atkStatVal}) → <strong>${statDiffStr}</strong></div>
+            <div>${isRescueClash ? "Rescue" : "Def"} ${calc.defStatLabel} (${calc.defStatVal}${calc.valorBoosted ? " · VALOR!" : ""}) vs Atk ${atkCard.statLabel} (${calc.atkStatVal}) → <strong>${statDiffStr}</strong></div>
           </div>
           <div class="clash-step">
             <div class="clash-step-lbl">2. Matchup Mod</div>
@@ -14644,6 +15503,53 @@
       const atkDmg = pa.isStoneSlam ? pa.slamDmg : calcCardDamage(atkCard, attacker, isShot);
       const atkSourceName = pa.isStoneSlam ? "Pushed Tile Stone" : atkCard.name;
       actEl.innerHTML = "";
+
+      if (pa.clash.isRescue && pa.clash.rescueOpt) {
+        const rOpt = pa.clash.rescueOpt;
+        const rAlly = state.units[pa.clash.rescuerId];
+        if (succeeded && calc.prbMode === "phasing_block") {
+          outEl.className = "clash-outcome failed";
+          outEl.textContent = `PHASING! ${rAlly.name}'s cover/barrier activates, but ${atkCard.name} passes straight through to hit ${defender.name} for ${atkDmg} DMG!`;
+        } else if (succeeded) {
+          outEl.className = "clash-outcome success";
+          if (rOpt.rescueKind === "pull_ally") {
+            outEl.textContent = `RESCUE SUCCESS! ${rAlly.name} pulls ${defender.name} to safety at ${coordLabel(rOpt.landRow, rOpt.landCol)} (0 DMG)!`;
+          } else if (rOpt.rescueKind === "push_stone" || rOpt.rescueKind === "drop_cover") {
+            outEl.textContent = `RESCUE BLOCK! ${rAlly.name} shields ${defender.name} with a Tile Stone at ${coordLabel(rOpt.placeRow, rOpt.placeCol)} (0 DMG to ${defender.name})!`;
+          } else if (rOpt.rescueKind === "intercept") {
+            outEl.textContent = pa.isGrenade
+              ? `SNIPER RESCUE! ${rAlly.name} shoots ${atkCard.name} out of midair (0 DMG to either side)!`
+              : `SNIPER RESCUE! ${rAlly.name} shoots down ${atkCard.name} and bounces PHASING DMG back at ${attacker.name}!`;
+          } else if (rOpt.rescueKind === "lunge_counter" && rOpt.isBlockStrike) {
+            outEl.textContent = `BODY-BLOCK RESCUE! ${rAlly.name} leaps in with +50 Barrier to take the hit for ${defender.name} & smashes ${attacker.name} back!`;
+          } else {
+            outEl.textContent = `RESCUE COUNTER! ${rAlly.name} leaps in to save ${defender.name} and counter-strikes ${attacker.name}!`;
+          }
+        } else {
+          outEl.className = "clash-outcome failed";
+          if (rOpt.rescueKind === "lunge_counter") {
+            outEl.textContent = rOpt.isBlockStrike
+              ? `RESCUE BLOCK FAILED! ${rAlly.name} leaps in front of ${defender.name} and takes the hit instead — then CRUSH still slams ${attacker.name} back!`
+              : `RESCUE FAILED! ${rAlly.name} leaps in front of ${defender.name} and takes ${atkDmg} DMG instead!`;
+          } else {
+            outEl.textContent = `RESCUE FAILED! ${defender.name} takes ${atkDmg} DMG from ${atkSourceName}!`;
+          }
+        }
+        if (isLocalPlayerSide(pa.clash.rescuerId)) {
+          const contBtn = document.createElement("button");
+          contBtn.type = "button";
+          contBtn.className = "mp-btn primary";
+          contBtn.textContent = "Continue";
+          contBtn.addEventListener("click", () => resolveReactionContinue(false));
+          actEl.appendChild(contBtn);
+        } else {
+          const w = document.createElement("div");
+          w.className = "react-wait-box";
+          w.textContent = `Waiting for ${rAlly.name} to continue…`;
+          actEl.appendChild(w);
+        }
+        return;
+      }
 
       if (succeeded && effReactKind === "DODGE" && !defCard.stationaryDodge && !defCard.dodgeStrike && pa.clash.reactMode !== "palm_grapple_dodge") {
         const rawNeighbors = getCardinalNeighbors(defender.row, defender.col);
@@ -19348,7 +20254,12 @@
       ctx.restore();
     }
 
-    function drawPhantasm3D(obj, wx, wy, zFloor) {
+    function drawPhantasm3D(obj, wx, wy, zFloor, slotDx = 0) {
+      const refGround = proj.project(wx, wy, zFloor + 0.35);
+      const shiftX = slotDx ? snapDev(slotDx * snapPxScale(refGround.k)) : 0;
+      ctx.save();
+      if (shiftX) ctx.translate(shiftX, 0);
+      try {
       const p1P = proj.project(tileWx(state.units.p1.col), tileWy(state.units.p1.row), zFloor + 0.35);
       const seed = (obj.id && obj.id.charCodeAt(obj.id.length - 1)) || 0;
 
@@ -19542,6 +20453,9 @@
       if (fl.tilt) ctx.rotate(fl.tilt);
       ctx.drawImage(sp, -w * 0.5, -h * 0.5, w, h);
       ctx.restore();
+      } finally {
+        ctx.restore();
+      }
     }
 
     // Shared-space PvE Clash pose: Player 1 (clash.r on left) vs Phantasm clash sprite (on right, keeping to its side!)
@@ -19689,8 +20603,8 @@
       ? Math.max(0.75, rawK * 0.90)
       : Math.max(1, Math.round(rawK * 0.90 * dpr)) / dpr;
     const snapDev = (v) => Math.round(v * dpr) / dpr;
-    const shared = !isMenuMode() && areSharingSpace() && !state.activePathAnim;
-    const pveClashPhantasms = (isPveMode() && !state.activePathAnim)
+    const shared = !isMenuMode() && areHostilePlayersSharingSpace() && !state.activePathAnim;
+    const pveClashPhantasms = (isSoloPveMode() && !state.activePathAnim)
       ? getLivingPhantasms().filter((ph) =>
           ph.row === state.units.p1.row &&
           ph.col === state.units.p1.col &&
@@ -19747,6 +20661,11 @@
         }
         if (item.kind === "drone") {
           drawScoutDrone3D(item.obj, item.wx, item.wy, item.zFloor);
+          continue;
+        }
+        if (item.kind === "phantasm") {
+          const phSlot = (state.objectAnim && state.objectAnim.objId === item.obj.id) ? 0 : getSharedTileSlotOffset(item.obj.row, item.obj.col, item.obj.id, 13.5).dx;
+          drawPhantasm3D(item.obj, item.wx, item.wy, item.zFloor, phSlot);
           continue;
         }
       const ground = proj.project(clashWx, clashWy, zFloor + 0.35);
@@ -19881,12 +20800,15 @@
           continue;
         }
         if (ur.kind === "phantasm") {
-          drawPhantasm3D(ur.obj, ur.wx, ur.wy, ur.zFloor);
+          const phSlot = (state.objectAnim && state.objectAnim.objId === ur.obj.id) ? 0 : getSharedTileSlotOffset(ur.obj.row, ur.obj.col, ur.obj.id, 13.5).dx;
+          drawPhantasm3D(ur.obj, ur.wx, ur.wy, ur.zFloor, phSlot);
           continue;
         }
         const palKey = ur.uid === "p1" ? P1_PAL_KEY : P2_PAL_KEY;
         const ground = proj.project(ur.wx, ur.wy, ur.zFloor + 0.35);
         const pxScale = snapPxScale(ground.k);
+        const unitSlotDx = ur.moveTarget ? 0 : getSharedTileSlotOffset(state.units[ur.uid].row, state.units[ur.uid].col, ur.uid, 13.5).dx;
+        if (unitSlotDx) ground.x = snapDev(ground.x + unitSlotDx * pxScale);
         const fy = snapDev(ground.y + 1.2 * pxScale);
 
         // Screen-space facing toward movement target (when moving) or opponent (when idle)
@@ -21226,8 +22148,8 @@
         colF = a.col + (b.col - a.col) * ease;
         rowF = a.row + (b.row - a.row) * ease;
       }
-      const sharesWithP1 = isPveMode() && state.units.p1.row === obj.row && state.units.p1.col === obj.col && !(state.objectAnim && state.objectAnim.objId === obj.id);
-      const cx = ORIGIN_X + colF * CELL + CELL / 2 + (sharesWithP1 ? 8 : 0);
+      const phSlot2D = (state.objectAnim && state.objectAnim.objId === obj.id) ? 0 : getSharedTileSlotOffset(obj.row, obj.col, obj.id, 13).dx;
+      const cx = ORIGIN_X + colF * CELL + CELL / 2 + phSlot2D;
       const cy = ORIGIN_Y + rowF * CELL + CELL / 2;
       if (obj.gravCharging || obj.defenseBuff > 0) {
         const gPulse = 0.62 + 0.36 * Math.sin(state.tick * 0.24);
@@ -22338,7 +23260,9 @@
       if (occ.length === 2) {
         sctx.drawImage(sprites.p1, 12, 12, 24, 24, -swEl.width * 0.14, 3, swEl.width * 0.72, swEl.height * 0.72);
         sctx.drawImage(sprites.p2, 12, 12, 24, 24, swEl.width * 0.42, 3, swEl.width * 0.72, swEl.height * 0.72);
-        drawClashSparks(sctx, swEl.width * 0.5, swEl.height * 0.5, Math.max(1.5, swEl.width / 24), P1_PAL_KEY, P2_PAL_KEY, 0);
+        if (!isCoopGauntletMode()) {
+          drawClashSparks(sctx, swEl.width * 0.5, swEl.height * 0.5, Math.max(1.5, swEl.width / 24), P1_PAL_KEY, P2_PAL_KEY, 0);
+        }
       } else if (occ.length === 1) {
         sctx.drawImage(occ[0].id === "p1" ? sprites.p1 : sprites.p2, 10, 10, 28, 28, 2, 2, swEl.width - 4, swEl.height - 4);
       }
@@ -23688,7 +24612,12 @@
             lungePath: Array.isArray(state.pendingAttack.lungePath) ? state.pendingAttack.lungePath.map((p) => ({ row: p.row, col: p.col })) : null,
             pulledFrom: state.pendingAttack.pulledFrom ? { ...state.pendingAttack.pulledFrom } : null,
             teleportedFrom: state.pendingAttack.teleportedFrom ? { ...state.pendingAttack.teleportedFrom } : null,
-            phase: state.pendingAttack.phase === "clash" ? "clash" : "choose",
+            fromSiege: !!state.pendingAttack.fromSiege,
+            rescueAttempted: !!state.pendingAttack.rescueAttempted,
+            rescuerId: state.pendingAttack.rescuerId || null,
+            phase: state.pendingAttack.phase === "clash"
+              ? "clash"
+              : (state.pendingAttack.phase === "rescue_choose" ? "rescue_choose" : "choose"),
             defCardId: state.pendingAttack.defCardId || null,
             clash: state.pendingAttack.clash ? JSON.parse(JSON.stringify(state.pendingAttack.clash)) : null
           }
@@ -24175,6 +25104,28 @@
         net.actingAsSide = "p2";
         try {
           resolveReactionSkip();
+        } finally {
+          net.actingAsSide = null;
+        }
+      }
+      return;
+    }
+    if (action === "RESCUE_SKIP") {
+      if (state.pendingAttack && state.pendingAttack.phase === "rescue_choose" && state.pendingAttack.rescuerId === "p2") {
+        net.actingAsSide = "p2";
+        try {
+          resolveRescueSkip();
+        } finally {
+          net.actingAsSide = null;
+        }
+      }
+      return;
+    }
+    if (action === "RESCUE_REACT") {
+      if (state.pendingAttack && state.pendingAttack.phase === "rescue_choose" && state.pendingAttack.rescuerId === "p2") {
+        net.actingAsSide = "p2";
+        try {
+          startRescueClash(Number(p.optionIdx) || 0);
         } finally {
           net.actingAsSide = null;
         }
