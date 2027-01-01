@@ -2031,6 +2031,12 @@ body {
   border-style: dashed;
 }
 
+.card-tag-pill.tag-intercept {
+  background: rgba(14, 165, 233, 0.28);
+  color: #bae6fd;
+  border-color: rgba(56, 189, 248, 0.85);
+}
+
 .card-tag-pill.tag-test {
   background: rgba(250, 204, 21, 0.22);
   color: #fef08a;
