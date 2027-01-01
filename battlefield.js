@@ -1857,7 +1857,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const PEER_PREFIX = "plh-battle-v1-";
-  const BUILD_VERSION = "v140";
+  const BUILD_VERSION = "v145";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
   const TUTORIAL_VISITED_KEY = "plh_tutorial_visited_v1";
   const SANDBOX_TOUR_SEEN_KEY = "plh_sandbox_tour_seen_v1";
@@ -2203,6 +2203,10 @@
     lastAppliedDramaId: 0,
     lastRenderedClashId: 0,
     suppressBroadcast: false,
+    hasReceivedSync: false,
+    waitingForInitialSync: false,
+    connectTimer: null,
+    syncRetryTimer: null,
     guestGlide: { p1: null, p2: null }
   };
 
@@ -21213,7 +21217,7 @@
       }
     }
     if (netBtnEl) {
-      netBtnEl.classList.toggle("hidden", !isOnlineAppMode());
+      netBtnEl.classList.toggle("hidden", !isOnlineAppMode() && !isCoopGauntletMode());
       netBtnEl.textContent = isOnline() && net.roomCode ? `Room: ${net.roomCode}` : "Online Match";
     }
     if (btnRestartMatchEl) {
@@ -22922,9 +22926,11 @@
     try {
       const url = new URL(window.location.href);
       url.searchParams.set("room", code);
+      if (isCoopGauntletMode()) url.searchParams.set("mode", "coop");
+      else url.searchParams.delete("mode");
       return url.toString();
     } catch (_) {
-      return `?room=${encodeURIComponent(code)}`;
+      return `?room=${encodeURIComponent(code)}${isCoopGauntletMode() ? "&mode=coop" : ""}`;
     }
   }
 
@@ -23076,20 +23082,34 @@
   }
 
   function broadcastNetState(force = false) {
-    if (!isHost() || net.status !== "connected" || !net.conn || !net.conn.open || net.suppressBroadcast) return;
+    if (!isHost() || !net.conn || !net.conn.open || net.suppressBroadcast) return;
+    if (net.status !== "connected") net.status = "connected";
     const snapshot = buildSyncSnapshot();
     const sig = JSON.stringify(snapshot);
     if (!force && sig === net.lastSentSig) return;
     net.lastSentSig = sig;
     try {
-      net.conn.send({ type: "SYNC", snapshot });
-    } catch (_) {}
+      net.conn.send({ type: "SYNC", snapshot: JSON.parse(sig) });
+    } catch (err) {
+      console.warn("[Online] broadcastNetState send failed:", err);
+    }
   }
 
   function applySyncSnapshot(snap) {
     if (!isGuest() || !snap) return;
     const prevP1 = { row: state.units.p1.row, col: state.units.p1.col };
     const prevP2 = { row: state.units.p2.row, col: state.units.p2.col };
+    const prevLobbyMode = net.lobbyMode;
+    const prevColorsSig = `${net.playerColors.p1}|${net.playerColors.p2}`;
+    const prevGauntletModal = state.gauntlet ? state.gauntlet.modalKind : null;
+    const prevWave = state.gauntlet ? state.gauntlet.wave : 0;
+
+    net.hasReceivedSync = true;
+    if (net.syncRetryTimer) {
+      clearInterval(net.syncRetryTimer);
+      net.syncRetryTimer = null;
+    }
+    if (net.status !== "connected") net.status = "connected";
 
     net.suppressBroadcast = true;
     const incomingSize = VALID_GRID_SIZES.includes(Number(snap.gridSize))
@@ -23109,6 +23129,10 @@
     if (snap.lobbyMode === "coop_gauntlet") {
       state.appMode = "gauntlet";
       state.gameMode = "pve";
+      if (gauntletSelectOverlayEl && gauntletSelectOverlayEl.classList.contains("open")) {
+        gauntletSelectOverlayEl.classList.remove("open");
+        gauntletSelectOverlayEl.setAttribute("aria-hidden", "true");
+      }
     } else if (snap.appMode) {
       state.appMode = snap.appMode;
       if (snap.gameMode) state.gameMode = snap.gameMode;
@@ -23117,14 +23141,19 @@
       net.playerColors = { p1: snap.playerColors.p1, p2: snap.playerColors.p2 };
       applyPlayerPalette(net.playerColors.p1, false, false, net.playerColors.p2);
     }
+    let triggerCoopWaveModal = null;
     if (snap.gauntlet) {
-      const prevWave = state.gauntlet ? state.gauntlet.wave : 0;
       state.gauntlet = {
         ...snap.gauntlet,
         lastTickMs: performance.now()
       };
-      if (snap.gauntlet.wave !== prevWave && !snap.gauntlet.modalKind) {
-        closeGauntletModals();
+      if (snap.gauntlet.wave > 0 && !snap.gauntlet.modalKind) {
+        if (snap.gauntlet.wave !== prevWave || prevGauntletModal) {
+          closeGauntletModals();
+        }
+        if (net.modalOpen) closeMpModal();
+      } else if ((snap.gauntlet.modalKind === "cleared" || snap.gauntlet.modalKind === "defeat") && snap.gauntlet.modalKind !== prevGauntletModal) {
+        triggerCoopWaveModal = snap.gauntlet.modalKind;
       }
     } else if (net.lobbyMode !== "coop_gauntlet") {
       state.gauntlet = null;
@@ -23278,6 +23307,18 @@
     }
     syncUI();
     net.suppressBroadcast = false;
+    if (net.waitingForInitialSync) {
+      net.waitingForInitialSync = false;
+      if (!net.namePromptOpen && !net.classPromptOpen && !net.matchStarted) {
+        openNameModal(null);
+      }
+    }
+    if (net.classPromptOpen && (net.lobbyMode !== prevLobbyMode || `${net.playerColors.p1}|${net.playerColors.p2}` !== prevColorsSig)) {
+      renderClassModal();
+    }
+    if (triggerCoopWaveModal && isCoopGauntletMode()) {
+      handleGauntletWaveOutcome(triggerCoopWaveModal === "cleared" ? "p1" : "phantasms");
+    }
     // If both players agreed to a mutual restart (or Host reset/rematched), close overlays & re-prompt Guest to choose a class!
     if (isFreshMutualRestart) {
       if (isCardModalOpen()) closeCardModal();
@@ -23306,6 +23347,15 @@
     if (net.modalOpen) closeMpModal();
     if (net.chatOpen) closeChatModal();
     if (state.pendingAttack) closeReactionOverlay();
+    if (isCoopGauntletMode()) {
+      closeGauntletModals();
+      if (state.gauntlet) {
+        state.gauntlet.wave = 0;
+        state.gauntlet.wavesCleared = 0;
+        state.gauntlet.modalKind = null;
+        state.gauntlet.timerRunning = false;
+      }
+    }
     exitAdminBoardModes();
     resetBattlefield();
     pushLog("[Online] Both players agreed to restart! Battlefield reset — choose your classes!");
@@ -23626,6 +23676,16 @@
   }
 
   function destroyPeer() {
+    if (net.connectTimer) {
+      clearTimeout(net.connectTimer);
+      net.connectTimer = null;
+    }
+    if (net.syncRetryTimer) {
+      clearInterval(net.syncRetryTimer);
+      net.syncRetryTimer = null;
+    }
+    net.hasReceivedSync = false;
+    net.waitingForInitialSync = false;
     if (net.conn) {
       try { net.conn.close(); } catch (_) {}
       net.conn = null;
@@ -24196,6 +24256,29 @@
     net.lobbyMode = chosenLobbyMode;
     state.appMode = chosenLobbyMode === "coop_gauntlet" ? "gauntlet" : "online";
     state.gameMode = chosenLobbyMode === "coop_gauntlet" ? "pve" : "pvp";
+    state.battlefieldName = chosenLobbyMode === "coop_gauntlet" ? "Co-Op Gauntlet Lobby" : "Online Arena";
+    if (chosenLobbyMode === "coop_gauntlet") {
+      closeGauntletModals();
+      state.gauntlet = {
+        isCoop: true,
+        classId: "memory",
+        p2ClassId: "memory",
+        wave: 0,
+        wavesCleared: 0,
+        themeName: "",
+        gridSize: 5,
+        waveStartPhantasms: 0,
+        totalKills: 0,
+        elapsedMs: 0,
+        timerRunning: false,
+        lastTickMs: 0,
+        modalKind: null,
+        carriedHp: null,
+        carriedHpP2: null
+      };
+    } else {
+      state.gauntlet = null;
+    }
     const code = generateRoomCode();
     net.mode = "host";
     net.localSide = "p1";
@@ -24235,12 +24318,15 @@
     });
 
     peer.on("connection", (conn) => {
-      if (net.conn && net.conn.open) {
+      if (net.conn && net.conn.open && net.conn !== conn) {
         try { conn.close(); } catch (_) {}
         return;
       }
       net.conn = conn;
-      conn.on("open", () => {
+      let opened = false;
+      const onHostConnOpen = () => {
+        if (opened || net.conn !== conn) return;
+        opened = true;
         net.status = "connected";
         net.errorMsg = "";
         net.lastSentSig = "";
@@ -24249,10 +24335,16 @@
         refreshReachable();
         syncUI();
         broadcastNetState(true);
-      });
+      };
+      if (conn.open) onHostConnOpen();
+      else conn.on("open", onHostConnOpen);
       conn.on("data", (data) => {
         if (!data) return;
-        if (data.type === "ACTION") handleGuestAction(data);
+        if (net.conn === conn && !opened) onHostConnOpen();
+        if (data.type === "REQUEST_SYNC") {
+          net.lastSentSig = "";
+          broadcastNetState(true);
+        } else if (data.type === "ACTION") handleGuestAction(data);
         else if (data.type === "RESTART_CTRL") handleHostRestartMessage("p2", data.decision);
         else if (data.type === "CHAT" && data.msg) receiveChatMessage(data.msg);
         else if (data.type === "SET_NAME") {
@@ -24326,13 +24418,21 @@
       renderMpModal();
       return;
     }
+    const expectedLobbyMode = net.lobbyMode === "coop_gauntlet" ? "coop_gauntlet" : "duel";
     destroyPeer();
-    state.gameMode = "pvp";
+    net.lobbyMode = expectedLobbyMode;
+    state.gameMode = expectedLobbyMode === "coop_gauntlet" ? "pve" : "pvp";
+    if (expectedLobbyMode === "coop_gauntlet") {
+      state.appMode = "gauntlet";
+      closeGauntletModals();
+    }
     net.mode = "guest";
     net.localSide = "p2";
     net.roomCode = code;
     net.status = "connecting";
     net.errorMsg = "";
+    net.hasReceivedSync = false;
+    net.waitingForInitialSync = false;
     net.chatMessages = [];
     net.unreadChat = 0;
     net.classPromptOpen = false;
@@ -24352,18 +24452,59 @@
     const peer = new Peer(undefined, { debug: 1 });
     net.peer = peer;
 
+    net.connectTimer = setTimeout(() => {
+      if (isGuest() && net.peer === peer && net.status === "connecting") {
+        net.status = "error";
+        net.errorMsg = `Timed out connecting to Room ${code}. Make sure the Host still has the room open and neither player has a VPN/firewall blocking peer-to-peer connections.`;
+        openMpModal(code);
+        syncUI();
+      }
+    }, 15000);
+
     peer.on("open", () => {
-      const conn = peer.connect(PEER_PREFIX + code.toLowerCase(), { reliable: true });
+      if (net.peer !== peer) return;
+      const conn = peer.connect(PEER_PREFIX + code.toLowerCase(), { reliable: true, serialization: "json" });
       net.conn = conn;
-      conn.on("open", () => {
+      let opened = false;
+      const onGuestConnOpen = () => {
+        if (opened || net.conn !== conn) return;
+        opened = true;
+        if (net.connectTimer) {
+          clearTimeout(net.connectTimer);
+          net.connectTimer = null;
+        }
         net.status = "connected";
         net.errorMsg = "";
         pushSystemChat(`Connected to Room ${code}!`);
-        openNameModal(null);
+        try { conn.send({ type: "REQUEST_SYNC" }); } catch (_) {}
+        let syncTries = 0;
+        if (net.syncRetryTimer) clearInterval(net.syncRetryTimer);
+        net.syncRetryTimer = setInterval(() => {
+          if (!isGuest() || net.conn !== conn || net.hasReceivedSync || !conn.open || syncTries >= 12) {
+            if (net.syncRetryTimer) { clearInterval(net.syncRetryTimer); net.syncRetryTimer = null; }
+            return;
+          }
+          syncTries++;
+          try { conn.send({ type: "REQUEST_SYNC" }); } catch (_) {}
+        }, 700);
+        if (net.hasReceivedSync) {
+          if (!net.namePromptOpen && !net.classPromptOpen && !net.matchStarted) openNameModal(null);
+        } else {
+          net.waitingForInitialSync = true;
+          setTimeout(() => {
+            if (isGuest() && net.conn === conn && net.waitingForInitialSync) {
+              net.waitingForInitialSync = false;
+              if (!net.namePromptOpen && !net.classPromptOpen && !net.matchStarted) openNameModal(null);
+            }
+          }, 700);
+        }
         syncUI();
-      });
+      };
+      if (conn.open) onGuestConnOpen();
+      else conn.on("open", onGuestConnOpen);
       conn.on("data", (data) => {
         if (!data) return;
+        if (net.conn === conn && !opened) onGuestConnOpen();
         if (data.type === "SYNC" && data.snapshot) {
           applySyncSnapshot(data.snapshot);
         } else if (data.type === "CHAT" && data.msg) {
@@ -24371,7 +24512,9 @@
         }
       });
       conn.on("close", () => {
-        if (isGuest()) {
+        if (isGuest() && net.conn === conn) {
+          if (net.connectTimer) { clearTimeout(net.connectTimer); net.connectTimer = null; }
+          if (net.syncRetryTimer) { clearInterval(net.syncRetryTimer); net.syncRetryTimer = null; }
           net.status = "error";
           net.errorMsg = "Disconnected from Host. You can rejoin with the same Room Code or switch to Local Hot-Seat.";
           openMpModal();
@@ -24379,13 +24522,18 @@
         }
       });
       conn.on("error", () => {
-        net.status = "error";
-        net.errorMsg = `Could not reach Room ${code}. Double-check the Room Code and make sure the Host still has the page open.`;
-        syncUI();
+        if (isGuest() && net.conn === conn) {
+          if (net.connectTimer) { clearTimeout(net.connectTimer); net.connectTimer = null; }
+          net.status = "error";
+          net.errorMsg = `Could not reach Room ${code}. Double-check the Room Code and make sure the Host still has the page open.`;
+          syncUI();
+        }
       });
     });
 
     peer.on("error", (err) => {
+      if (net.peer !== peer) return;
+      if (net.connectTimer) { clearTimeout(net.connectTimer); net.connectTimer = null; }
       net.status = "error";
       net.errorMsg = err && err.type === "peer-unavailable"
         ? `Room ${code} was not found. Make sure the Host has opened the room and check the code.`
@@ -24563,12 +24711,14 @@
       codeCard.className = "mp-card";
       const inviteUrl = getInviteUrl(net.roomCode);
       codeCard.innerHTML = `
-        <div class="mp-card-title">Room Code (Share with Player 2)</div>
+        <div class="mp-card-title">${isCoopGauntletMode() ? "Co-Op Gauntlet Room Code (Share with Player 2)" : "Room Code (Share with Player 2)"}</div>
         <div class="mp-code-box">
           <span class="mp-code-val">${net.roomCode}</span>
           <button type="button" id="mp-copy-link-btn" class="mp-btn info">Copy Invite Link</button>
         </div>
-        <div class="mp-card-desc">${net.matchStarted ? "Match in progress — Admin Console is now locked." : "Pre-Match: Admin Console is unlocked until the first move is made!"}</div>
+        <div class="mp-card-desc">${isCoopGauntletMode()
+          ? (net.matchStarted ? "Co-Op Gauntlet in progress — survive as many Phantasm waves as you can!" : "Wave 1 launches automatically once both players lock in their Classes!")
+          : (net.matchStarted ? "Match in progress — Admin Console is now locked." : "Pre-Match: Admin Console is unlocked until the first move is made!")}</div>
       `;
       body.appendChild(codeCard);
       const copyBtn = codeCard.querySelector("#mp-copy-link-btn");
@@ -24622,26 +24772,28 @@
         turnCard.appendChild(row);
         body.appendChild(turnCard);
 
-        const sizeCard = document.createElement("div");
-        sizeCard.className = "mp-card";
-        sizeCard.innerHTML = `<div class="mp-card-title">Battlefield Size (${GRID_SIZE}×${GRID_SIZE})</div>`;
-        const sRow = document.createElement("div");
-        sRow.className = "mp-row";
-        VALID_GRID_SIZES.forEach((sz) => {
-          const sBtn = document.createElement("button");
-          sBtn.type = "button";
-          sBtn.className = "mp-btn" + (GRID_SIZE === sz ? " primary" : "");
-          sBtn.style.flex = "1";
-          sBtn.dataset.mpLobbySize = String(sz);
-          sBtn.textContent = `${sz}×${sz}`;
-          sBtn.addEventListener("click", () => {
-            setBattlefieldSize(sz);
-            renderMpModal(prefillCode);
+        if (!isCoopGauntletMode()) {
+          const sizeCard = document.createElement("div");
+          sizeCard.className = "mp-card";
+          sizeCard.innerHTML = `<div class="mp-card-title">Battlefield Size (${GRID_SIZE}×${GRID_SIZE})</div>`;
+          const sRow = document.createElement("div");
+          sRow.className = "mp-row";
+          VALID_GRID_SIZES.forEach((sz) => {
+            const sBtn = document.createElement("button");
+            sBtn.type = "button";
+            sBtn.className = "mp-btn" + (GRID_SIZE === sz ? " primary" : "");
+            sBtn.style.flex = "1";
+            sBtn.dataset.mpLobbySize = String(sz);
+            sBtn.textContent = `${sz}×${sz}`;
+            sBtn.addEventListener("click", () => {
+              setBattlefieldSize(sz);
+              renderMpModal(prefillCode);
+            });
+            sRow.appendChild(sBtn);
           });
-          sRow.appendChild(sBtn);
-        });
-        sizeCard.appendChild(sRow);
-        body.appendChild(sizeCard);
+          sizeCard.appendChild(sRow);
+          body.appendChild(sizeCard);
+        }
       }
 
       const nameCard = document.createElement("div");
@@ -24764,7 +24916,8 @@
       backBtn.type = "button";
       backBtn.className = "mp-btn";
       backBtn.style.flex = "1";
-      backBtn.textContent = "Back to Battlefield";
+      backBtn.disabled = net.status !== "connected";
+      backBtn.textContent = net.status === "connected" ? "Back to Battlefield" : "Connecting to Host…";
       backBtn.addEventListener("click", closeMpModal);
       gRow.appendChild(backBtn);
       if (isOnlineConnected()) {
@@ -25403,7 +25556,7 @@
     resizeBattlefieldCanvas();
     resetBattlefield();
     if (!fromInviteLink) {
-      openMpModal("");
+      openMpModal("", "duel");
     }
   }
 
@@ -27765,15 +27918,52 @@
   resizeMatrix();
   resizeBattlefieldCanvas();
 
-  // Auto-open & join if opened via ?room=HOPE-XXXX invite link; otherwise start on the 3×3 Main Menu Hub!
+  // Auto-open & join if opened via ?room=HOPE-XXXX (& optional &mode=coop) invite link; otherwise start on the 3×3 Main Menu Hub!
   let joinedViaUrl = false;
   try {
-    const urlRoom = new URLSearchParams(window.location.search).get("room");
+    const urlParams = new URLSearchParams(window.location.search);
+    const urlRoom = urlParams.get("room");
+    const urlMode = urlParams.get("mode");
     if (urlRoom) {
       joinedViaUrl = true;
-      enterOnlineDuelMode(true);
       const norm = normalizeRoomCode(urlRoom);
-      openMpModal(norm);
+      if (urlMode === "coop") {
+        closeSandboxTour(false);
+        closeModeConfirmModal(false);
+        closeGauntletModals();
+        clearScheduledTimeouts();
+        hideMobileSpacePopup(true);
+        state.appMode = "gauntlet";
+        state.gameMode = "pve";
+        state.tutorial = null;
+        state.gauntlet = {
+          isCoop: true,
+          classId: "memory",
+          p2ClassId: "memory",
+          wave: 0,
+          wavesCleared: 0,
+          themeName: "",
+          gridSize: 5,
+          waveStartPhantasms: 0,
+          totalKills: 0,
+          elapsedMs: 0,
+          timerRunning: false,
+          lastTickMs: 0,
+          modalKind: null,
+          carriedHp: null,
+          carriedHpP2: null
+        };
+        GRID_SIZE = 5;
+        lastProj3D = null;
+        getBoardFrameSprite(GRID_SIZE);
+        state.battlefieldName = "Co-Op Gauntlet Lobby";
+        resizeBattlefieldCanvas();
+        resetBattlefield();
+        openMpModal(norm, "coop_gauntlet");
+      } else {
+        enterOnlineDuelMode(true);
+        openMpModal(norm, "duel");
+      }
       let waitTries = 0;
       const waitForPeer = () => {
         if (typeof Peer !== "undefined") {
