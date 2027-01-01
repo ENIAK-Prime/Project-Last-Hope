@@ -21738,11 +21738,16 @@
     }
     const hubMetaBarEl = document.getElementById("hub-meta-bar");
     const hubVerEl = document.getElementById("hub-version-badge");
+    const hubCreditsEl = document.getElementById("hub-credits");
     const hubHeaderEl = document.getElementById("hub-header");
     const hubLockPillEl = document.getElementById("hub-lock-pill");
     if (hubMetaBarEl) {
       hubMetaBarEl.classList.toggle("hidden", !isMenuMode());
       hubMetaBarEl.setAttribute("aria-hidden", isMenuMode() ? "false" : "true");
+    }
+    if (hubCreditsEl) {
+      hubCreditsEl.classList.toggle("hidden", !isMenuMode());
+      hubCreditsEl.setAttribute("aria-hidden", isMenuMode() ? "false" : "true");
     }
     if (hubVerEl && hubVerEl.textContent !== BUILD_VERSION) {
       hubVerEl.textContent = BUILD_VERSION;

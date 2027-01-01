@@ -5052,10 +5052,10 @@ body {
 }
 .game-screen.mode-menu .battlefield-area {
   position: relative;
-  min-height: 640px;
+  min-height: 600px;
   justify-content: center;
-  gap: 8px;
-  padding: 36px 18px 14px;
+  gap: 4px;
+  padding: 8px 18px 8px;
 }
 
 .game-screen.mode-tutorial,
@@ -5091,12 +5091,10 @@ body {
 .hub-meta-bar {
   position: absolute;
   top: 10px;
-  left: 14px;
   right: 14px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  justify-content: flex-end;
   z-index: 8;
   pointer-events: none;
 }
@@ -5105,12 +5103,16 @@ body {
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.02em;
-  color: rgba(203, 213, 225, 0.88);
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: rgba(8, 20, 32, 0.72);
-  border: 1px solid rgba(125, 211, 252, 0.25);
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
+  color: rgba(203, 213, 225, 0.84);
+  text-align: center;
+  padding: 1px 10px;
+  margin-top: 0;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+  z-index: 6;
+}
+.hub-credits.hidden,
+.game-screen:not(.mode-menu) .hub-credits {
+  display: none !important;
 }
 .hub-version-badge {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -5132,8 +5134,6 @@ body {
   .hub-meta-bar {
     position: static;
     width: 100%;
-    flex-wrap: wrap;
-    gap: 6px;
     margin-bottom: 2px;
   }
   .hub-credits {
