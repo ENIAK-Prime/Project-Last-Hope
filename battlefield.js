@@ -1885,7 +1885,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const RELAY_WS_BASE = "wss://plh-relay.project-last-hope.workers.dev";
-  const BUILD_VERSION = "v151";
+  const BUILD_VERSION = "v152";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
   const TUTORIAL_VISITED_KEY = "plh_tutorial_visited_v1";
   const SANDBOX_TOUR_SEEN_KEY = "plh_sandbox_tour_seen_v1";
@@ -17940,6 +17940,7 @@
   function openStatsModal(unitId) {
     if (!canUseAdminTools()) return;
     if (!state.units[unitId]) return;
+    if (unitId === "p2" && isSoloPveMode()) return;
     if (isCardModalOpen()) closeCardModal();
     if (net.modalOpen) closeMpModal();
     if (net.chatOpen) closeChatModal();
@@ -18775,6 +18776,7 @@
     if (uid === "ally_p2" && isPveMode()) {
       if (state.sandboxAllyP2 && state.units.p2.row === hit.row && state.units.p2.col === hit.col) {
         state.sandboxAllyP2 = false;
+        if (state.statsEditorUnitId === "p2") closeStatsModal();
         if (state.activeSide === "p2") state.activeSide = "p1";
         pushLog(`[Admin] Removed Ally P2 from the battlefield (returned to Solo PvE).`);
       } else {
@@ -23157,18 +23159,33 @@
     const sumP1 = document.getElementById("admin-sum-p1");
     const sumP2 = document.getElementById("admin-sum-p2");
     const btnStatsP2 = document.getElementById("btn-stats-p2");
+    const btnStatsPhantasms = document.getElementById("btn-stats-phantasms");
+    const sumPhantasms = document.getElementById("admin-sum-phantasms");
     const hideP1Cls = isOnline() && (!net.classReady.p1 || (!classesReady && net.localSide !== "p1"));
     const hideP2Cls = isOnline() && (!net.classReady.p2 || (!classesReady && net.localSide !== "p2"));
     const p1ClsBadge = hideP1Cls ? "???" : getUnitClass(p1).name;
     const p2ClsBadge = hideP2Cls ? "???" : getUnitClass(p2).name;
     if (sumP1) sumP1.textContent = hideP1Cls ? "??? · ?/?/?" : `${p1ClsBadge} · ${p1.stats.tgh}/${p1.stats.mbl}/${p1.stats.tac}`;
-    if (sumP2) sumP2.textContent = isPveMode()
-      ? `${getLivingPhantasms().length} Active`
-      : (hideP2Cls ? "??? · ?/?/?" : `${p2ClsBadge} · ${p2.stats.tgh}/${p2.stats.mbl}/${p2.stats.tac}`);
-    if (btnStatsP2) {
-      btnStatsP2.disabled = isPveMode();
-      const lblSpan = btnStatsP2.querySelector("span:first-child");
-      if (lblSpan) lblSpan.textContent = isPveMode() ? "Phantasms (PvE)" : "Player 2 Stats";
+    if (isPveMode()) {
+      const p2OffField = isSoloPveMode();
+      if (sumP2) sumP2.textContent = p2OffField
+        ? "Not Placed"
+        : `${p2ClsBadge} · ${p2.stats.tgh}/${p2.stats.mbl}/${p2.stats.tac}`;
+      if (btnStatsP2) {
+        btnStatsP2.disabled = p2OffField;
+        const lblSpan = btnStatsP2.querySelector("span:first-child");
+        if (lblSpan) lblSpan.textContent = "Ally P2 Stats";
+      }
+      if (btnStatsPhantasms) btnStatsPhantasms.classList.remove("hidden");
+      if (sumPhantasms) sumPhantasms.textContent = `${getLivingPhantasms().length} Active`;
+    } else {
+      if (sumP2) sumP2.textContent = hideP2Cls ? "??? · ?/?/?" : `${p2ClsBadge} · ${p2.stats.tgh}/${p2.stats.mbl}/${p2.stats.tac}`;
+      if (btnStatsP2) {
+        btnStatsP2.disabled = false;
+        const lblSpan = btnStatsP2.querySelector("span:first-child");
+        if (lblSpan) lblSpan.textContent = "Player 2 Stats";
+      }
+      if (btnStatsPhantasms) btnStatsPhantasms.classList.add("hidden");
     }
 
     const cardP1 = document.getElementById("card-p1");
