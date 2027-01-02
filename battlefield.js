@@ -2203,7 +2203,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const RELAY_WS_BASE = "wss://plh-relay.project-last-hope.workers.dev";
-  const BUILD_VERSION = "v157";
+  const BUILD_VERSION = "v158";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
   const TUTORIAL_VISITED_KEY = "plh_tutorial_visited_v1";
   const SANDBOX_TOUR_SEEN_KEY = "plh_sandbox_tour_seen_v1";
@@ -11099,6 +11099,7 @@
         barrierNote = ` (+${card.grantBarrierHp} HP barrier!)`;
       }
       const dmg = calcCardDamage(card, activeUnit, asShot);
+      const atkOrigin = { row: activeUnit.row, col: activeUnit.col };
       const teleportedFrom = strike.isTeleport ? { row: activeUnit.row, col: activeUnit.col } : null;
 
       const finishPhantasmHit = () => {
@@ -11121,9 +11122,10 @@
           return { prb: clamped, succeeded, rollStr: rollVals.join("→") };
         };
 
-        // 1. Night Watcher & Stinger Swarm: automatic DODGE (2 MBL; Stinger Swarm gets +2 vs MELEE from Swarm; bypassed by HOMING!)
+        // 1. Night Watcher & Stinger Swarm: automatic spot-DODGE (2 MBL; Stinger Swarm gets +2 vs MELEE from Swarm; bypassed by HOMING & AOE blasts!)
         const isHomingAttack = Boolean(card.homing || (asShot && obj.hunted));
-        if (phSpec.defenseKind === "dodge" && !isHomingAttack) {
+        const isAoeAttack = Boolean(isGrenade || card.aoe);
+        if (phSpec.defenseKind === "dodge" && !isHomingAttack && !isAoeAttack) {
           const atkStatVal = effectiveStat(activeUnit, card.statKey);
           const defStatVal = effectiveStat(obj, "mbl");
           const swarmBonus = (card.kind === "melee" && !asShot && phSpec.swarmMeleeDodgeBonus) ? phSpec.swarmMeleeDodgeBonus : 0;
@@ -11204,8 +11206,16 @@
           }
         }
 
-        // 3. Rogue Builder: Once per turn, attempts a Tile Stone BLOCK reaction (2 STR), raising a 200 HP Tile Stone on an adjacent tile toward the attacker!
-        if (phSpec.defenseKind === "stone_block" && !obj.stoneBlockUsedThisTurn) {
+        // 3. Rogue Builder: Once per turn, attempts a Tile Stone BLOCK reaction (2 STR), raising a 200 HP Tile Stone between it and the attacker!
+        // Aligned with player Tile Stone rules: INVALID vs GRENADEs (lob overhead), adjacent/same-space attacks, pulls, or teleports!
+        const chebOrigin = Math.max(Math.abs(atkOrigin.row - obj.row), Math.abs(atkOrigin.col - obj.col));
+        const canStoneBlockThisAttack = Boolean(
+          !isGrenade &&
+          card.kind !== "grenade" &&
+          chebOrigin > 1 &&
+          (asShot || (strike.isLunge && !strike.isTeleport))
+        );
+        if (phSpec.defenseKind === "stone_block" && !obj.stoneBlockUsedThisTurn && canStoneBlockThisAttack) {
           const isValidStoneSpot = (r, c) =>
             r >= 0 && r < GRID_SIZE && c >= 0 && c < GRID_SIZE &&
             canCreateTileStoneOn(r, c) && tileAt(r, c) !== "mist" &&
@@ -11216,8 +11226,14 @@
               if (dr === 0 && dc === 0) continue;
               const sr = obj.row + dr, sc = obj.col + dc;
               if (!isValidStoneSpot(sr, sc)) continue;
-              const breaksLos = !hasLineOfSight(activeUnit.row, activeUnit.col, obj.row, obj.col, null, { row: sr, col: sc });
-              const distToAtk = Math.hypot(sr - activeUnit.row, sc - activeUnit.col);
+              if (sr === atkOrigin.row && sc === atkOrigin.col) continue;
+              const breaksLos = !hasLineOfSight(atkOrigin.row, atkOrigin.col, obj.row, obj.col, null, { row: sr, col: sc });
+              if (asShot && !breaksLos) continue;
+              if (!asShot) {
+                const distFromOriginCheb = Math.max(Math.abs(sr - atkOrigin.row), Math.abs(sc - atkOrigin.col));
+                if (distFromOriginCheb > 1) continue;
+              }
+              const distToAtk = Math.hypot(sr - atkOrigin.row, sc - atkOrigin.col);
               adjSpots.push({ row: sr, col: sc, breaksLos, distToAtk });
             }
           }
@@ -11257,16 +11273,23 @@
               if (res.succeeded) {
                 emitSfx("block", 0);
                 const newStone = placeStone();
-                const stoneDmg = Math.min(newStone.hp, dmg);
+                const stoneDmg = isSolarPalmCard(card) ? 0 : Math.min(newStone.hp, dmg);
                 newStone.hp = Math.max(0, newStone.hp - stoneDmg);
                 const destroyed = newStone.hp <= 0;
                 if (destroyed) {
                   state.objects = state.objects.filter((o) => o.id !== newStone.id);
                 }
                 state.hitFx = { row: spot.row, col: spot.col, text: destroyed ? "STONE SHATTERED!" : "STONE BLOCK!", fxType: "block", framesLeft: 46, maxFrames: 46 };
-                pushLog(`${obj.name} BLOCKED ${card.name} by setting a Tile Stone at ${coordLabel(spot.row, spot.col)} (${formatPrb(res.prb)}, d8: ${res.rollStr}) — stone absorbed ${dmg} DMG${destroyed ? " and shattered!" : ` (${newStone.hp}/${newStone.maxHp} HP left)!`}${barrierNote}${fangsNote}`);
-                if (isGrenade && card.aoe) {
-                  applyGrenadeAoeSplashAt(activeUnit, card, obj.row, obj.col, obj.id, dmg);
+                pushLog(`${obj.name} BLOCKED ${card.name} by setting a Tile Stone at ${coordLabel(spot.row, spot.col)} (${formatPrb(res.prb)}, d8: ${res.rollStr}) — stone absorbed ${stoneDmg} DMG${destroyed ? " and shattered!" : ` (${newStone.hp}/${newStone.maxHp} HP left)!`}${barrierNote}${fangsNote}`);
+                if (!asShot && strike.isLunge && (activeUnit.row !== atkOrigin.row || activeUnit.col !== atkOrigin.col)) {
+                  const bouncePath = [{ row: activeUnit.row, col: activeUnit.col }, { row: atkOrigin.row, col: atkOrigin.col }];
+                  animateUnitAlongPath(activeUnit.id, bouncePath, 0.2, () => {
+                    syncDroneHuntLocks();
+                    pushLog(`${activeUnit.name} was forced back to ${coordLabel(atkOrigin.row, atkOrigin.col)} opposite the Tile Stone!`);
+                    refreshReachable();
+                    syncUI();
+                  });
+                  return;
                 }
                 refreshReachable();
                 syncUI();
@@ -11392,7 +11415,7 @@
           syncUI();
           return;
         }
-        if (card.id === "solar_fangs" && !asShot && strike.isLunge) {
+        if ((card.id === "solar_fangs" || card.id === "shadow_stinger") && !asShot && strike.isLunge) {
           const jumpOpts = getPushTilesForTarget(obj, 4);
           if (jumpOpts.length > 0) {
             state.pushChoice = {
@@ -16985,7 +17008,7 @@
     }
 
     // Solar Fangs Melee Lunge: optional Jump-Out to any non-Massive space within 2px of target on hit!
-    if (card.id === "solar_fangs" && !isShot && fxType === "attack" && opts && opts.isLunge && !opts.skipPush) {
+    if ((card.id === "solar_fangs" || card.id === "shadow_stinger") && !isShot && fxType === "attack" && opts && opts.isLunge && !opts.skipPush) {
       const jumpOpts = getPushTilesForTarget(victim, 4);
       if (jumpOpts.length > 0) {
         state.pushChoice = {
