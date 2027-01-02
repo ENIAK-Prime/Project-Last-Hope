@@ -2048,7 +2048,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const RELAY_WS_BASE = "wss://plh-relay.project-last-hope.workers.dev";
-  const BUILD_VERSION = "v153";
+  const BUILD_VERSION = "v154";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
   const TUTORIAL_VISITED_KEY = "plh_tutorial_visited_v1";
   const SANDBOX_TOUR_SEEN_KEY = "plh_sandbox_tour_seen_v1";
@@ -28951,36 +28951,43 @@
     return 9;
   }
 
-  function buildGauntletPhantasmRoster(wave, gridSize) {
+  function buildGauntletPhantasmRoster(wave, gridSize, isCoop = false) {
     const pickOne = (arr) => arr[Math.floor(Math.random() * arr.length)];
+    let roster;
+    let extraPool;
     if (wave === 1) {
-      return Math.random() < 0.5
+      roster = Math.random() < 0.5
         ? ["night_watcher", "night_watcher"]
         : ["night_watcher", "lesser_husk"];
-    }
-    if (wave === 2) {
-      return ["stinger_swarm", pickOne(["night_watcher", "lesser_husk"]), pickOne(["night_watcher", "lesser_husk"])];
-    }
-    if (wave === 3) {
-      return ["black_racer", pickOne(["night_watcher", "stinger_swarm"]), pickOne(["lesser_husk", "stinger_swarm"])];
-    }
-    if (wave === 4) {
-      const roster = ["rogue_builder", pickOne(["night_watcher", "stinger_swarm"]), pickOne(["lesser_husk", "black_racer"])];
+      extraPool = ["night_watcher", "lesser_husk"];
+    } else if (wave === 2) {
+      roster = ["stinger_swarm", pickOne(["night_watcher", "lesser_husk"]), pickOne(["night_watcher", "lesser_husk"])];
+      extraPool = ["stinger_swarm", "night_watcher", "lesser_husk"];
+    } else if (wave === 3) {
+      roster = ["black_racer", pickOne(["night_watcher", "stinger_swarm"]), pickOne(["lesser_husk", "stinger_swarm"])];
+      extraPool = ["black_racer", "stinger_swarm", "night_watcher", "lesser_husk"];
+    } else if (wave === 4) {
+      roster = ["rogue_builder", pickOne(["night_watcher", "stinger_swarm"]), pickOne(["lesser_husk", "black_racer"])];
       if (gridSize >= 7) roster.push(pickOne(["night_watcher", "stinger_swarm"]));
+      extraPool = ["rogue_builder", "black_racer", "stinger_swarm", "night_watcher", "lesser_husk"];
+    } else if (wave === 5) {
+      roster = ["rogue_builder", "black_racer", pickOne(["stinger_swarm", "lesser_husk"]), pickOne(["night_watcher", "stinger_swarm"])];
+      extraPool = ["rogue_builder", "black_racer", "stinger_swarm", "night_watcher", "lesser_husk"];
+    } else {
+      const maxCap = (gridSize === 5 ? 5 : gridSize === 7 ? 6 : 7) + (isCoop ? 2 : 0);
+      const count = Math.min(maxCap, 3 + Math.floor(wave / 2) + (isCoop ? 2 : 0));
+      const builders = Math.min(3, 1 + Math.floor((wave - 4) / 3));
+      const racers = Math.min(2, 1 + Math.floor((wave - 5) / 4));
+      roster = [];
+      for (let i = 0; i < builders && roster.length < count; i++) roster.push("rogue_builder");
+      for (let i = 0; i < racers && roster.length < count; i++) roster.push("black_racer");
+      const fillerPool = ["stinger_swarm", "night_watcher", "lesser_husk", "black_racer"];
+      while (roster.length < count) roster.push(pickOne(fillerPool));
       return roster;
     }
-    if (wave === 5) {
-      return ["rogue_builder", "black_racer", pickOne(["stinger_swarm", "lesser_husk"]), pickOne(["night_watcher", "stinger_swarm"])];
+    if (isCoop) {
+      roster.push(pickOne(extraPool), pickOne(extraPool));
     }
-    const maxCap = gridSize === 5 ? 5 : gridSize === 7 ? 6 : 7;
-    const count = Math.min(maxCap, 3 + Math.floor(wave / 2));
-    const builders = Math.min(3, 1 + Math.floor((wave - 4) / 3));
-    const racers = Math.min(2, 1 + Math.floor((wave - 5) / 4));
-    const roster = [];
-    for (let i = 0; i < builders && roster.length < count; i++) roster.push("rogue_builder");
-    for (let i = 0; i < racers && roster.length < count; i++) roster.push("black_racer");
-    const fillerPool = ["stinger_swarm", "night_watcher", "lesser_husk", "black_racer"];
-    while (roster.length < count) roster.push(pickOne(fillerPool));
     return roster;
   }
 
@@ -29421,7 +29428,8 @@
     }
 
     // 4. Spawn Phantasm roster at a fair distance away from P1 (never on hard hazards or structures!)
-    const roster = buildGauntletPhantasmRoster(wave, size);
+    const isCoopWave = Boolean(isCoopGauntletMode() || (state.gauntlet && state.gauntlet.isCoop));
+    const roster = buildGauntletPhantasmRoster(wave, size, isCoopWave);
     const minDistPref = size === 5 ? 3 : size === 7 ? 4 : 5;
     const phantasms = [];
     const occSet = new Set([tileKey(p1Spawn.row, p1Spawn.col), ...objects.map((o) => tileKey(o.row, o.col))]);
