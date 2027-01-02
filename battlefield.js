@@ -38,7 +38,8 @@
       commands: ["solar_edge", "brace_for_impact", "quick_step"],
       modifiable: false,
       localOnly: false,
-      desc: "Basic, all-rounder class. Balanced 3/3/3 stats with a versatile 3-Command toolkit for offense, defense, and mobility."
+      passiveName: "Resilient (+1 PRB)",
+      desc: "Basic, all-rounder class. Balanced 3/3/3 stats with a versatile 3-Command toolkit. PASSIVE: +1 PRB on all defensive reactions & Rescues."
     },
     secure: {
       id: "secure",
@@ -49,7 +50,8 @@
       commands: ["solar_palm", "tile_stone"],
       modifiable: false,
       localOnly: false,
-      desc: "Heavy frontline class prioritizing Strength (5 STR / 1000 HP) at the expense of Mobility (1 MBL / max 3 MP spend per turn). HEAVY: stops pushed Tile Stones right before impact."
+      passiveName: "BASTION & HEAVY",
+      desc: "Heavy frontline class (5 STR / 1000 HP, 1 MBL). PASSIVE (BASTION): HEAVY stops pushed Tile Stones for everyone sharing your space; reacts first to shared-space AOEs and shares BLOCK protection with allies in your space."
     },
     detect: {
       id: "detect",
@@ -59,7 +61,8 @@
       commands: ["solar_edge", "solar_arrow"],
       modifiable: false,
       localOnly: false,
-      desc: "Seeker class prioritizing Tactics (5 TAC / 3 downloads per turn) at the expense of Strength (1 STR / 600 HP)."
+      passiveName: "COUNTER-SAFE Melee",
+      desc: "Seeker class prioritizing Tactics (5 TAC / 3 downloads per turn, 1 STR / 600 HP). PASSIVE: All melee attacks are automatically COUNTER-SAFE."
     },
     breach: {
       id: "breach",
@@ -69,7 +72,8 @@
       commands: ["solar_fangs", "quick_step"],
       modifiable: false,
       localOnly: false,
-      desc: "Stealth skirmisher prioritizing Mobility (5 MBL / +3 MP/turn & full 9 MP burst) at the expense of Tactics (1 TAC / 1 download per turn)."
+      passiveName: "HIDDEN Stealth",
+      desc: "Stealth skirmisher (5 MBL / +3 MP/turn, 1 TAC). PASSIVE (HIDDEN): End your turn with 0 MP spent to turn semi-transparent — blocks all non-HOMING SHOTs (even SMART) & LUNGES until you move, attack, take damage, or an enemy enters your space."
     },
     tester: {
       id: "tester",
@@ -720,10 +724,12 @@
       lungeRangeHalf: 4,         // Can LUNGE (2px range)
       defenseKind: "counter_deflect", // Counters MELEE (Whip Strike Guard 2 TAC) & Deflects SHOT (+2 Calculation!)
       calcDeflectBonus: 2,
+      hasPredatorGaze: true,     // HOMING 3px LOS lock: breaks HIDDEN & marks target HUNTED so ally Phantasms shoot around cover!
+      gazeRangeHalf: 6,
       airborne: false,
       stats: { tgh: 2, mbl: 2, tac: 2 },
       description: "A black serpent with a sinister gaze. Snakes are one of mankind's oldest and deepest fears for a reason...",
-      huntingAdvice: "It's skilled at swatting away projectiles as it approaches. Let it get close and crush it with something heavy!"
+      huntingAdvice: "It's skilled at swatting away projectiles and its HOMING Predator Gaze (3px + LOS) spots HIDDEN players and lets ally Phantasms shoot around cover! Crush it with something heavy!"
     },
     rogue_builder: {
       id: "rogue_builder",
@@ -945,6 +951,98 @@
     return calcGridDistHalf(drone.row, drone.col, target.row, target.col) <= 6; // 3px scan radius while Low Hovering
   }
 
+  function clearPredatorGazeLock(racer, reason = "") {
+    if (!racer || !racer.gazeLockedTargetId) return;
+    const tgt = getCombatUnitById(racer.gazeLockedTargetId);
+    racer.gazeLockedTargetId = null;
+    if (tgt && tgt.hunted && tgt.huntedSource === "gaze" && tgt.huntedBy === racer.id) {
+      tgt.hunted = false;
+      tgt.huntedBy = null;
+      tgt.huntedSource = null;
+      if (reason) {
+        pushLog(`${racer.name}'s Predator Gaze on ${tgt.name} broke (${reason}).`);
+      }
+    }
+  }
+
+  function syncPredatorGazeLocks() {
+    if (!state || !Array.isArray(state.objects)) return;
+    // Clear any stale gaze locks whose Black Racer is no longer alive
+    [state.units.p1, state.units.p2].forEach((u) => {
+      if (!u || !u.hunted || u.huntedSource !== "gaze") return;
+      const racer = objectById(u.huntedBy);
+      if (!racer || racer.hp <= 0) {
+        u.hunted = false;
+        u.huntedBy = null;
+        u.huntedSource = null;
+      }
+    });
+    state.objects.forEach((o) => {
+      if (!isPhantasmObject(o) || !o.gazeLockedTargetId) return;
+      const spec = PHANTASM_CATALOG[o.phantasmType];
+      const maxRange = (spec && spec.gazeRangeHalf) || 6;
+      const tgt = getCombatUnitById(o.gazeLockedTargetId);
+      if (!tgt || tgt.hp <= 0) {
+        clearPredatorGazeLock(o, "");
+        return;
+      }
+      const inRange = calcGridDistHalf(o.row, o.col, tgt.row, tgt.col) <= maxRange;
+      const losOk = hasLineOfSight(o.row, o.col, tgt.row, tgt.col, o.id);
+      if (!inRange || !losOk) {
+        clearPredatorGazeLock(o, !inRange ? "out of 3px range" : "line of sight blocked");
+      }
+    });
+  }
+
+  function tryBlackRacerPredatorGaze(ph) {
+    if (!ph || ph.hp <= 0) return false;
+    const spec = PHANTASM_CATALOG[ph.phantasmType];
+    if (!spec || !spec.hasPredatorGaze) return false;
+    const maxRange = spec.gazeRangeHalf || 6;
+    const living = getLivingPlayers();
+    const candidates = living.filter((u) =>
+      calcGridDistHalf(ph.row, ph.col, u.row, u.col) <= maxRange &&
+      hasLineOfSight(ph.row, ph.col, u.row, u.col, ph.id)
+    );
+    if (candidates.length === 0) return false;
+    // Prioritize HIDDEN players first (Predator Gaze is HOMING!), then non-Hunted players!
+    candidates.sort((a, b) => {
+      const aHid = isUnitHidden(a) ? 0 : 1;
+      const bHid = isUnitHidden(b) ? 0 : 1;
+      if (aHid !== bHid) return aHid - bHid;
+      const aHunt = isTargetHunted(a) ? 1 : 0;
+      const bHunt = isTargetHunted(b) ? 1 : 0;
+      if (aHunt !== bHunt) return aHunt - bHunt;
+      return calcGridDistHalf(ph.row, ph.col, a.row, a.col) - calcGridDistHalf(ph.row, ph.col, b.row, b.col);
+    });
+    const tgt = candidates[0];
+    if (ph.gazeLockedTargetId === tgt.id && tgt.hunted && tgt.huntedSource === "gaze" && !isUnitHidden(tgt)) {
+      return false;
+    }
+    // Persist existing lock: if already locked onto a valid living target, only allow switching targets roughly every other turn
+    if (ph.gazeLockedTargetId && ph.gazeLockedTargetId !== tgt.id) {
+      const prevTgt = getCombatUnitById(ph.gazeLockedTargetId);
+      const prevValid = prevTgt && prevTgt.hp > 0 && calcGridDistHalf(ph.row, ph.col, prevTgt.row, prevTgt.col) <= maxRange && hasLineOfSight(ph.row, ph.col, prevTgt.row, prevTgt.col, ph.id);
+      if (prevValid) {
+        const turnsSinceGaze = state.turnNumber - (ph.gazeLastUsedTurn || -99);
+        if (turnsSinceGaze < 2) return false;
+        if (!isUnitHidden(tgt) && Math.random() >= 0.5) return false;
+      }
+      clearPredatorGazeLock(ph, "switched prey");
+    }
+    ph.gazeLockedTargetId = tgt.id;
+    ph.gazeLastUsedTurn = state.turnNumber;
+    const wasHidden = isUnitHidden(tgt);
+    tgt.hunted = true;
+    tgt.huntedBy = ph.id;
+    tgt.huntedAppliedTurn = state.turnNumber;
+    tgt.huntedSource = "gaze";
+    if (wasHidden) clearUnitHidden(tgt, "spotted by Black Racer's Predator Gaze");
+    state.hitFx = { row: tgt.row, col: tgt.col, text: "PREDATOR GAZE!", fxType: "attack", framesLeft: 48, maxFrames: 48 };
+    pushLog(`🐍 ${ph.name} locked PREDATOR GAZE (HOMING · 3px) onto ${tgt.name}${wasHidden ? " — HIDDEN broken!" : ""} (ally Phantasms can now shoot around obstacles)!`);
+    return true;
+  }
+
   function syncDroneHuntLocks() {
     if (!state || !Array.isArray(state.objects)) return;
     state.objects.forEach((o) => {
@@ -958,6 +1056,7 @@
         clearDroneHuntLock(o, "out of 3px Low-Hover scan range");
       }
     });
+    syncPredatorGazeLocks();
   }
 
   function getScoutDronePlacementTiles(user) {
@@ -1059,6 +1158,65 @@
     return Boolean(unit && unit.hunted);
   }
 
+  function isMemoryClass(unit) {
+    return Boolean(unit && unit.classId === "memory");
+  }
+
+  function isDetectClass(unit) {
+    return Boolean(unit && unit.classId === "detect");
+  }
+
+  function isBreachClass(unit) {
+    return Boolean(unit && unit.classId === "breach");
+  }
+
+  function isSecureClass(unit) {
+    return Boolean(unit && unit.classId === "secure");
+  }
+
+  function isEffectiveCounterSafe(attacker, card, isShot = false) {
+    if (isShot || !card || card.kind !== "melee") return false;
+    return Boolean(card.counterSafe || isDetectClass(attacker));
+  }
+
+  function isUnitHidden(unit) {
+    return Boolean(unit && unit.hidden && unit.hp > 0);
+  }
+
+  function clearUnitHidden(unit, reason = "") {
+    if (!unit || !unit.hidden) return false;
+    unit.hidden = false;
+    if (reason) {
+      pushLog(`👁️ ${unit.name} is no longer HIDDEN (${reason})!`);
+    }
+    return true;
+  }
+
+  function breakHiddenIfEnemyOnSameTile(mover) {
+    if (!mover || mover.hp <= 0) return;
+    const checkList = [state.units.p1, state.units.p2];
+    checkList.forEach((u) => {
+      if (!u || !isUnitHidden(u) || u.id === mover.id) return;
+      if (areUnitsAllied(mover, u)) return;
+      if (u.row === mover.row && u.col === mover.col) {
+        clearUnitHidden(u, `${mover.name} entered their space`);
+      }
+    });
+  }
+
+  function canTargetHiddenUnit(attacker, target, card, isShot = false) {
+    if (!isUnitHidden(target)) return true;
+    if (!attacker || !target) return false;
+    // Direct in-their-face strike on the same space always spots & hits!
+    if (attacker.row === target.row && attacker.col === target.col) return true;
+    // Space-targeted AOE Grenades (Vulcan Shell) can blast a Hidden player's tile and flush them out!
+    if (card && card.kind === "grenade") return true;
+    // Only HOMING attacks (or HUNTED targets) can target a Hidden unit from range — HIDDEN overrides SMART!
+    if (card && card.homing) return true;
+    if (isShot && isTargetHunted(target)) return true;
+    return false;
+  }
+
   // Compute defender's PRB for ANY Reaction card:
   // COUNTER/DEFLECT -> Defender TAC + Style triangle (±2/0 vs Melee, +2 CRUSH vs non-CRUSH, 0 vs Shot, -2 vs HEAVY Shot) (+2 Training Mat) (+2 Shot range penalty)
   // DODGE           -> Defender MBL (+2 Fog Space) (+2 Shot range penalty)
@@ -1112,7 +1270,9 @@
 
     const defStatVal = effectiveStat(defender, defStatKey);
     const statDiff = defStatVal - atkStatVal;
-    const prb = Math.max(-4, Math.min(4, statDiff + styleAdv + tileBonus + rangeBonus + heavyPenalty));
+    const passiveBonus = isMemoryClass(defender) ? 1 : 0;
+    const passiveBonusLabel = passiveBonus > 0 ? "MEMORY (+1 PRB)" : "";
+    const prb = Math.max(-4, Math.min(4, statDiff + styleAdv + tileBonus + rangeBonus + heavyPenalty + passiveBonus));
 
     const isStoneSlam = Boolean(state.pendingAttack && state.pendingAttack.isStoneSlam);
     const isGrenadeAtk = Boolean(!isStoneSlam && atkCard.kind === "grenade");
@@ -1174,6 +1334,8 @@
       rangeBonusLabel,
       heavyPenalty,
       heavyPenaltyLabel,
+      passiveBonus,
+      passiveBonusLabel,
       prb,
       prbMode,
       prbReason,
@@ -1511,6 +1673,7 @@
       defenseBuffType: null, // null | "temp_block" | "barrier" | "siege_barrier"
       demonTime: false,      // Demon Time buff active until start of unit's next turn
       siegeState: null,      // null | "setup" | "active"
+      hidden: false,         // BREACH stealth buff (0 MP spent on turn -> untargetable by non-HOMING SHOT/LUNGE)
       stunned: false,
       hunted: false,         // HUNT debuff (incoming SHOTs become SMART & HOMING)
       huntedBy: null,        // unitId of the hunter who applied HUNT
@@ -1885,7 +2048,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const RELAY_WS_BASE = "wss://plh-relay.project-last-hope.workers.dev";
-  const BUILD_VERSION = "v152";
+  const BUILD_VERSION = "v153";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
   const TUTORIAL_VISITED_KEY = "plh_tutorial_visited_v1";
   const SANDBOX_TOUR_SEEN_KEY = "plh_sandbox_tour_seen_v1";
@@ -2325,6 +2488,8 @@
       defenseBuff: initBarrier,
       defenseBuffType: initBarrier > 0 ? "barrier" : null,
       stoneBlockUsedThisTurn: false,
+      gazeLockedTargetId: null,
+      gazeLastUsedTurn: -99,
       gravCharging: false,
       mblPenalty: 0,
       mblPenaltySource: null,
@@ -3602,8 +3767,13 @@
     for (let r = 0; r < GRID_SIZE; r++) {
       for (let c = 0; c < GRID_SIZE; c++) {
         if (!getCraterResultTile(tileAt(r, c))) continue;
-        if (state.units.p1.row === r && state.units.p1.col === c) continue;
-        if (!isPveMode() && state.units.p2.row === r && state.units.p2.col === c) continue;
+        const p1Here = state.units.p1.hp > 0 && state.units.p1.row === r && state.units.p1.col === c;
+        const p2Here = !isSoloPveMode() && state.units.p2.hp > 0 && state.units.p2.row === r && state.units.p2.col === c;
+        // Solar Magnum (non-Grenade CRATER shot) can target a tile under a HIDDEN enemy — misses them & blows up the floor!
+        const allowHiddenP1 = Boolean(asShot && !isGrenade && user.id !== "p1" && p1Here && isUnitHidden(state.units.p1) && !isTargetHunted(state.units.p1) && !card.homing);
+        const allowHiddenP2 = Boolean(asShot && !isGrenade && user.id !== "p2" && p2Here && isUnitHidden(state.units.p2) && !isTargetHunted(state.units.p2) && !card.homing);
+        if (p1Here && !allowHiddenP1) continue;
+        if (p2Here && !allowHiddenP2) continue;
         if (state.objects.some((o) => o.row === r && o.col === c && (!isPhantasmObject(o) || o.hp > 0))) continue;
         if (isGrenade) {
           if (calcGridDistHalf(user.row, user.col, r, c) <= maxGrenadeHalf) out.push({ row: r, col: c });
@@ -7303,6 +7473,7 @@
 
   function applyLavaDamage(unit, reasonText) {
     unit.hp = Math.max(0, unit.hp - LAVA_DMG);
+    clearUnitHidden(unit, "took Lava damage");
     state.hitFx = {
       row: unit.row,
       col: unit.col,
@@ -7569,6 +7740,7 @@
     const mover = state.units[state.activeSide];
     breakTempBlockIfAny(mover, "moved");
     cancelSiegeModeOnMove(mover, "moved");
+    clearUnitHidden(mover, "moved");
     const fromLabel = coordLabel(mover.row, mover.col);
     const toLabel = coordLabel(row, col);
     if (!isMenuMode()) {
@@ -7589,6 +7761,7 @@
       }
       pushLog(`${mover.name} moved ${fromLabel} → ${toLabel} (${formatMp(entry.costHalf)} MP).`);
       state.inspectedTile = { row, col };
+      breakHiddenIfEnemyOnSameTile(mover);
       syncDroneHuntLocks();
       refreshReachable();
       syncUI();
@@ -7738,6 +7911,17 @@
               syncUI();
               return;
             }
+          }
+        }
+
+        // BREACH Passive (HIDDEN): If a living BREACH player ends their turn with 0 MP spent,
+        // isn't HUNTED, and no enemy is sharing their tile, they become HIDDEN!
+        if (endingUnit.hp > 0 && isBreachClass(endingUnit) && state.mpSpentThisTurnHalf === 0 && !isTargetHunted(endingUnit)) {
+          const enemyOnTile = entitiesAt(endingUnit.row, endingUnit.col, endingUnit.id).some((e) => !areUnitsAllied(endingUnit, e));
+          if (!enemyOnTile && !endingUnit.hidden) {
+            endingUnit.hidden = true;
+            state.hitFx = { row: endingUnit.row, col: endingUnit.col, text: "HIDDEN!", fxType: "dodge", framesLeft: 46, maxFrames: 46 };
+            pushLog(`👻 ${endingUnit.name} ended turn with 0 MP spent and became HIDDEN! (Blocks non-HOMING SHOTs & LUNGES)`);
           }
         }
 
@@ -7960,8 +8144,12 @@
     const living = getLivingPlayers();
     if (living.length === 0) return state.units.p1;
     if (living.length === 1) return living[0];
-    let best = living[0], bestDist = Infinity;
-    living.forEach((u) => {
+    const spec = ph && PHANTASM_CATALOG[ph.phantasmType];
+    const canSpotHidden = Boolean(spec && spec.hasPredatorGaze);
+    const visiblePool = living.filter((u) => !isUnitHidden(u) || isTargetHunted(u) || (ph && ph.row === u.row && ph.col === u.col));
+    const pool = (!canSpotHidden && visiblePool.length > 0) ? visiblePool : living;
+    let best = pool[0], bestDist = Infinity;
+    pool.forEach((u) => {
       const d = calcGridDistHalf(ph.row, ph.col, u.row, u.col) + Math.hypot(ph.row - u.row, ph.col - u.col) * 0.05;
       if (d < bestDist) { bestDist = d; best = u; }
     });
@@ -8395,6 +8583,24 @@
         const atkCard = BATTLE_CARDS[atkCardId];
         const distHalf = calcGridDistHalf(ph.row, ph.col, p1.row, p1.col);
 
+        // Black Racer: Predator Gaze (HOMING, 3px + LOS) is chosen AS its action (not a bonus move!)
+        // Naturally fires when target is outside 2px lunge range, HIDDEN, or occasionally to establish/switch a lock.
+        if (spec.hasPredatorGaze) {
+          const canLungeVisible = !(distHalf > 0 && isUnitHidden(p1)) && Boolean(findPhantasmLungePath(ph, p1, spec.lungeRangeHalf || 4));
+          const wantsGazeAction = !canLungeVisible || (!ph.gazeLockedTargetId && Math.random() < 0.35);
+          if (wantsGazeAction && tryBlackRacerPredatorGaze(ph)) {
+            syncUI();
+            scheduleTimeout(stepNextPhantasmAI, 280);
+            return;
+          }
+        }
+
+        // HIDDEN blocks ranged LUNGES & TELEPORT strikes — enemy must walk into the same tile to reveal & strike!
+        if (distHalf > 0 && isUnitHidden(p1)) {
+          scheduleTimeout(stepNextPhantasmAI, 220);
+          return;
+        }
+
         // Teleport melee (Stinger Swarm: Black Needle within 2px, PHASING)
         if (spec.teleportRangeHalf) {
           if (distHalf <= spec.teleportRangeHalf) {
@@ -8404,6 +8610,7 @@
             if (teleportedFrom) {
               ph.row = p1.row;
               ph.col = p1.col;
+              breakHiddenIfEnemyOnSameTile(ph);
               syncDroneHuntLocks();
               pushLog(`${ph.name} darted through shadow ${fromLbl} → ${toLbl} and struck with ${atkCard.name} (${atkCard.counterStyle} PHASING MELEE)!`);
             } else {
@@ -8428,6 +8635,7 @@
           if (isLunge) {
             animateObjectAlongPath(ph.id, lungeInfo.path, 0.22, () => {
               triggerCrumbleAt(p1.row, p1.col);
+              breakHiddenIfEnemyOnSameTile(ph);
               syncDroneHuntLocks();
               pushLog(`${ph.name} lunged ${fromLbl} → ${toLbl} with ${atkCard.name} (${atkCard.counterStyle} MELEE) at ${p1.name}!`);
               state.busy = false;
@@ -8455,6 +8663,7 @@
           : "shambled";
         animateObjectAlongPath(ph.id, move.path, 0.15, () => {
           triggerCrumbleAt(move.row, move.col);
+          breakHiddenIfEnemyOnSameTile(ph);
           syncDroneHuntLocks();
           pushLog(`${ph.name} ${moveVerb} ${fromLbl} → ${toLbl}.`);
           state.busy = true;
@@ -8473,8 +8682,13 @@
         return;
       }
       const distHalf = calcGridDistHalf(ph.row, ph.col, p1.row, p1.col);
+      // Cannot shoot a HIDDEN player from range unless they are HUNTED (e.g. Black Racer's Predator Gaze!)
+      if (distHalf > 0 && isUnitHidden(p1) && !isTargetHunted(p1)) {
+        scheduleTimeout(stepNextPhantasmAI, 220);
+        return;
+      }
       const inPrefRange = distHalf >= spec.prefMinHalf && distHalf <= spec.prefMaxHalf;
-      const losOk = hasLineOfSight(ph.row, ph.col, p1.row, p1.col, ph.id);
+      const losOk = isTargetHunted(p1) || hasLineOfSight(ph.row, ph.col, p1.row, p1.col, ph.id);
       const wantsAttack = losOk && (inPrefRange || Math.random() < (spec.offRangeAttackChance || (1 / 3)));
       if (wantsAttack) {
         const atkCardId = spec.attackCardId || "evil_gaze";
@@ -9130,6 +9344,9 @@
       if (victim.defenseBuff === 0) victim.defenseBuffType = null;
     }
     victim.hp = Math.max(0, victim.hp - finalDmg);
+    if (finalDmg > 0) {
+      clearUnitHidden(victim, "took damage");
+    }
     state.hitFx = {
       row: victim.row,
       col: victim.col,
@@ -9321,11 +9538,23 @@
 
       if (heavyBlocker) {
         const isAllyStop = Boolean(pusher && areUnitsAllied(pusher, heavyBlocker));
-        state.hitFx = { row: heavyBlocker.row, col: heavyBlocker.col, text: isAllyStop ? "ALLY! STOPPED" : "HEAVY! BLOCKED", fxType: "block", framesLeft: 48, maxFrames: 48 };
+        const bastionProtected = (!isAllyStop && isSecureClass(heavyBlocker))
+          ? unitsAt(heavyBlocker.row, heavyBlocker.col).filter((u) => u.id !== heavyBlocker.id && areUnitsAllied(heavyBlocker, u))
+          : [];
+        state.hitFx = {
+          row: heavyBlocker.row,
+          col: heavyBlocker.col,
+          text: isAllyStop ? "ALLY! STOPPED" : bastionProtected.length > 0 ? "BASTION! BLOCKED" : "HEAVY! BLOCKED",
+          fxType: "block",
+          framesLeft: 48,
+          maxFrames: 48
+        };
         pushLog(
           isAllyStop
             ? `${actorPrefix} Tile Stone (${fromLabel} → ${toLabel}), stopped safely before allied ${heavyBlocker.name} (0 DMG)!`
-            : `${actorPrefix} Tile Stone (${fromLabel} → ${toLabel}), stopped right before ${heavyBlocker.name} (HEAVY)!`
+            : bastionProtected.length > 0
+              ? `🛡️ BASTION! ${heavyBlocker.name} (HEAVY) braced the incoming Tile Stone (${fromLabel} → ${toLabel}) and shielded ${bastionProtected.map((u) => u.name).join(" & ")} (0 DMG)!`
+              : `${actorPrefix} Tile Stone (${fromLabel} → ${toLabel}), stopped right before ${heavyBlocker.name} (HEAVY)!`
         );
         finishAndFollow({ row: stone.row, col: stone.col });
         return;
@@ -9757,6 +9986,7 @@
     target.huntedBy = activeUnit.id;
     target.huntedAppliedTurn = state.turnNumber;
     target.huntedSource = "drone";
+    clearUnitHidden(target, "spotted by Scout Drone Target Lock");
     state.hitFx = { row: target.row, col: target.col, text: "LOCKED! HUNT", fxType: "attack", framesLeft: 46, maxFrames: 46 };
     pushLog(`${drone.name} locked onto ${target.name} (${coordLabel(target.row, target.col)} · ${drone.airborne ? "AIRBORNE" : "3px Low-Hover"}) — ${target.name} is HUNTED (incoming SHOTs become SMART & HOMING)!`);
     refreshReachable();
@@ -10245,7 +10475,13 @@
         : (card.kind === "shot" || (card.kind === "melee" && Boolean(card.throwable) && !strike.canHit));
     const losClear = Boolean(card.ignoresExistingCover || card.smartShot || card.phasing || (asShot && isTargetHunted(target))) || hasLineOfSight(attacker.row, attacker.col, target.row, target.col);
     if (asShot) {
+      if (!canTargetHiddenUnit(attacker, target, card, true)) {
+        return { canHit: false, asShot: true, strike, losBlocked: true, hiddenBlocked: true, canPullEnemy: false, pullOnly: false };
+      }
       return { canHit: losClear, asShot: true, strike, losBlocked: !losClear, canPullEnemy: false, pullOnly: false };
+    }
+    if (!canTargetHiddenUnit(attacker, target, card, false)) {
+      return { canHit: false, asShot: false, strike: { canHit: false, isLunge: false, path: null, costHalf: Infinity }, losBlocked: true, hiddenBlocked: true, canPullEnemy: false, pullOnly: false };
     }
     if (!strike.canHit && card.canPull && card.pullRangeHalf > 0 && !isEntityRooted(target)) {
       const effPullHalf = card.pullRangeHalf + siegeRangeBonusHalf(attacker);
@@ -10330,6 +10566,7 @@
     const toLbl = coordLabel(preStepTo.row, preStepTo.col);
     breakTempBlockIfAny(activeUnit, `stepped with ${card.name}`);
     cancelSiegeModeOnMove(activeUnit, `stepped with ${card.name}`);
+    clearUnitHidden(activeUnit, `stepped with ${card.name}`);
     animateUnitAlongPath(activeUnit.id, [{ row: activeUnit.row, col: activeUnit.col }, { row: preStepTo.row, col: preStepTo.col }], 0.16, () => {
       pushLog(`${activeUnit.name} stepped ${fromLbl} → ${toLbl} (0 MP) before throwing ${card.name}!`);
       syncDroneHuntLocks();
@@ -10463,6 +10700,7 @@
 
     markMatchStarted();
     breakTempBlockIfAny(activeUnit, "attacked");
+    clearUnitHidden(activeUnit, "attacked");
     consumeAttackCardSource(activeUnit, src);
     state.hasAttackedThisTurn = true;
     closeCardModal();
@@ -10574,7 +10812,7 @@
               const styleAdv = counterStyleAdvantage("GUARD", card.counterStyle);
               const res = roll1d8Prb((defStatVal - atkStatVal) + styleAdv + matBonus);
               if (res.succeeded) {
-                if (card.counterSafe) {
+                if (isEffectiveCounterSafe(activeUnit, card, false)) {
                   state.hitFx = { row: obj.row, col: obj.col, text: "STANDOFF!", fxType: "counter", framesLeft: 46, maxFrames: 46 };
                   pushLog(`${obj.name} countered ${card.name} with Whip Strike (${formatPrb(res.prb)}, d8: ${res.rollStr}) — COUNTER STANDOFF (0 DMG & no secondary effects to either side)!${barrierNote}${fangsNote}`);
                   refreshReachable();
@@ -11053,6 +11291,7 @@
 
     markMatchStarted();
     breakTempBlockIfAny(activeUnit, "attacked");
+    clearUnitHidden(activeUnit, "attacked");
     consumeAttackCardSource(activeUnit, src);
     state.hasAttackedThisTurn = true;
     closeCardModal();
@@ -11179,6 +11418,7 @@
 
     markMatchStarted();
     breakTempBlockIfAny(activeUnit, "attacked");
+    clearUnitHidden(activeUnit, "attacked");
     consumeAttackCardSource(activeUnit, src);
     state.hasAttackedThisTurn = true;
     closeCardModal();
@@ -12049,11 +12289,58 @@
     });
   }
 
+  function applyBastionSharedBlock(bastionAllyId, secureUnit, attacker, atkCard, chipDmg, absorbedDmg) {
+    if (!bastionAllyId || !secureUnit) return;
+    const ally = state.units[bastionAllyId];
+    if (!ally || ally.hp <= 0 || ally.row !== secureUnit.row || ally.col !== secureUnit.col) return;
+    if (chipDmg <= 0) {
+      pushLog(`🛡️ BASTION! ${secureUnit.name}'s full BLOCK completely shielded ${ally.name} from ${atkCard.name} (0 DMG)!`);
+    } else {
+      ally.hp = Math.max(0, ally.hp - chipDmg);
+      clearUnitHidden(ally, "took shared AOE chip damage");
+      pushLog(`🛡️ BASTION! ${secureUnit.name}'s barrier absorbed ${absorbedDmg} DMG — ${ally.name} shares ${chipDmg} chip DMG (${ally.hp}/${ally.maxHp} HP)!`);
+      if (ally.hp <= 0) handlePlayerZeroHp(ally, attacker);
+    }
+  }
+
+  function triggerDeferredBastionAllyIfAny(pa, targetRow, targetCol) {
+    if (!pa || !pa.bastionAllyId || state.winnerId) return false;
+    const ally = state.units[pa.bastionAllyId];
+    const attacker = getCombatUnitById(pa.attackerId);
+    if (!ally || ally.hp <= 0 || !attacker || attacker.hp <= 0) return false;
+    if (ally.row !== targetRow || ally.col !== targetCol) return false;
+    openReactionPrompt(pa.attackerId, pa.bastionAllyId, pa.atkCardId, {
+      isShot: !!pa.isShot,
+      isGrenade: !!pa.isGrenade,
+      skipBastion: true
+    });
+    return true;
+  }
+
   function openReactionPrompt(attackerId, defenderId, atkCardId, opts = {}) {
     if (state.statsEditorUnitId) closeStatsModal();
+    const atkCardRef = BATTLE_CARDS[atkCardId];
+    let effDefenderId = defenderId;
+    let bastionAllyId = null;
+    // SECURE BASTION Passive: When an AOE targets a shared tile with a living SECURE player & ally,
+    // SECURE always reacts FIRST and shares BLOCK protection (0 DMG on full block; shared chip if barrier leaks)!
+    if (!opts.isStoneSlam && !opts.skipBastion && atkCardRef && atkCardRef.aoe && isCoopAlliedPveMode() && (defenderId === "p1" || defenderId === "p2")) {
+      const uA = state.units[defenderId];
+      const uB = state.units[opponentIdOf(defenderId)];
+      if (uA && uB && uA.hp > 0 && uB.hp > 0 && uA.row === uB.row && uA.col === uB.col) {
+        if (isSecureClass(uB) && !isSecureClass(uA)) {
+          effDefenderId = uB.id;
+        }
+        if (isSecureClass(state.units[effDefenderId])) {
+          bastionAllyId = opponentIdOf(effDefenderId);
+          pushLog(`🛡️ BASTION! ${state.units[effDefenderId].name} reacts FIRST to ${atkCardRef.name} AOE to shield ${state.units[bastionAllyId].name}!`);
+        }
+      }
+    }
     state.pendingAttack = {
       attackerId,
-      defenderId,
+      defenderId: effDefenderId,
+      bastionAllyId,
       atkCardId,
       isShot: !!opts.isShot,
       isGrenade: !!opts.isGrenade,
@@ -12589,7 +12876,9 @@
       }
     }
 
-    const rawPrb = statDiff + styleAdv + tileBonus + rangeBonus + heavyPenalty;
+    const rawPrb = statDiff + styleAdv + tileBonus + rangeBonus + heavyPenalty + (isMemoryClass(ally) ? 1 : 0);
+    const passiveBonus = isMemoryClass(ally) ? 1 : 0;
+    const passiveBonusLabel = passiveBonus > 0 ? "MEMORY (+1 PRB)" : "";
     const prb = Math.max(-4, Math.min(4, rawPrb));
     const rule = PRB_CHART[String(prb)];
     return {
@@ -12609,6 +12898,8 @@
       rangeBonus,
       rangeBonusLabel,
       heavyPenalty,
+      passiveBonus,
+      passiveBonusLabel,
       effKind: opt.effReactKind
     };
   }
@@ -12789,12 +13080,18 @@
     const teleportedFrom = pa.teleportedFrom ? { ...pa.teleportedFrom } : null;
     const savedPa = pa.isStoneSlam ? { ...pa } : null;
     pushLog(`${ally.name} held back — ${defender.name} takes the hit!`);
+    const savedBastionAllyId = pa.bastionAllyId || null;
+    const savedBastionRow = defender.row;
+    const savedBastionCol = defender.col;
+    const savedBastionPa = savedBastionAllyId ? { attackerId: pa.attackerId, bastionAllyId: savedBastionAllyId, atkCardId: pa.atkCardId, isShot, isGrenade: !!pa.isGrenade } : null;
     closeReactionOverlay();
     if (savedPa) {
       finalizeTileStoneSlam(savedPa, "hit");
       return;
     }
-    applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom, fromSiege });
+    applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom, fromSiege, deferPostResolution: Boolean(savedBastionPa) });
+    if (savedBastionPa && triggerDeferredBastionAllyIfAny(savedBastionPa, savedBastionRow, savedBastionCol)) return;
+    if (savedBastionPa && !state.winnerId && !resumePveAiQueueIfPending() && !onTutorialReactionResolved()) { refreshReachable(); syncUI(); }
   }
 
   function resolveRescueContinue(pa) {
@@ -13023,12 +13320,18 @@
       }
     }
 
+    const savedBastionAllyId = pa.bastionAllyId || null;
+    const savedBastionRow = defender.row;
+    const savedBastionCol = defender.col;
+    const savedBastionPa = savedBastionAllyId ? { attackerId: pa.attackerId, bastionAllyId: savedBastionAllyId, atkCardId: pa.atkCardId, isShot, isGrenade: !!pa.isGrenade } : null;
     closeReactionOverlay();
     if (savedPa) {
       finalizeTileStoneSlam(savedPa, "hit");
       return;
     }
-    applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom, fromSiege });
+    applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom, fromSiege, deferPostResolution: Boolean(savedBastionPa) });
+    if (savedBastionPa && triggerDeferredBastionAllyIfAny(savedBastionPa, savedBastionRow, savedBastionCol)) return;
+    if (savedBastionPa && !state.winnerId && !resumePveAiQueueIfPending() && !onTutorialReactionResolved()) { refreshReachable(); syncUI(); }
   }
 
   function formatIncomingBannerHtml(attacker, defender, atkCard, isShot) {
@@ -13060,7 +13363,7 @@
     if (!isSlam && isShot && atkCard.heavyShot) badges.push(`<span class="card-tag-pill tag-heavy">HEAVY</span>`);
     if (!isSlam && isShot && (atkCard.smartShot || huntedShot)) badges.push(`<span class="card-tag-pill tag-smart">SMART</span>`);
     if (!isSlam && (atkCard.homing || huntedShot)) badges.push(`<span class="card-tag-pill tag-homing">HOMING</span>`);
-    if (!isSlam && !isShot && atkCard.counterSafe) badges.push(`<span class="card-tag-pill tag-counter-safe">COUNTER-SAFE</span>`);
+    if (!isSlam && isEffectiveCounterSafe(attacker, atkCard, isShot)) badges.push(`<span class="card-tag-pill tag-counter-safe">COUNTER-SAFE</span>`);
     if (huntedShot) badges.push(`<span class="card-tag-pill tag-hunt">HUNTED TARGET</span>`);
     if (!isSlam && atkCard.phasing) badges.push(`<span class="card-tag-pill tag-phasing">PHASING</span>`);
     if (rangePen.defBonus > 0) badges.push(`<span class="prb-badge pos">${rangePen.label}</span>`);
@@ -13410,7 +13713,7 @@
           const isDeflectShot = !isIntercept && isShot && defCard.deflect;
           const isHeavyShot = Boolean(isDeflectShot && atkCard.heavyShot);
           const isStoneStop = Boolean(pa.isStoneSlam && defCard.canPush);
-          const isStandoff = Boolean(!pa.isStoneSlam && !isDeflectShot && !isIntercept && atkCard.counterSafe && defCard.counterStyle !== "CRUSH");
+          const isStandoff = Boolean(!pa.isStoneSlam && !isDeflectShot && !isIntercept && isEffectiveCounterSafe(attacker, atkCard, isShot) && defCard.counterStyle !== "CRUSH");
           const isInterceptGrenade = Boolean(isIntercept && (pa.isGrenade || atkCard.kind === "grenade"));
           const intInfo = (isIntercept && !isInterceptGrenade) ? calcInterceptReturnInfo(defCard, defender, atkDmg) : null;
           const defDmg = isIntercept
@@ -13952,7 +14255,7 @@
           const isDeflectShot = !isIntercept && isShot && defCard.deflect;
           const isHeavyShot = Boolean(isDeflectShot && atkCard.heavyShot);
           const isStoneStop = Boolean(pa.isStoneSlam && defCard.canPush);
-          const isStandoff = Boolean(!pa.isStoneSlam && !isDeflectShot && !isIntercept && atkCard.counterSafe && defCard.counterStyle !== "CRUSH");
+          const isStandoff = Boolean(!pa.isStoneSlam && !isDeflectShot && !isIntercept && isEffectiveCounterSafe(attacker, atkCard, isShot) && defCard.counterStyle !== "CRUSH");
           const isInterceptGrenade = Boolean(isIntercept && (pa.isGrenade || atkCard.kind === "grenade"));
           const intInfo = (isIntercept && !isInterceptGrenade) ? calcInterceptReturnInfo(defCard, defender, atkDmg) : null;
           const defDmg = isIntercept
@@ -14258,7 +14561,7 @@
           const isDeflectShot = !isIntercept && isShot && defCard.deflect;
           const isHeavyShot = Boolean(isDeflectShot && atkCard.heavyShot);
           const isStoneStop = Boolean(pa.isStoneSlam && defCard.canPush);
-          const isStandoff = Boolean(!pa.isStoneSlam && !isDeflectShot && !isIntercept && atkCard.counterSafe && defCard.counterStyle !== "CRUSH");
+          const isStandoff = Boolean(!pa.isStoneSlam && !isDeflectShot && !isIntercept && isEffectiveCounterSafe(attacker, atkCard, isShot) && defCard.counterStyle !== "CRUSH");
           const isInterceptGrenade = Boolean(isIntercept && (pa.isGrenade || atkCard.kind === "grenade"));
           const intInfo = (isIntercept && !isInterceptGrenade) ? calcInterceptReturnInfo(defCard, defender, atkDmg) : null;
           const defDmg = isIntercept
@@ -14813,6 +15116,10 @@
       ? { ...pa.clash.palmGrapplePlan, landingTiles: (pa.clash.palmGrapplePlan.landingTiles || []).map((t) => ({ row: t.row, col: t.col })) }
       : null;
     const savedStoneId = pa.clash.stoneId || null;
+    const savedBastionAllyId = pa.bastionAllyId || null;
+    const savedBastionRow = defender.row;
+    const savedBastionCol = defender.col;
+    const savedBastionPa = savedBastionAllyId ? { attackerId: pa.attackerId, bastionAllyId: savedBastionAllyId, atkCardId: pa.atkCardId, isShot, isGrenade: !!pa.isGrenade } : null;
     closeReactionOverlay();
 
     // PHASING vs BLOCK: Block always succeeds so defender gains their defensive effect,
@@ -14995,6 +15302,7 @@
           return;
         }
         const willRetaliate = Boolean(pa.clash.isBlockStrike || isBlockReturnShot);
+        const defHpBefore = defender.hp;
         applyDamageHit(attacker, defender, atkCard, "attack", isShot, {
           isLunge,
           teleportedFrom,
@@ -15002,6 +15310,10 @@
           skipPush: willRetaliate,
           deferPostResolution: willRetaliate
         });
+        if (savedBastionAllyId) {
+          const actualChip = Math.max(0, defHpBefore - defender.hp);
+          applyBastionSharedBlock(savedBastionAllyId, defender, attacker, atkCard, actualChip, Math.max(0, atkDmg - actualChip));
+        }
         if (!willRetaliate) return;
         if (!state.winnerId && defender.hp > 0 && attacker && attacker.hp > 0) {
           if (isBlockReturnShot) {
@@ -15068,6 +15380,9 @@
         finalizeTileStoneSlam(savedSlamPa, "block", { chip });
         return;
       }
+      if (savedBastionAllyId) {
+        applyBastionSharedBlock(savedBastionAllyId, defender, attacker, atkCard, chip, Math.max(0, atkDmg - chip));
+      }
       applyBlockResult(attacker, defender, atkCard, chip);
       return;
     }
@@ -15113,8 +15428,8 @@
         syncUI();
         return;
       }
-      // Counter-Safe (Hawk Knife): successful melee counter creates a clean 0-DMG standoff with NO secondary effects (except CRUSH, which breaks straight through!)
-      if (!isDeflectShot && atkCard.counterSafe && defCard.counterStyle !== "CRUSH") {
+      // Counter-Safe (Hawk Knife or DETECT passive): successful melee counter creates a clean 0-DMG standoff with NO secondary effects (except CRUSH, which breaks straight through!)
+      if (!isDeflectShot && isEffectiveCounterSafe(attacker, atkCard, isShot) && defCard.counterStyle !== "CRUSH") {
         state.hitFx = { row: defender.row, col: defender.col, text: "STANDOFF!", fxType: "counter", framesLeft: 46, maxFrames: 46 };
         pushLog(`COUNTER STANDOFF (${formatPrb(calc.prb, calc)}, d8: ${rollSummary})! ${defender.name}'s ${defCard.name} clashed with ${atkCard.name} — neither party takes damage or secondary effects!`);
         if (resumePveAiQueueIfPending()) return;
@@ -15222,6 +15537,7 @@
         finalizeTileStoneSlam(savedSlamPa, "dodge", { skipStoneAdvance: true });
         return;
       }
+      if (savedBastionPa && triggerDeferredBastionAllyIfAny(savedBastionPa, savedBastionRow, savedBastionCol)) return;
       if (resumePveAiQueueIfPending()) return;
       refreshReachable();
       syncUI();
@@ -15318,6 +15634,7 @@
           return;
         }
       }
+      if (savedBastionPa && triggerDeferredBastionAllyIfAny(savedBastionPa, savedBastionRow, savedBastionCol)) return;
       if (!state.winnerId && !resumePveAiQueueIfPending() && !onTutorialReactionResolved()) {
         refreshReachable();
         syncUI();
@@ -15333,7 +15650,12 @@
       finalizeTileStoneSlam(savedSlamPa, "hit");
       return;
     }
-    applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom, fromSiege });
+    applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom, fromSiege, deferPostResolution: Boolean(savedBastionPa) });
+    if (savedBastionPa && triggerDeferredBastionAllyIfAny(savedBastionPa, savedBastionRow, savedBastionCol)) return;
+    if (savedBastionPa && !state.winnerId && !resumePveAiQueueIfPending() && !onTutorialReactionResolved()) {
+      refreshReachable();
+      syncUI();
+    }
   }
 
   function playSyncedClashAnimation(pa) {
@@ -15379,7 +15701,7 @@
     const statDiffStr = calc.statDiff > 0 ? `+${calc.statDiff}` : String(calc.statDiff);
     const rangeB = calc.rangeBonus || 0;
     const heavyP = calc.heavyPenalty || 0;
-    const totalMod = calc.styleAdv + calc.tileBonus + rangeB + heavyP;
+    const totalMod = calc.styleAdv + calc.tileBonus + rangeB + heavyP + (calc.passiveBonus || 0);
     const modParts = [];
     if (effReactKind === "COUNTER" && !isShot) {
       modParts.push(`${defCard.counterStyle || "MELEE"} vs ${atkCard.counterStyle || "MELEE"} (${calc.styleAdv > 0 ? "+" + calc.styleAdv : calc.styleAdv})`);
@@ -15387,6 +15709,7 @@
       modParts.push(heavyP < 0 ? `Deflect vs HEAVY SHOT (${heavyP})` : "Deflect vs SHOT (0)");
     }
     if (calc.tileBonus > 0) modParts.push(calc.tileBonusLabel);
+    if (calc.passiveBonus > 0) modParts.push(calc.passiveBonusLabel || "MEMORY (+1 PRB)");
     if (rangeB > 0) modParts.push(calc.rangeBonusLabel);
     const styleStepText = calc.prbMode
       ? `Special Property → <strong>???</strong>`
@@ -15727,7 +16050,7 @@
               : `INTERCEPT SUCCESS! ${defender.name}'s ${defCard.name} reflects ${atkCard.name} straight back at ${attacker.name} for ${intInfo.dmg} Shot DMG!`;
         } else {
         const isHeavyShot = Boolean(isDeflectShot && atkCard.heavyShot);
-        const isStandoff = Boolean(!pa.isStoneSlam && !isDeflectShot && atkCard.counterSafe && defCard.counterStyle !== "CRUSH");
+        const isStandoff = Boolean(!pa.isStoneSlam && !isDeflectShot && isEffectiveCounterSafe(attacker, atkCard, isShot) && defCard.counterStyle !== "CRUSH");
         const defDmg = isDeflectShot ? (isHeavyShot ? 0 : atkDmg) : isStandoff ? 0 : calcCardDamage(defCard, defender, false);
         const stunSuffix = (!pa.isStoneSlam && !isHeavyShot && !isStandoff && defCard.counterStun) ? ` & STUNS ${attacker.name} (skips next turn)!` : "!";
         outEl.className = "clash-outcome success";
@@ -15898,6 +16221,9 @@
     }
 
     victim.hp = Math.max(0, victim.hp - finalDmg);
+    if (finalDmg > 0) {
+      clearUnitHidden(victim, "took damage");
+    }
 
     const isBracedNegate = absorbed > 0 && finalDmg === 0;
     state.hitFx = {
@@ -20926,6 +21252,7 @@
         const dy = snapDev(fy - 39.0 * pxScale);
 
         ctx.save();
+        if (isUnitHidden(uObj3D)) ctx.globalAlpha = 0.36;
         ctx.imageSmoothingEnabled = false;
         ctx.drawImage(spImg, dx, dy, w, h);
         ctx.restore();
@@ -22155,8 +22482,18 @@
 
     const hIdx1 = state.animate ? Math.floor(state.tick / 10) % HELMET_FRAMES : 0;
     const hIdx2 = state.animate ? Math.floor((state.tick + 32) / 10) % HELMET_FRAMES : 0;
-    if (!isSoloPveMode() && (!isCoopAlliedPveMode() || state.units.p2.hp > 0)) ctx.drawImage(sprites.p2HelmetFrames[hIdx2], Math.round(p2Pos.x), Math.round(p2Pos.y));
-    if (!isCoopAlliedPveMode() || state.units.p1.hp > 0) ctx.drawImage(sprites.p1HelmetFrames[hIdx1], Math.round(p1Pos.x), Math.round(p1Pos.y));
+    if (!isSoloPveMode() && (!isCoopAlliedPveMode() || state.units.p2.hp > 0)) {
+      ctx.save();
+      if (isUnitHidden(state.units.p2)) ctx.globalAlpha = 0.36;
+      ctx.drawImage(sprites.p2HelmetFrames[hIdx2], Math.round(p2Pos.x), Math.round(p2Pos.y));
+      ctx.restore();
+    }
+    if (!isCoopAlliedPveMode() || state.units.p1.hp > 0) {
+      ctx.save();
+      if (isUnitHidden(state.units.p1)) ctx.globalAlpha = 0.36;
+      ctx.drawImage(sprites.p1HelmetFrames[hIdx1], Math.round(p1Pos.x), Math.round(p1Pos.y));
+      ctx.restore();
+    }
 
     if (p1Pos.shared) {
       const seamX = (p1Pos.x + p2Pos.x) * 0.5 + CELL / 2;
@@ -23144,6 +23481,7 @@
         posP1El.textContent =
           `${coordLabel(p1.row, p1.col)} · ${p1.hp} HP · ${formatMp(p1.mpHalf)}/9 MP`
           + (p1Def > 0 ? ` · 🛡${p1Def}` : "")
+          + (isUnitHidden(p1) ? ` · 👻HIDDEN` : "")
           + (p1.stunned ? ` · ⚡STUN` : "")
           + (p1.mblPenalty > 0 ? ` · ${p1SlowIcon}-1MBL` : "");
       }
@@ -23151,6 +23489,7 @@
         posP2El.textContent =
           `${coordLabel(p2.row, p2.col)} · ${p2.hp} HP · ${formatMp(p2.mpHalf)}/9 MP`
           + (p2Def > 0 ? ` · 🛡${p2Def}` : "")
+          + (isUnitHidden(p2) ? ` · 👻HIDDEN` : "")
           + (p2.stunned ? ` · ⚡STUN` : "")
           + (p2.mblPenalty > 0 ? ` · ${p2SlowIcon}-1MBL` : "");
       }
@@ -24556,6 +24895,7 @@
       defenseBuffType: u.defenseBuffType || null,
       demonTime: !!u.demonTime,
       siegeState: u.siegeState || null,
+      hidden: !!u.hidden,
       stunned: !!u.stunned,
       hunted: !!u.hunted,
       huntedBy: u.huntedBy || null,
@@ -24670,6 +25010,7 @@
             pulledFrom: state.pendingAttack.pulledFrom ? { ...state.pendingAttack.pulledFrom } : null,
             teleportedFrom: state.pendingAttack.teleportedFrom ? { ...state.pendingAttack.teleportedFrom } : null,
             fromSiege: !!state.pendingAttack.fromSiege,
+            bastionAllyId: state.pendingAttack.bastionAllyId || null,
             rescueAttempted: !!state.pendingAttack.rescueAttempted,
             rescuerId: state.pendingAttack.rescuerId || null,
             phase: state.pendingAttack.phase === "clash"
