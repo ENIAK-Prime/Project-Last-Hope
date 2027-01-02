@@ -1,5 +1,5 @@
 // =============================================================================
-// Project Last Hope — Procedural Web Audio SFX Engine (v155)
+// Project Last Hope — Procedural Web Audio SFX Engine (v156)
 // Locked Sound Roster:
 //   1. deflect       — 4A (Fierce Air-Tear Whip + V3-D Cymbal Clash & Wobble)
 //   2. block         — B6-B (Heavy Steel-Beam Wallop + 0.28s Cymbal-Sheen Splash)
@@ -9,6 +9,7 @@
 //   6. melee         — M1-A (Heavy Sledgehammer Air-Displacement Whoosh)
 //   7. dodge         — DG3-D (Light-Footed Sidestep + Stretched Faintest Hush)
 //   8. death         — KO2-A (Stretched High-Voltage Meltdown + Fading Beep-Boops)
+//   9. stone_push    — ST7-A (ST2-B Groaning Burrstone Wheel + Smooth 0.92s Tail)
 // =============================================================================
 (function () {
   "use strict";
@@ -24,7 +25,8 @@
     damage: 520,
     melee: 400,
     dodge: 650, // main dash + initial breeze (faintest hush tails silently to 1.6s)
-    death: 1850
+    death: 1850,
+    stone_push: 950
   };
 
   let ctx = null;
@@ -42,6 +44,9 @@
   let brownSwingBuf = null; // M1-A / KO2-A leaky brown noise
   let crackleBuf = null;    // D2-C / KO2-A electrical corona spikes
   let crunchBuf = null;     // D2-C / KO2-A casing fracture noise
+  let deepMassBuf = null;   // ST7-A bedstone double-filtered brown rumble
+  let millChurnBuf = null;  // ST7-A coarse millstone groove-friction churn
+  let stoneCrumbBuf = null; // ST7-A carved-furrow interlocking rock knocks
 
   let gritCurveDeflect = null;
   let hardCurveBlock = null;
@@ -53,6 +58,8 @@
   let asymArcElec = null;
   let hardClipDeath = null;
   let asymArcDeath = null;
+  let warmSatStone = null;
+  let roughSatStone = null;
 
   let volume = 0.85;
   let muted = false;
@@ -271,6 +278,56 @@
       asymArcElec = makeAsymArcCurve(6.0, 1.45, 0.75, 1.20);
       hardClipDeath = makeHardClipCurve(5.2, 1.18);
       asymArcDeath = makeAsymArcCurve(6.8, 1.48, 0.72, 1.22);
+      warmSatStone = makeTanhCurve(2.4, 1024);
+      roughSatStone = makeTanhCurve(4.0, 1024);
+
+      // Build ST7-A millstone buffers (2.6s)
+      const stLen = Math.floor(sr * 2.6);
+      deepMassBuf = ctx.createBuffer(1, stLen, sr);
+      millChurnBuf = ctx.createBuffer(1, stLen, sr);
+      stoneCrumbBuf = ctx.createBuffer(1, stLen, sr);
+
+      const dm = deepMassBuf.getChannelData(0);
+      const mc = millChurnBuf.getChannelData(0);
+      const sc = stoneCrumbBuf.getChannelData(0);
+
+      let dmA1 = 0, dmA2 = 0;
+      let mcLp1 = 0, mcLp2 = 0, mcHold = 0, mcTarget = 0, mcPhase = 0;
+      for (let i = 0; i < stLen; i++) {
+        const w1 = Math.random() * 2 - 1;
+        dmA1 = (dmA1 + 0.045 * w1) / 1.045;
+        dmA2 = (dmA2 + 0.08 * dmA1) / 1.08;
+        dm[i] = Math.max(-1, Math.min(1, dmA2 * 6.5));
+
+        if (--mcHold <= 0) {
+          mcHold = 10 + Math.floor(Math.random() * 34);
+          mcTarget = Math.random() * 2 - 1;
+          if (Math.random() < 0.14) mcTarget *= 2.2;
+        }
+        mcLp1 += (mcTarget - mcLp1) * 0.22;
+        mcLp2 += (mcLp1 - mcLp2) * 0.18;
+        mcPhase += (2 * Math.PI * (7.5 + 3.0 * Math.sin(i / (sr * 0.09)))) / sr;
+        mc[i] = Math.max(-1, Math.min(1, mcLp2 * 2.1 * (0.72 + 0.28 * Math.sin(mcPhase))));
+      }
+
+      let scIdx = 0;
+      while (scIdx < stLen) {
+        scIdx += Math.floor(sr * (0.005 + Math.pow(Math.random(), 1.4) * 0.022));
+        if (scIdx >= stLen) break;
+        const amp = 0.38 + Math.random() * 0.62;
+        const knockFreq = 95 + Math.random() * 260;
+        const knockLen = Math.floor(sr * (0.012 + Math.random() * 0.022));
+        for (let k = 0; k < knockLen && scIdx + k < stLen; k++) {
+          const tSec = k / sr;
+          const env = Math.exp(-k / (knockLen * 0.28));
+          const body = Math.sin(2 * Math.PI * knockFreq * tSec * (1 - 0.35 * (k / knockLen)));
+          sc[scIdx + k] += amp * env * (body * 0.75 + (Math.random() * 2 - 1) * 0.35);
+        }
+      }
+      let scPeak = 0.001;
+      for (let j = 0; j < stLen; j++) scPeak = Math.max(scPeak, Math.abs(sc[j]));
+      const scNorm = 0.92 / scPeak;
+      for (let j = 0; j < stLen; j++) sc[j] *= scNorm;
     }
 
     if (ctx.state === "suspended") {
@@ -1308,6 +1365,129 @@
     });
   }
 
+  // ===========================================================================
+  // 9. TILE STONE PUSH — Locked ST7-A (ST2-B Burrstone Wheel + Smooth 0.92s Tail)
+  // ===========================================================================
+  function applyStoneSmoothFade(gainParam, t, peak, attackSec, holdEndSec, midKneeSec, midFrac, endSec) {
+    gainParam.setValueAtTime(0.0001, t);
+    gainParam.linearRampToValueAtTime(peak, t + attackSec);
+    gainParam.setValueAtTime(peak * 0.93, t + holdEndSec);
+    gainParam.exponentialRampToValueAtTime(Math.max(0.0001, peak * midFrac), t + midKneeSec);
+    gainParam.exponentialRampToValueAtTime(0.0001, t + endSec);
+  }
+
+  function playStonePush(t) {
+    const dur = 0.92;
+    const holdSec = 0.34;
+    const midKneeFrac = 0.52;
+    const midFrac = 0.28;
+    const coastPitchEnd = 0.62;
+    const tEnd = t + dur;
+    const pitch = 0.90;
+    const ceilingHz = 1120;
+    const midKnee = holdSec + (dur - holdSec) * midKneeFrac;
+
+    const millBus = ctx.createGain();
+    millBus.gain.value = 1.05;
+
+    const lp1 = ctx.createBiquadFilter(); lp1.type = "lowpass";
+    lp1.frequency.setValueAtTime(ceilingHz * pitch, t);
+    lp1.frequency.setValueAtTime(ceilingHz * 0.88 * pitch, t + holdSec);
+    lp1.frequency.exponentialRampToValueAtTime(ceilingHz * 0.42 * pitch, tEnd);
+    lp1.Q.value = 0.85;
+
+    const lp2 = ctx.createBiquadFilter(); lp2.type = "lowpass";
+    lp2.frequency.value = ceilingHz * 1.15 * pitch;
+
+    const bodyBoost = ctx.createBiquadFilter(); bodyBoost.type = "peaking";
+    bodyBoost.frequency.value = 230 * pitch; bodyBoost.Q.value = 1.1; bodyBoost.gain.value = 5.5;
+
+    millBus.connect(lp1); lp1.connect(lp2); lp2.connect(bodyBoost); bodyBoost.connect(masterGain);
+
+    // 1. Massive Bedstone Weight Rumble
+    const massSrc = ctx.createBufferSource(); massSrc.buffer = deepMassBuf;
+    const massBp = ctx.createBiquadFilter(); massBp.type = "bandpass";
+    massBp.frequency.setValueAtTime(92 * pitch, t);
+    massBp.frequency.linearRampToValueAtTime(118 * pitch, t + Math.min(0.22, holdSec * 0.6));
+    massBp.frequency.exponentialRampToValueAtTime(56 * pitch, tEnd);
+    massBp.Q.value = 0.9;
+    const massWs = ctx.createWaveShaper(); massWs.curve = warmSatStone;
+    const massG = ctx.createGain();
+    applyStoneSmoothFade(massG.gain, t, 1.35, 0.045, holdSec, midKnee, midFrac * 1.15, dur);
+    massSrc.connect(massBp); massBp.connect(massWs); massWs.connect(massG); massG.connect(millBus);
+    massSrc.start(t, Math.random() * 0.45); massSrc.stop(tEnd + 0.05);
+
+    // 2. Dual Stone-Wheel Grinding Churn
+    [
+      { off: 0.05 + Math.random() * 0.35, rate: 0.92 * pitch, gain: 1.08 },
+      { off: 0.55 + Math.random() * 0.35, rate: 1.14 * pitch, gain: 1.08 * 0.72 }
+    ].forEach((layer) => {
+      const src = ctx.createBufferSource();
+      src.buffer = millChurnBuf;
+      src.playbackRate.setValueAtTime(layer.rate * 1.06, t);
+      src.playbackRate.linearRampToValueAtTime(layer.rate * 0.96, t + holdSec);
+      src.playbackRate.exponentialRampToValueAtTime(layer.rate * coastPitchEnd, tEnd);
+
+      const env = ctx.createGain();
+      applyStoneSmoothFade(env.gain, t, layer.gain, 0.038, holdSec, midKnee, midFrac, dur);
+
+      [
+        [165, 2.2, 1.05],
+        [310, 2.6, 0.95],
+        [560, 2.8, 0.78],
+        [890, 2.4, 0.52]
+      ].forEach(([hz, q, gVal]) => {
+        const bp = ctx.createBiquadFilter(); bp.type = "bandpass";
+        bp.frequency.setValueAtTime(hz * pitch, t);
+        bp.frequency.exponentialRampToValueAtTime(hz * 0.72 * pitch, tEnd);
+        bp.Q.value = q;
+        const mg = ctx.createGain(); mg.gain.value = gVal;
+        src.connect(bp); bp.connect(mg); mg.connect(env);
+      });
+      env.connect(millBus);
+      src.start(t, layer.off); src.stop(tEnd + 0.06);
+    });
+
+    // 3. Interlocking Carved-Groove Crunch
+    const crSrc = ctx.createBufferSource();
+    crSrc.buffer = stoneCrumbBuf;
+    crSrc.playbackRate.setValueAtTime(0.86 * 1.08 * pitch, t);
+    crSrc.playbackRate.linearRampToValueAtTime(0.86 * 0.94 * pitch, t + holdSec);
+    crSrc.playbackRate.exponentialRampToValueAtTime(0.86 * coastPitchEnd * pitch, tEnd);
+    const crBp = ctx.createBiquadFilter(); crBp.type = "bandpass";
+    crBp.frequency.setValueAtTime(480 * pitch, t);
+    crBp.frequency.exponentialRampToValueAtTime(210 * pitch, tEnd);
+    crBp.Q.value = 1.05;
+    const crWs = ctx.createWaveShaper(); crWs.curve = roughSatStone;
+    const crG = ctx.createGain();
+    applyStoneSmoothFade(crG.gain, t, 0.68, 0.030, holdSec, midKnee, midFrac * 0.85, dur * 0.95);
+    crSrc.connect(crBp); crBp.connect(crWs); crWs.connect(crG); crG.connect(millBus);
+    crSrc.start(t, Math.random() * 0.5); crSrc.stop(tEnd + 0.06);
+
+    // 4. Heavy Stone-Under-Pressure Friction Groan
+    const fmNoise = ctx.createBufferSource(); fmNoise.buffer = millChurnBuf;
+    const fmGain = ctx.createGain(); fmGain.gain.value = 76 * 1.65;
+
+    const groan = ctx.createOscillator();
+    groan.type = "sawtooth";
+    groan.frequency.setValueAtTime(76 * 1.12 * pitch, t);
+    groan.frequency.linearRampToValueAtTime(76 * 0.95 * pitch, t + holdSec);
+    groan.frequency.exponentialRampToValueAtTime(76 * coastPitchEnd * pitch, tEnd);
+    fmNoise.connect(fmGain); fmGain.connect(groan.frequency);
+
+    const gBp = ctx.createBiquadFilter(); gBp.type = "bandpass";
+    gBp.frequency.setValueAtTime(240 * pitch, t);
+    gBp.frequency.exponentialRampToValueAtTime(130 * pitch, tEnd);
+    gBp.Q.value = 1.9;
+    const gWs = ctx.createWaveShaper(); gWs.curve = roughSatStone;
+    const gEnv = ctx.createGain();
+    applyStoneSmoothFade(gEnv.gain, t, 0.62, 0.055, holdSec, midKnee, midFrac * 0.92, dur * 0.98);
+
+    groan.connect(gWs); gWs.connect(gBp); gBp.connect(gEnv); gEnv.connect(millBus);
+    fmNoise.start(t, Math.random() * 0.4); groan.start(t);
+    fmNoise.stop(tEnd + 0.06); groan.stop(tEnd + 0.06);
+  }
+
   const HANDLERS = {
     deflect: playDeflect,
     block: playBlock,
@@ -1316,7 +1496,8 @@
     damage: playDamage,
     melee: playMelee,
     dodge: playDodge,
-    death: playDeath
+    death: playDeath,
+    stone_push: playStonePush
   };
 
   function recordCueEnd(soundName, delayMs) {

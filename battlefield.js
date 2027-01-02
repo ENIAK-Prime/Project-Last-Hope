@@ -2048,7 +2048,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const RELAY_WS_BASE = "wss://plh-relay.project-last-hope.workers.dev";
-  const BUILD_VERSION = "v155";
+  const BUILD_VERSION = "v156";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
   const TUTORIAL_VISITED_KEY = "plh_tutorial_visited_v1";
   const SANDBOX_TOUR_SEEN_KEY = "plh_sandbox_tour_seen_v1";
@@ -3509,7 +3509,34 @@
     emitSfx("damage", delayMs);
   }
 
-  function runSyncedAttackBeat(attacker, target, card, isShot, isGrenade, delayMs, onBeat) {
+  function runSyncedAttackBeat(attacker, target, card, isShot, isGrenade, delayMs, onBeat, beatOpts = {}) {
+    if (beatOpts && beatOpts.isStoneSlam) {
+      if (beatOpts.stonePushPlayed) {
+        const shortWait = 160;
+        state.busy = true;
+        refreshReachable();
+        syncUI();
+        scheduleTimeout(() => {
+          state.busy = false;
+          onBeat();
+        }, shortWait);
+        return;
+      }
+      emitSfx("stone_push", 0);
+      const wait = Math.max(0, Number(delayMs) || 0);
+      if (wait <= 0) {
+        onBeat();
+        return;
+      }
+      state.busy = true;
+      refreshReachable();
+      syncUI();
+      scheduleTimeout(() => {
+        state.busy = false;
+        onBeat();
+      }, wait);
+      return;
+    }
     const kind = attackSfxKind(card, isShot, isGrenade);
     emitSfx(kind, 0);
     if (kind === "shot" && attacker && target) {
@@ -9687,6 +9714,7 @@
       }
 
       if (heavyBlocker) {
+        emitSfx("block", 0);
         const isAllyStop = Boolean(pusher && areUnitsAllied(pusher, heavyBlocker));
         const bastionProtected = (!isAllyStop && isSecureClass(heavyBlocker))
           ? unitsAt(heavyBlocker.row, heavyBlocker.col).filter((u) => u.id !== heavyBlocker.id && areUnitsAllied(heavyBlocker, u))
@@ -9733,6 +9761,7 @@
         });
 
         if (!noDamage && collideDmg > 0) {
+          emitSfx("damage", 0);
           stone.hp = Math.max(0, stone.hp - collideDmg);
           if (stone.hp <= 0) {
             state.objects = state.objects.filter((o) => o.id !== stone.id);
@@ -9769,6 +9798,7 @@
           openReactionPrompt(pusher.id, enemyTarget.id, shoveCardId, {
             isShot: false,
             isStoneSlam: true,
+            stonePushPlayed: Boolean((opts && opts.stonePushPlayed) || (!isContinuation && stonePath.length >= 2)),
             slamDmg,
             slamStoneId: stone.id,
             slamImpactRow: impact.row,
@@ -9788,7 +9818,7 @@
         if (impact.objs && impact.objs.length > 0) {
           let anyPhantasmHit = false;
           const multiCount = impact.objs.length;
-          impact.objs.forEach((hitO) => {
+          impact.objs.forEach((hitO, hitIdx) => {
             const hitIsPhantasm = isPhantasmObject(hitO);
             const hitIsDrone = isScoutDroneObject(hitO);
             if (hitIsPhantasm) anyPhantasmHit = true;
@@ -9800,7 +9830,10 @@
             const aoeTag = multiCount > 1 ? " AOE" : "";
             const repeatTag = isLuckyRepeat ? " · LUCKY DOUBLE STRIKE!" : "";
 
-            if (!noDamage) hitO.hp = Math.max(0, hitO.hp - crushDmg);
+            if (!noDamage && crushDmg > 0) {
+              hitO.hp = Math.max(0, hitO.hp - crushDmg);
+              playImpactSfx({ killed: hitO.hp <= 0, delayMs: hitIdx * 85 });
+            }
             if (!noDamage && hitO.hp <= 0) {
               if (hitIsDrone) clearDroneHuntLock(hitO, "crushed by Tile Stone");
               state.objects = state.objects.filter((o) => o.id !== hitO.id);
@@ -9861,7 +9894,8 @@
             resolveTileStoneSlideSteps(pusher, stone, impact.remainingSteps, verb, {
               ...opts,
               hitOnceIds,
-              isContinuation: true
+              isContinuation: true,
+              stonePushPlayed: true
             });
           }, 160);
           return;
@@ -9882,6 +9916,9 @@
     };
 
     if (stonePath.length >= 2) {
+      if (!isContinuation && !(opts && opts.stonePushPlayed)) {
+        emitSfx("stone_push", 0);
+      }
       animateObjectAlongPath(stone.id, stonePath, isContinuation ? 0.16 : 0.2, finishSlide);
     } else {
       finishSlide();
@@ -12514,6 +12551,7 @@
       isLunge: !!opts.isLunge,
       fromSiege: !!opts.fromSiege,
       isStoneSlam: !!opts.isStoneSlam,
+      stonePushPlayed: !!opts.stonePushPlayed,
       slamDmg: Number.isFinite(opts.slamDmg) ? opts.slamDmg : null,
       slamStoneId: opts.slamStoneId || null,
       slamImpactRow: Number.isFinite(opts.slamImpactRow) ? opts.slamImpactRow : null,
@@ -12577,6 +12615,7 @@
             followIntoTile: pa.slamFollowIntoTile ? { ...pa.slamFollowIntoTile } : null,
             hitOnceIds: nextHitIds,
             isContinuation: true,
+            stonePushPlayed: true,
             onDone: () => {
               if (resumePveAiQueueIfPending()) return;
               if (onTutorialReactionResolved()) return;
@@ -12609,9 +12648,12 @@
       if (Number.isFinite(impactRow) && Number.isFinite(impactCol)) {
         const nextTileAhead = Array.isArray(pa.slamRemainingSteps) && pa.slamRemainingSteps.length > 0 ? pa.slamRemainingSteps[0] : null;
         const splashObjs = state.objects.filter((o) => (!stone || o.id !== stone.id) && o.row === impactRow && o.col === impactCol && (isPhantasmObject(o) || (isScoutDroneObject(o) && !o.airborne)));
-        splashObjs.forEach((so) => {
+        splashObjs.forEach((so, soIdx) => {
           nextHitIds.add(so.id);
           so.hp = Math.max(0, so.hp - slamDmg);
+          if (slamDmg > 0) {
+            playImpactSfx({ killed: so.hp <= 0, delayMs: (soIdx + 1) * 85 });
+          }
           if (so.hp <= 0) {
             if (isScoutDroneObject(so)) clearDroneHuntLock(so, "crushed by Tile Stone AOE");
             state.objects = state.objects.filter((o) => o.id !== so.id);
@@ -13252,6 +13294,7 @@
     const savedBastionCol = defender.col;
     const savedBastionPa = savedBastionAllyId ? { attackerId: pa.attackerId, bastionAllyId: savedBastionAllyId, atkCardId: pa.atkCardId, isShot, isGrenade: !!pa.isGrenade } : null;
     const isGrenade = !!pa.isGrenade;
+    const slamBeatOpts = { isStoneSlam: Boolean(pa.isStoneSlam), stonePushPlayed: Boolean(pa.stonePushPlayed) };
     closeReactionOverlay();
     runSyncedAttackBeat(attacker, defender, atkCard, isShot, isGrenade, SFX_REACT_BEAT_MS, () => {
       if (savedPa) {
@@ -13261,7 +13304,7 @@
       applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom, fromSiege, deferPostResolution: Boolean(savedBastionPa) });
       if (savedBastionPa && triggerDeferredBastionAllyIfAny(savedBastionPa, savedBastionRow, savedBastionCol)) return;
       if (savedBastionPa && !state.winnerId && !resumePveAiQueueIfPending() && !onTutorialReactionResolved()) { refreshReachable(); syncUI(); }
-    });
+    }, slamBeatOpts);
   }
 
   function resolveRescueContinue(pa) {
@@ -13281,6 +13324,7 @@
     const savedSlamPa = isStoneSlam ? { ...pa } : null;
     const atkDmg = isStoneSlam ? pa.slamDmg : calcCardDamage(atkCard, attacker, isShot);
 
+    const slamBeatOpts = { isStoneSlam: Boolean(pa.isStoneSlam), stonePushPlayed: Boolean(pa.stonePushPlayed) };
     closeReactionOverlay();
 
     const finishNoDamage = () => {
@@ -13319,6 +13363,7 @@
       if (succeeded) {
         const stone = objectById(opt.stoneId);
         if (stone) {
+          emitSfx("stone_push", 0);
           const oldLbl = coordLabel(stone.row, stone.col);
           const placeLbl = coordLabel(opt.placeRow, opt.placeCol);
           stone.row = opt.placeRow;
@@ -13475,7 +13520,7 @@
     }
 
     applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom, fromSiege });
-    });
+    }, slamBeatOpts);
   }
 
   function resolveReactionSkip() {
@@ -13514,6 +13559,7 @@
     const savedBastionCol = defender.col;
     const savedBastionPa = savedBastionAllyId ? { attackerId: pa.attackerId, bastionAllyId: savedBastionAllyId, atkCardId: pa.atkCardId, isShot, isGrenade: !!pa.isGrenade } : null;
     const isGrenade = !!pa.isGrenade;
+    const slamBeatOpts = { isStoneSlam: Boolean(pa.isStoneSlam), stonePushPlayed: Boolean(pa.stonePushPlayed) };
     closeReactionOverlay();
     runSyncedAttackBeat(attacker, defender, atkCard, isShot, isGrenade, SFX_REACT_BEAT_MS, () => {
       if (savedPa) {
@@ -13523,7 +13569,7 @@
       applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom, fromSiege, deferPostResolution: Boolean(savedBastionPa) });
       if (savedBastionPa && triggerDeferredBastionAllyIfAny(savedBastionPa, savedBastionRow, savedBastionCol)) return;
       if (savedBastionPa && !state.winnerId && !resumePveAiQueueIfPending() && !onTutorialReactionResolved()) { refreshReachable(); syncUI(); }
-    });
+    }, slamBeatOpts);
   }
 
   function formatIncomingBannerHtml(attacker, defender, atkCard, isShot) {
@@ -15247,6 +15293,7 @@
     const savedPa = pa.isStoneSlam ? { ...pa } : null;
     const fromLabel = coordLabel(defender.row, defender.col);
     const toLabel = coordLabel(row, col);
+    const slamBeatOpts = { isStoneSlam: Boolean(pa.isStoneSlam), stonePushPlayed: Boolean(pa.stonePushPlayed) };
     closeReactionOverlay();
     runSyncedAttackBeat(attacker, defender, atkCard, isShot, isGrenade, SFX_REACT_BEAT_MS, () => {
       emitSfx("dodge", 0);
@@ -15279,7 +15326,7 @@
         refreshReachable();
         syncUI();
       });
-    });
+    }, slamBeatOpts);
   }
 
   function resolveReactionContinue(returnToPulled = false) {
@@ -15322,6 +15369,7 @@
     const savedClashStonePlan = pa.clash.stonePlan || null;
     const savedClashUsedCopyKind = pa.clash.usedCopyKind || null;
     const savedIsBlockStrike = Boolean(pa.clash.isBlockStrike);
+    const slamBeatOpts = { isStoneSlam: Boolean(pa.isStoneSlam), stonePushPlayed: Boolean(pa.stonePushPlayed) };
     closeReactionOverlay();
 
     // Solar Palm Grapple Dodge needs the player to pick their landing tile first (audio plays on landing!)
@@ -15356,6 +15404,7 @@
       if (reactMode === "palm_block" && savedPalmBlockPlan) {
         const stone = objectById(savedPalmBlockPlan.stoneId);
         if (stone) {
+          emitSfx("stone_push", 0);
           const oldLbl = coordLabel(stone.row, stone.col);
           const placeLbl = coordLabel(savedPalmBlockPlan.placeRow, savedPalmBlockPlan.placeCol);
           animateObjectAlongPath(stone.id, [{ row: stone.row, col: stone.col }, { row: savedPalmBlockPlan.placeRow, col: savedPalmBlockPlan.placeCol }], 0.2, () => {
@@ -15418,6 +15467,7 @@
       if (reactMode === "palm_block" && savedPalmBlockPlan) {
         const stone = objectById(savedPalmBlockPlan.stoneId);
         if (stone) {
+          emitSfx("stone_push", 0);
           const oldLbl = coordLabel(stone.row, stone.col);
           const placeLbl = coordLabel(savedPalmBlockPlan.placeRow, savedPalmBlockPlan.placeCol);
           animateObjectAlongPath(stone.id, [{ row: stone.row, col: stone.col }, { row: savedPalmBlockPlan.placeRow, col: savedPalmBlockPlan.placeCol }], 0.2, () => {
@@ -15920,7 +15970,7 @@
       refreshReachable();
       syncUI();
     }
-    });
+    }, slamBeatOpts);
   }
 
   function playSyncedClashAnimation(pa) {
