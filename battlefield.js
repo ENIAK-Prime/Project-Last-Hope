@@ -35,11 +35,11 @@
       name: "MEMORY",
       role: "All-Rounder",
       stats: { tgh: 3, mbl: 3, tac: 3 },
-      commands: ["solar_edge", "brace_for_impact", "quick_step"],
+      commands: ["solar_edge", "brace_for_impact", "quick_step", "solar_magnum"],
       modifiable: false,
       localOnly: false,
       passiveName: "Resilient (+1 PRB)",
-      desc: "Basic, all-rounder class. Balanced 3/3/3 stats with a versatile 3-Command toolkit. PASSIVE: +1 PRB on all defensive reactions & Rescues."
+      desc: "Basic, all-rounder class. Balanced 3/3/3 stats with a versatile 4-Command toolkit. PASSIVE: +1 PRB on all defensive reactions & Rescues."
     },
     secure: {
       id: "secure",
@@ -47,7 +47,7 @@
       role: "Heavy",
       heavy: true,
       stats: { tgh: 5, mbl: 1, tac: 3 },
-      commands: ["solar_palm", "tile_stone"],
+      commands: ["vulcan_chain", "tile_stone", "vulcan_buster"],
       modifiable: false,
       localOnly: false,
       passiveName: "BASTION & HEAVY",
@@ -58,7 +58,7 @@
       name: "DETECT",
       role: "Seeker",
       stats: { tgh: 1, mbl: 3, tac: 5 },
-      commands: ["solar_edge", "solar_arrow"],
+      commands: ["hawk_blade", "solar_arrow", "hawk_tracer"],
       modifiable: false,
       localOnly: false,
       passiveName: "COUNTER-SAFE Melee",
@@ -69,7 +69,7 @@
       name: "BREACH",
       role: "Stealth",
       stats: { tgh: 3, mbl: 5, tac: 1 },
-      commands: ["solar_fangs", "quick_step"],
+      commands: ["shadow_stinger", "quick_step", "shadow_star"],
       modifiable: false,
       localOnly: false,
       passiveName: "HIDDEN Stealth",
@@ -122,16 +122,16 @@
       name: "TESTER Deck (All Cards · ∞)",
       short: "TESTER (All Cards)",
       isTestDeck: true,
-      summary: "TESTER-only deck with 1 reusable copy of every card (23 total). Download any card multiple times up to your TAC limit; downloaded cards are TEST copies that vanish on use."
+      summary: "TESTER-only deck with 1 reusable copy of every card (26 total). Download any card multiple times up to your TAC limit; downloaded cards are TEST copies that vanish on use."
     }
   };
 
   const STARTER_DECKS = {
     standard: [
       "solar_edge",
-      "solar_palm", "solar_palm",
-      "solar_fangs", "solar_fangs",
+      "solar_palm", "solar_palm", "solar_palm",
       "shadow_scythe", "shadow_scythe", "shadow_scythe",
+      "solar_arrow", "solar_arrow", "solar_arrow",
       "vulcan_buster", "vulcan_buster", "vulcan_buster",
       "hawk_tracer", "hawk_tracer", "hawk_tracer",
       "shadow_star", "shadow_star", "shadow_star",
@@ -139,7 +139,6 @@
       "tile_stone", "tile_stone",
       "quick_step",
       "brace_for_impact",
-      "quick_draw", "quick_draw",
       "card_return", "card_return",
       "emergency_recall", "emergency_recall"
     ],
@@ -158,7 +157,7 @@
       "emergency_recall", "emergency_recall"
     ],
     detect: [
-      "solar_edge", "solar_edge", "solar_edge",
+      "solar_fangs", "solar_fangs", "solar_fangs",
       "solar_palm", "solar_palm", "solar_palm",
       "hawk_knife", "hawk_knife", "hawk_knife",
       "solar_arrow",
@@ -180,8 +179,8 @@
       "shadow_star", "shadow_star", "shadow_star",
       "fog_machine", "fog_machine",
       "tile_stone", "tile_stone",
-      "demon_time", "demon_time",
-      "brace_for_impact", "brace_for_impact", "brace_for_impact",
+      "demon_time", "demon_time", "demon_time",
+      "brace_for_impact", "brace_for_impact",
       "quick_draw", "quick_draw",
       "card_return", "card_return",
       "emergency_recall", "emergency_recall"
@@ -189,9 +188,9 @@
     tester: [
       "solar_edge", "solar_palm", "solar_fangs",
       "solar_arrow", "solar_magnum",
-      "vulcan_sledge", "vulcan_buster", "siege_mode",
-      "hawk_knife", "hawk_tracer", "scout_drone",
-      "shadow_scythe", "shadow_star", "demon_time",
+      "vulcan_chain", "vulcan_sledge", "vulcan_buster", "siege_mode",
+      "hawk_blade", "hawk_knife", "hawk_tracer", "scout_drone",
+      "shadow_stinger", "shadow_scythe", "shadow_star", "demon_time",
       "steel_plating", "bamboo_roll", "fog_machine",
       "tile_stone", "quick_step", "brace_for_impact",
       "quick_draw", "card_return", "emergency_recall"
@@ -337,6 +336,35 @@
       reinforcedBonusHp: 100,
       flavor: "Creates a huge TileStone you can use for cover!"
     },
+    vulcan_chain: {
+      id: "vulcan_chain",
+      name: "Vulcan Chain",
+      cardClass: "secure",
+      kind: "melee",
+      lungeHalf: 0,            // Upgraded Solar Palm: strikes same-space or PULLs/REELs within 2px (+ Grapple / Ally Assist / Tile Stone Push-Pull)
+      pullRangeHalf: 4,        // Can PULL/REEL targets within 2px into user's space
+      pushDistHalf: 6,         // Optional push range: 3px (5px in Siege Mode)
+      canPull: true,
+      canPush: true,
+      reactionKind: "BLOCK",
+      blockStrike: true,       // Replaces Solar Palm melee counter with Vulcan Sledge's STR Block-Strike (+50 HP Barrier BEFORE hit on pass / AFTER on fail!)
+      barrierTradeBlock: true,
+      keepCounterTag: true,    // Keeps COUNTER (CRUSH) tag visible (uncounterable on attack & still slams back on failed Block-Strike!)
+      counterStyle: "CRUSH",
+      blockVsShot: true,       // Distant SHOT/GRENADE offers non-attacking +50 HP Barrier Block (+ Melee-Only temp copy), alongside Pull Cover & Grapple Dodge!
+      hasBarrier: true,
+      fixedBlock: 50,
+      grantBarrierHp: 50,      // Grants 50 HP Barrier on melee attack & BLOCK reactions (skipped on Melee-Only copy)
+      blockCopyKind: "melee_only",
+      statKey: "tgh",
+      statLabel: "STR",
+      defStatKey: "tgh",
+      defStatLabel: "STR",
+      baseDmg: 25,
+      perStat: 25,
+      minDmg: 75,
+      flavor: "These heavy chains are worn only by the truly strong."
+    },
     vulcan_sledge: {
       id: "vulcan_sledge",
       name: "Vulcan Sledge",
@@ -393,6 +421,23 @@
       minDmg: 30,
       flavor: "An armored mortar grenade that lobs over cover up to 4px, explodes on impact, craters ground, and doubles as a blast shield!"
     },
+    hawk_blade: {
+      id: "hawk_blade",
+      name: "Hawk Blade",
+      cardClass: "detect",
+      kind: "melee",
+      lungeHalf: 4,
+      deflect: true, // Upgraded Solar Edge: can Counter SHOT attacks from any distance!
+      homing: true,  // HOMING: cannot be DODGED & can target HIDDEN units within lunge range!
+      reactionKind: "COUNTER",
+      counterStyle: "GUARD",
+      statKey: "tac",
+      statLabel: "TAC",
+      baseDmg: 25,
+      perStat: 25,
+      minDmg: 75,
+      flavor: "A katana folded hundreds of times over, meant for the truly patient."
+    },
     hawk_tracer: {
       id: "hawk_tracer",
       name: "Hawk Tracer",
@@ -432,6 +477,29 @@
       perStat: 25,
       minDmg: 75,
       flavor: "A hunter's knife that seeks the blood of it's prey, yet to be spilled. Teleports to HUNTED targets from anywhere; Counters result in a 0-DMG standoff (except CRUSH)! (Stuns when used as a Counter.)"
+    },
+    shadow_stinger: {
+      id: "shadow_stinger",
+      name: "Shadow Stinger",
+      cardClass: "breach",
+      kind: "melee",
+      lungeHalf: 4,
+      throwable: true,             // Upgraded Solar Fangs: outside lunge range -> becomes a SHOT dealing 20×MBL DMG (min 30)
+      throwPerStat: 20,
+      throwMinDmg: 30,
+      reactionKind: "DODGE",
+      counterStyle: "RAPID",
+      stationaryDodge: true,       // Stationary DODGE (stays on tile; cannot dodge AOEs or Pushed Tile Stones)
+      stationaryDodgeStrike: true, // Launches an attack afterward (Melee close, or throws Shot vs distant SHOT if not melee_only!)
+      altCopyCanReact: true,       // Alt-copy generated from normal action CAN react; alt-copy from reaction gets noReact: true!
+      statKey: "mbl",
+      statLabel: "MBL",
+      defStatKey: "mbl",
+      defStatLabel: "MBL",
+      baseDmg: 25,
+      perStat: 25,
+      minDmg: 75,
+      flavor: "A single black dagger meant only for the truly ruthless."
     },
     shadow_star: {
       id: "shadow_star",
@@ -836,10 +904,32 @@
     return calcGridDistHalf(atkUnit.row, atkUnit.col, defUnit.row, defUnit.col) <= siegeRangeBonusHalf(defUnit);
   }
 
+  function isSolarPalmCard(cardOrId) {
+    const id = typeof cardOrId === "string" ? cardOrId : (cardOrId && cardOrId.id);
+    return id === "solar_palm" || id === "vulcan_chain";
+  }
+
+  function getStationaryDodgeStrikeMode(defCard, pa, defender = null, copyKind = null) {
+    if (!defCard || !defCard.stationaryDodgeStrike || !pa) return null;
+    if (copyKind === "shot_only") return "shot";
+    const defUnit = defender || (pa.defenderId ? state.units[pa.defenderId] : null);
+    const atkUnit = pa.attackerId ? getCombatUnitById(pa.attackerId) : null;
+    const isClose = Boolean(
+      (!pa.isShot && !pa.isGrenade) ||
+      (defUnit && atkUnit && calcGridDistHalf(atkUnit.row, atkUnit.col, defUnit.row, defUnit.col) <= siegeRangeBonusHalf(defUnit))
+    );
+    if (isClose) return "melee";
+    if (copyKind === "melee_only") return "dodge_only";
+    return "shot";
+  }
+
   function getEffectiveReactionKind(defCard, pa, copyKind = null, reactMode = null) {
     if (!defCard) return null;
-    if (copyKind === "shot_only" || copyKind === "grenade_only") return null;
-    if (defCard.id === "solar_palm") {
+    if (copyKind === "grenade_only") return null;
+    if (copyKind === "shot_only") {
+      return defCard.altCopyCanReact ? (defCard.reactionKind || null) : null;
+    }
+    if (isSolarPalmCard(defCard)) {
       if (reactMode === "palm_block") return "BLOCK";
       if (reactMode === "palm_grapple_dodge") return "DODGE";
     }
@@ -1123,16 +1213,25 @@
     const d = state.units[pa.defenderId];
     const siegeBonus = siegeRangeBonusHalf(d);
     const canCloseCounterShot = (a) => Boolean(a && d && calcGridDistHalf(a.row, a.col, d.row, d.col) <= siegeBonus);
-    if (defCard.id === "solar_palm") {
+    if (isSolarPalmCard(defCard)) {
       if (reactMode === "palm_block") return Boolean(d && getSolarPalmBlockPlans(pa, d).length > 0);
       if (reactMode === "palm_grapple_dodge") return Boolean(d && getSolarPalmGrappleDodgePlans(pa, d).length > 0);
-      if (reactMode === "counter") {
-        if (!pa.isShot) return true;
-        return canCloseCounterShot(getCombatUnitById(pa.attackerId));
+      if (defCard.id === "solar_palm") {
+        if (reactMode === "counter") {
+          if (!pa.isShot) return true;
+          return canCloseCounterShot(getCombatUnitById(pa.attackerId));
+        }
+        // General check (e.g., Quick Draw / Recall eligibility): usable if Counter (or Stop Stone), Pull Cover, or Grapple Dodge is available!
+        const canCounter = !pa.isShot || canCloseCounterShot(getCombatUnitById(pa.attackerId));
+        return canCounter || Boolean(d && (getSolarPalmBlockPlans(pa, d).length > 0 || getSolarPalmGrappleDodgePlans(pa, d).length > 0));
       }
-      // General check (e.g., Quick Draw / Recall eligibility): usable if Counter (or Stop Stone), Pull Cover, or Grapple Dodge is available!
-      const canCounter = !pa.isShot || canCloseCounterShot(getCombatUnitById(pa.attackerId));
-      return canCounter || Boolean(d && (getSolarPalmBlockPlans(pa, d).length > 0 || getSolarPalmGrappleDodgePlans(pa, d).length > 0));
+      // Vulcan Chain: main mode is Vulcan Sledge's Block-Strike / distant Block (falls through to effKind check),
+      // plus Pull Cover & Grapple Dodge when checking general eligibility!
+      if (!reactMode) {
+        const effMain = getEffectiveReactionKind(defCard, pa, copyKind, "counter");
+        if (effMain) return true;
+        return Boolean(d && (getSolarPalmBlockPlans(pa, d).length > 0 || getSolarPalmGrappleDodgePlans(pa, d).length > 0));
+      }
     }
     const effKind = getEffectiveReactionKind(defCard, pa, copyKind, reactMode);
     if (!effKind) return false;
@@ -1387,6 +1486,57 @@
     return typeof entry === "string" ? null : (entry && entry.copyKind) || null;
   }
 
+  function handNoReact(entry) {
+    return Boolean(entry && typeof entry === "object" && entry.noReact);
+  }
+
+  function handFromCommand(entry) {
+    return Boolean(entry && typeof entry === "object" && entry.fromCommand);
+  }
+
+  function canHandEntryReact(entry) {
+    if (!entry || handNoReact(entry)) return false;
+    const cid = handCardId(entry);
+    const card = cid ? BATTLE_CARDS[cid] : null;
+    if (!card || !card.reactionKind) return false;
+    const ck = handCopyKind(entry);
+    if (ck === "grenade_only") return false;
+    if (ck === "shot_only") return Boolean(card.altCopyCanReact);
+    return true;
+  }
+
+  function pushTempCopyToHand(unit, cardId, copyKind, opts = {}) {
+    if (!unit || !cardId || !copyKind || unit.hand.length >= HAND_MAX_SIZE) return null;
+    const entry = { id: cardId, copyKind };
+    if (opts.noReact) entry.noReact = true;
+    if (opts.fromCommand) {
+      entry.fromCommand = true;
+      // Created during owner's own active turn (action spent): survives end of THIS turn, expires at end of owner's NEXT turn if unused.
+      // Created off-turn (Reaction): armed immediately so it expires at end of owner's VERY NEXT turn if unused.
+      entry.armedForExpiry = Boolean(opts.fromReaction || state.activeSide !== unit.id);
+    }
+    unit.hand.push(entry);
+    return entry;
+  }
+
+  function processEndOfTurnCommandCopies(endingUnit) {
+    if (!endingUnit || !Array.isArray(endingUnit.hand) || endingUnit.hand.length === 0) return;
+    const expiredNames = [];
+    endingUnit.hand = endingUnit.hand.filter((entry) => {
+      if (!entry || typeof entry !== "object" || !entry.fromCommand) return true;
+      if (entry.armedForExpiry) {
+        const c = BATTLE_CARDS[entry.id];
+        expiredNames.push(`${copyKindLabel(entry.copyKind)} ${c ? c.name : entry.id}`);
+        return false;
+      }
+      entry.armedForExpiry = true;
+      return true;
+    });
+    if (expiredNames.length > 0) {
+      pushLog(`${endingUnit.name}'s unused Command copy vanished: ${expiredNames.join(", ")} (expired after first opportunity).`);
+    }
+  }
+
   function copyKindLabel(copyKind) {
     if (copyKind === "practice") return "Practice";
     if (copyKind === "illusory") return "Illusory";
@@ -1401,14 +1551,17 @@
     return Boolean(copyKind && copyKind !== "test");
   }
 
-  function copyTagPillHtml(copyKind) {
-    if (copyKind === "illusory") return `<span class="card-tag-pill tag-illusory">ILLUSORY</span>`;
-    if (copyKind === "practice") return `<span class="card-tag-pill tag-practice">PRACTICE · REACT ONLY</span>`;
-    if (copyKind === "melee_only") return `<span class="card-tag-pill tag-melee-only">MELEE ONLY · VANISHES</span>`;
-    if (copyKind === "shot_only") return `<span class="card-tag-pill tag-shot-only">SHOT ONLY · VANISHES</span>`;
-    if (copyKind === "grenade_only") return `<span class="card-tag-pill tag-grenade-only">GRENADE ONLY · VANISHES</span>`;
-    if (copyKind === "test") return `<span class="card-tag-pill tag-test">TEST · VANISHES</span>`;
-    return "";
+  function copyTagPillHtml(copyKind, entry = null) {
+    let base = "";
+    if (copyKind === "illusory") base = `<span class="card-tag-pill tag-illusory">ILLUSORY</span>`;
+    else if (copyKind === "practice") base = `<span class="card-tag-pill tag-practice">PRACTICE · REACT ONLY</span>`;
+    else if (copyKind === "melee_only") base = `<span class="card-tag-pill tag-melee-only">MELEE ONLY · VANISHES</span>`;
+    else if (copyKind === "shot_only") base = `<span class="card-tag-pill tag-shot-only">SHOT ONLY · VANISHES</span>`;
+    else if (copyKind === "grenade_only") base = `<span class="card-tag-pill tag-grenade-only">GRENADE ONLY · VANISHES</span>`;
+    else if (copyKind === "test") base = `<span class="card-tag-pill tag-test">TEST · VANISHES</span>`;
+    if (handNoReact(entry)) base += `<span class="card-tag-pill tag-command-used">ACTION ONLY</span>`;
+    if (handFromCommand(entry)) base += `<span class="card-tag-pill tag-command">1-TURN CMD COPY</span>`;
+    return base;
   }
 
   function getCardUsageType(card) {
@@ -1438,14 +1591,16 @@
     return ` usage-${getCardUsageType(card)} class-${getCardClassKey(card)}`;
   }
 
-  function cardTagsHtml(card, copyKind = null) {
+  function cardTagsHtml(card, copyKind = null, entry = null) {
     const clsKey = getCardClassKey(card);
     const classPill = `<span class="card-tag-pill tag-class-${clsKey}">${clsKey.toUpperCase()}</span>`;
     if (copyKind === "shot_only" && card.kind !== "shot") {
+      const canReactShotCopy = Boolean(card.altCopyCanReact && !handNoReact(entry));
       return `
         <div class="card-tags-row">
           ${classPill}
           <span class="card-tag-pill tag-shot">SHOT</span>
+          ${canReactShotCopy && card.reactionKind === "DODGE" ? `<span class="card-tag-pill tag-dodge">DODGE</span>` : ""}
         </div>`;
     }
     if (card.kind === "melee") {
@@ -2048,7 +2203,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const RELAY_WS_BASE = "wss://plh-relay.project-last-hope.workers.dev";
-  const BUILD_VERSION = "v156";
+  const BUILD_VERSION = "v157";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
   const TUTORIAL_VISITED_KEY = "plh_tutorial_visited_v1";
   const SANDBOX_TOUR_SEEN_KEY = "plh_sandbox_tour_seen_v1";
@@ -3228,7 +3383,7 @@
   // - Normal living teammate: PUSH (adjacent / same space, 0 DMG, up to 2px + Siege bonus) and/or PULL (within 2px + LOS, 0 DMG)!
   // - Teammate in Siege Mode (ROOTED): cannot be pushed, but pulling them GRAPPLES you adjacent to them like a Rooted structure!
   function getAllyAssistInfoForPalm(user, card) {
-    if (!isCoopAlliedPveMode() || !user || !card || card.id !== "solar_palm") return null;
+    if (!isCoopAlliedPveMode() || !user || !isSolarPalmCard(card)) return null;
     const ally = state.units[opponentIdOf(user.id)];
     if (!ally || ally.hp <= 0) return null;
     const distHalf = calcGridDistHalf(user.row, user.col, ally.row, ally.col);
@@ -3879,8 +4034,8 @@
       // PHASING attacks pass straight through structures like a ghost to hit HP directly!
       if (card.phasing) return;
       const intangible = isObjectIntangible(obj);
-      // INTANGIBLE Structures cannot be hit/blocked by normal attacks — only Solar Palm can PUSH/PULL them!
-      if (intangible && card.id !== "solar_palm") return;
+      // INTANGIBLE Structures cannot be hit/blocked by normal attacks — only Solar Palm / Vulcan Chain can PUSH/PULL them!
+      if (intangible && !isSolarPalmCard(card)) return;
       if (isGrenade) {
         if (calcGridDistHalf(user.row, user.col, obj.row, obj.col) <= maxGrenadeHalf) {
           out.push({ obj, asShot: false, isGrenade: true, strike: null, pullInfo: null, intangible });
@@ -8019,6 +8174,9 @@
 
     resolveEndOfTurnIceSlide(endingId, () => {
       resolveEndOfTurnMagnet(endingId, () => {
+        // Expire unused Command-generated temporary copies after their first available turn opportunity
+        processEndOfTurnCommandCopies(endingUnit);
+
         // Clear ending player's active MBL slow (lasts strictly for that one turn)
         endingUnit.mblPenalty = 0;
         endingUnit.mblPenaltySource = null;
@@ -10796,7 +10954,9 @@
     if (src && src.kind === "command") {
       if (!getUnitCommands(activeUnit).includes(src.commandId) || isCommandUsed(activeUnit, src.commandId)) return;
     }
-    const info = getAllyAssistInfoForPalm(activeUnit, BATTLE_CARDS.solar_palm);
+    const palmCardId = (src && src.cardId) || (src && src.kind === "command" && src.commandId) || "solar_palm";
+    const palmCard = BATTLE_CARDS[palmCardId] || BATTLE_CARDS.solar_palm;
+    const info = getAllyAssistInfoForPalm(activeUnit, palmCard);
     if (!info || info.ally.id !== ally.id) return;
     if (mode === "grapple" && !info.canGrapple) return;
     if (mode === "pull" && !info.canPull) return;
@@ -10926,7 +11086,11 @@
       let gainedFangsCopy = null;
       if (card.throwable && !isDerivedTempCopy(usedCopyKind) && activeUnit.hand.length < HAND_MAX_SIZE) {
         gainedFangsCopy = asShot ? "melee_only" : "shot_only";
-        activeUnit.hand.push({ id: cardId, copyKind: gainedFangsCopy });
+        pushTempCopyToHand(activeUnit, cardId, gainedFangsCopy, {
+          fromCommand: Boolean(src && src.kind === "command"),
+          fromReaction: false,
+          noReact: false
+        });
       }
       const fangsNote = gainedFangsCopy ? ` Gained a ${copyKindLabel(gainedFangsCopy)} copy of ${card.name} in Hand!` : "";
       let barrierNote = "";
@@ -11275,8 +11439,8 @@
       return;
     }
 
-    // Solar Palm against Structures: Tile Stone (0 DMG PUSH/PULL) or ROOTED Tree/Boulder (GRAPPLE on PULL, or Melee Strike when adjacent!)
-    if (card.id === "solar_palm") {
+    // Solar Palm / Vulcan Chain against Structures: Tile Stone (0 DMG PUSH/PULL) or ROOTED Tree/Boulder (GRAPPLE on PULL, or Melee Strike when adjacent!)
+    if (isSolarPalmCard(card)) {
       if (isObjectRooted(obj)) {
         const pullInfo = getPalmPullInfoForObject(activeUnit, obj);
         if (objMode === "pull" || (pullInfo && pullInfo.isGrapple)) {
@@ -11284,13 +11448,13 @@
           const fromLbl = coordLabel(activeUnit.row, activeUnit.col);
           const toLbl = coordLabel(pullInfo.landRow, pullInfo.landCol);
           const objLbl = getStructureDisplayName(obj);
-          breakTempBlockIfAny(activeUnit, "grappled with Solar Palm");
-          cancelSiegeModeOnMove(activeUnit, "grappled with Solar Palm");
+          breakTempBlockIfAny(activeUnit, `grappled with ${card.name}`);
+          cancelSiegeModeOnMove(activeUnit, `grappled with ${card.name}`);
           animateUnitAlongPath(activeUnit.id, pullInfo.path, 0.24, () => {
             syncDroneHuntLocks();
             state.inspectedTile = { row: activeUnit.row, col: activeUnit.col };
             state.hitFx = { row: activeUnit.row, col: activeUnit.col, text: "GRAPPLED!", fxType: "dodge", framesLeft: 44, maxFrames: 44 };
-            pushLog(`${activeUnit.name} ${via}pulled on ROOTED ${objLbl} (${coordLabel(obj.row, obj.col)}) with Solar Palm — grappled ${fromLbl} → ${toLbl}!`);
+            pushLog(`${activeUnit.name} ${via}pulled on ROOTED ${objLbl} (${coordLabel(obj.row, obj.col)}) with ${card.name} — grappled ${fromLbl} → ${toLbl}!`);
             if (isOnTileType(activeUnit, "lava")) {
               applyLavaDamage(activeUnit, "grappled onto");
             }
@@ -11300,12 +11464,12 @@
           });
           return;
         }
-        // Adjacent Solar Palm on a ROOTED Tree/Boulder falls through to deal normal melee damage!
+        // Adjacent Solar Palm / Vulcan Chain on a ROOTED Tree/Boulder falls through to deal normal melee damage!
       } else {
         if (objMode === "pull") {
           const pullInfo = getPalmPullInfoForObject(activeUnit, obj);
           if (!pullInfo) { refreshReachable(); syncUI(); return; }
-          resolveTileStoneSlide(activeUnit, obj, pullInfo.landRow, pullInfo.landCol, "pulled", { offerPushAfterPull: true });
+          resolveTileStoneSlide(activeUnit, obj, pullInfo.landRow, pullInfo.landCol, "pulled", { cardId: card.id, offerPushAfterPull: true });
           return;
         }
         const strike = getMeleeStrikeInfoForObject(activeUnit, obj, card);
@@ -11313,11 +11477,13 @@
         const openPush = () => {
           const opts = getTileStonePushOptions(obj, activeUnit);
           if (opts.length === 0) { refreshReachable(); syncUI(); return; }
-          pushLog(`${activeUnit.name} ${via}struck Tile Stone at ${coordLabel(obj.row, obj.col)} with Solar Palm (0 DMG) — choose PUSH direction!`);
+          pushLog(`${activeUnit.name} ${via}struck Tile Stone at ${coordLabel(obj.row, obj.col)} with ${card.name} (0 DMG) — choose PUSH direction!`);
           state.pushChoice = {
             pushKind: "tile_stone",
             pusherId: activeUnit.id,
             stoneId: obj.id,
+            cardId: card.id,
+            cardName: card.name,
             options: opts,
             followIntoTile: didLunge ? { row: obj.row, col: obj.col } : null
           };
@@ -11345,7 +11511,11 @@
     let gainedFangsCopy = null;
     if (card.throwable && !isDerivedTempCopy(usedCopyKind) && activeUnit.hand.length < HAND_MAX_SIZE) {
       gainedFangsCopy = asShot ? "melee_only" : "shot_only";
-      activeUnit.hand.push({ id: cardId, copyKind: gainedFangsCopy });
+      pushTempCopyToHand(activeUnit, cardId, gainedFangsCopy, {
+        fromCommand: Boolean(src && src.kind === "command"),
+        fromReaction: false,
+        noReact: false
+      });
     }
     const fangsNote = gainedFangsCopy ? ` Gained a ${copyKindLabel(gainedFangsCopy)} copy of ${card.name} in Hand!` : "";
     const dmg = calcCardDamage(card, activeUnit, asShot);
@@ -11513,11 +11683,15 @@
     state.hasAttackedThisTurn = true;
     closeCardModal();
 
-    // Solar Fangs twin-dagger effect: using a real (or TEST) Throwable melee card grants a temporary complementary copy!
+    // Solar Fangs / Shadow Stinger twin-dagger effect: using a real (or TEST) Throwable melee card grants a temporary complementary copy!
     let gainedFangsCopy = null;
     if (card.throwable && !isDerivedTempCopy(usedCopyKind) && activeUnit.hand.length < HAND_MAX_SIZE) {
       gainedFangsCopy = asShot ? "melee_only" : "shot_only";
-      activeUnit.hand.push({ id: cardId, copyKind: gainedFangsCopy });
+      pushTempCopyToHand(activeUnit, cardId, gainedFangsCopy, {
+        fromCommand: Boolean(src && src.kind === "command"),
+        fromReaction: false,
+        noReact: false
+      });
     }
     const fangsNote = gainedFangsCopy
       ? ` Gained a ${copyKindLabel(gainedFangsCopy)} copy of ${card.name} in Hand (vanishes on use)!`
@@ -11782,7 +11956,7 @@
     if (objTargets.length > 0 || craterTiles.length > 0 || allyAssist) {
       if (!enemyInfo.canHit && !allyAssist && craterTiles.length === 0 && objTargets.length === 1) {
         const ot = objTargets[0];
-        if (card.id === "solar_palm") {
+        if (isSolarPalmCard(card)) {
           const canPush = ot.strike && ot.strike.canHit;
           const canPull = Boolean(ot.pullInfo);
           if (canPush && !canPull) { launchObjectAttackCard(cardId, src, ot.obj.id, "push", preStepTo); return; }
@@ -11958,7 +12132,7 @@
     }
     if (!entry.enemy && !entry.ally && entry.objs.length === 1) {
       const ot = entry.objs[0];
-      if (card && card.id === "solar_palm") {
+      if (isSolarPalmCard(card)) {
         const canPush = ot.strike && ot.strike.canHit;
         const canPull = Boolean(ot.pullInfo);
         if (canPush && !canPull) { launchObjectAttackCard(sel.cardId, sel.src, ot.obj.id, "push", preStepTo); return; }
@@ -12466,7 +12640,11 @@
     // Fog Space: using a real (or TEST) Movement card (or Command Quick Step) as a normal action grants an Illusory Copy in Hand!
     let gainedIllusory = false;
     if (startedOnFog && !isDerivedTempCopy(usedCopyKind) && activeUnit.hand.length < HAND_MAX_SIZE) {
-      activeUnit.hand.push({ id: "quick_step", copyKind: "illusory" });
+      pushTempCopyToHand(activeUnit, "quick_step", "illusory", {
+        fromCommand: Boolean(commandId),
+        fromReaction: false,
+        noReact: false
+      });
       gainedIllusory = true;
     }
 
@@ -12869,7 +13047,7 @@
     ally.hand.forEach((entry, handIdx) => {
       const cid = handCardId(entry);
       const ck = handCopyKind(entry);
-      if (ck === "shot_only" || ck === "grenade_only") return;
+      if (handNoReact(entry) || ck === "shot_only" || ck === "grenade_only") return;
       if (BATTLE_CARDS[cid]) sources.push({ cardId: cid, srcKind: "hand", handIdx, commandId: null, copyKind: ck });
     });
     getUnitCommands(ally).forEach((cid) => {
@@ -12894,8 +13072,8 @@
       const card = BATTLE_CARDS[src.cardId];
       if (!card) return;
 
-      // 1. Solar Palm — PULL Ally to safety (STR, Valor min 3)
-      if (src.cardId === "solar_palm") {
+      // 1. Solar Palm / Vulcan Chain — PULL Ally to safety (STR, Valor min 3)
+      if (isSolarPalmCard(src.cardId)) {
         const allyDistHalf = calcGridDistHalf(ally.row, ally.col, defender.row, defender.col);
         if (defender.siegeState !== "active" && allyDistHalf > 0 && allyDistHalf <= palmRangeHalf && hasLineOfSight(ally.row, ally.col, defender.row, defender.col)) {
           const curDist = Math.hypot(defender.row - ally.row, defender.col - ally.col);
@@ -12926,7 +13104,7 @@
               statKey: "tgh",
               statLabel: "STR",
               effReactKind: "DODGE",
-              label: "Solar Palm · Yoink Ally",
+              label: `${card.name} · Yoink Ally`,
               desc: `Pull ${defender.name} to safety at ${coordLabel(land.row, land.col)}! On fail, ${defender.name} takes the hit.`,
               landRow: land.row,
               landCol: land.col
@@ -12934,7 +13112,7 @@
           }
         }
 
-        // 2. Solar Palm — PUSH Tile Stone into line of fire (STR, Valor min 3)
+        // 2. Solar Palm / Vulcan Chain — PUSH Tile Stone into line of fire (STR, Valor min 3)
         if (!pa.isGrenade && !pa.isStoneSlam && !(atkCard.kind === "grenade" || atkCard.smartShot) && (pa.isShot || (pa.isLunge && pa.lungedFrom))) {
           state.objects.forEach((st) => {
             if (!isStructureObject(st) || isObjectRooted(st)) return;
@@ -12951,7 +13129,7 @@
               statKey: "tgh",
               statLabel: "STR",
               effReactKind: "BLOCK",
-              label: `Solar Palm · Shove Stone (${coordLabel(st.row, st.col)} → ${coordLabel(cover.row, cover.col)})`,
+              label: `${card.name} · Shove Stone (${coordLabel(st.row, st.col)} → ${coordLabel(cover.row, cover.col)})`,
               desc: `Shove the Tile Stone in front of ${defender.name} to block ${atkCard.name}! On fail, ${defender.name} takes the hit.`,
               stoneId: st.id,
               placeRow: cover.row,
@@ -13651,7 +13829,7 @@
       return;
     }
     pa.palmStonePick = null;
-    startReactionClash("solar_palm", pick.handIdx, {
+    startReactionClash(pick.cardId || "solar_palm", pick.handIdx, {
       ...pick.baseSpecial,
       reactMode: pick.reactMode,
       stoneId: chosenPlan.stoneId
@@ -13697,13 +13875,16 @@
 
   function buildSolarPalmSpecialReactCards(pa, attacker, defender, opts = {}) {
     const out = [];
-    const defCard = BATTLE_CARDS.solar_palm;
+    const palmCardId = opts.cardId || "solar_palm";
+    const defCard = BATTLE_CARDS[palmCardId] || BATTLE_CARDS.solar_palm;
+    const clsKey = getCardClassKey(defCard);
     const isShot = !!pa.isShot;
     const atkCard = BATTLE_CARDS[pa.atkCardId];
     const isCmd = Boolean(opts.isCommand);
     const copyKind = opts.copyKind || null;
-    const cmdUsed = isCmd && isCommandUsed(defender, "solar_palm");
-    const cmdCdLbl = isCmd ? commandCooldownLabel(defender, "solar_palm") : null;
+    const handEntry = opts.handEntry || null;
+    const cmdUsed = isCmd && isCommandUsed(defender, palmCardId);
+    const cmdCdLbl = isCmd ? commandCooldownLabel(defender, palmCardId) : null;
     const cmdCtaUsed = cmdCdLbl === "USED LAST TURN" ? "Cooldown (Used Last Turn)" : "Used This Turn";
     const spendLbl = opts.spendLbl || (isCmd ? "COMMAND" : copyKind ? "VANISHES" : "DISCARDS");
     const extraPrefixPill = opts.prefixPillHtml || "";
@@ -13712,13 +13893,13 @@
       : (copyKind ? ` card-${copyKind}` : "");
     const badgeRow = isCmd
       ? `<div class="card-tags-row"><span class="card-tag-pill ${cmdUsed ? "tag-command-used" : "tag-command"}">${cmdUsed ? cmdCdLbl : "COMMAND"}</span></div>`
-      : (copyKind ? `<div class="card-tags-row">${copyTagPillHtml(copyKind)}</div>` : "");
+      : (copyKind ? `<div class="card-tags-row">${copyTagPillHtml(copyKind, handEntry)}</div>` : "");
 
     const launchWithMode = (reactMode, plans) => {
       if (cmdUsed || !plans.length) return;
-      const baseSpecial = opts.baseSpecialInfo ? { ...opts.baseSpecialInfo } : (isCmd ? { kind: "command", commandId: "solar_palm" } : { kind: "hand" });
+      const baseSpecial = opts.baseSpecialInfo ? { ...opts.baseSpecialInfo } : (isCmd ? { kind: "command", commandId: palmCardId } : { kind: "hand" });
       if (reactMode === "palm_grapple_dodge" && plans.length === 1) {
-        startReactionClash("solar_palm", opts.handIdx !== undefined ? opts.handIdx : null, {
+        startReactionClash(palmCardId, opts.handIdx !== undefined ? opts.handIdx : null, {
           ...baseSpecial,
           reactMode,
           stoneId: plans[0].stoneId
@@ -13726,6 +13907,7 @@
         return;
       }
       pa.palmStonePick = {
+        cardId: palmCardId,
         reactMode,
         handIdx: opts.handIdx !== undefined ? opts.handIdx : null,
         baseSpecial,
@@ -13753,12 +13935,12 @@
       btn.innerHTML = `
         <div class="card-tags-row">
           ${extraPrefixPill}
-          <span class="card-tag-pill tag-class-memory">MEMORY</span>
+          <span class="card-tag-pill tag-class-${clsKey}">${clsKey.toUpperCase()}</span>
           <span class="card-tag-pill tag-pull">PULL</span>
           <span class="card-tag-pill tag-block">BLOCK</span>
         </div>
         ${badgeRow}
-        <span class="card-name">Solar Palm · Pull Cover</span>
+        <span class="card-name">${defCard.name} · Pull Cover</span>
         <span class="prb-badge ${prbClass}">${formatPrb(calc.prb, calc)}</span>
         <span class="card-desc">${prbRuleText(calc.prb, calc)}<br/>STR · ${preview}${reinfNote}${rngNote}</span>
         <span class="card-cta" style="color:#f5d0fe">${cmdUsed ? cmdCtaUsed : blockPlans.length > 1 ? `▶ PICK STONE TO PULL (${spendLbl})` : `▶ BLOCK W/ PULL (${spendLbl})`}</span>
@@ -13785,12 +13967,12 @@
       gBtn.innerHTML = `
         <div class="card-tags-row">
           ${extraPrefixPill}
-          <span class="card-tag-pill tag-class-memory">MEMORY</span>
+          <span class="card-tag-pill tag-class-${clsKey}">${clsKey.toUpperCase()}</span>
           <span class="card-tag-pill tag-pull">GRAPPLE</span>
           <span class="card-tag-pill tag-dodge">DODGE</span>
         </div>
         ${badgeRow}
-        <span class="card-name">Solar Palm · Grapple Dodge</span>
+        <span class="card-name">${defCard.name} · Grapple Dodge</span>
         <span class="prb-badge ${gPrbClass}">${formatPrb(gCalc.prb, gCalc)}</span>
         <span class="card-desc">${prbRuleText(gCalc.prb, gCalc)}<br/>MBL · ${gPreview}${fogNote}${gRngNote}</span>
         <span class="card-cta" style="color:#7dd3fc">${cmdUsed ? cmdCtaUsed : grapplePlans.length > 1 ? `▶ PICK TARGET TO GRAPPLE (${spendLbl})` : `▶ GRAPPLE DODGE (${spendLbl})`}</span>
@@ -13815,11 +13997,12 @@
     const atkCard = BATTLE_CARDS[pa.atkCardId];
     const isShot = !!pa.isShot;
     const plans = getSolarPalmBlockPlans(pa, defender);
-    const calc = computeReactionPrb(attacker, atkCard, defender, BATTLE_CARDS.solar_palm, isShot, null, "palm_block");
+    const palmCard = BATTLE_CARDS[pick.cardId || "solar_palm"] || BATTLE_CARDS.solar_palm;
+    const calc = computeReactionPrb(attacker, atkCard, defender, palmCard, isShot, null, "palm_block");
     const prbClass = calc.prbMode ? "mystery" : (calc.prb > 0 ? "pos" : calc.prb < 0 ? "neg" : "neu");
 
     reactModalEl.className = "deck-modal react-modal " + (defender.id === "p1" ? "def-p1" : "def-p2");
-    document.getElementById("react-title").textContent = `${defender.name} — Solar Palm BLOCK: Choose Tile Stone`;
+    document.getElementById("react-title").textContent = `${defender.name} — ${palmCard.name} BLOCK: Choose Tile Stone`;
     document.getElementById("react-sub").textContent = "Select which Tile Stone to PULL between you and the attacker to absorb the hit.";
 
     const body = document.getElementById("react-body");
@@ -13853,7 +14036,7 @@
       btn.addEventListener("click", () => {
         const chosen = pa.palmStonePick;
         pa.palmStonePick = null;
-        startReactionClash("solar_palm", chosen.handIdx, {
+        startReactionClash(chosen.cardId || "solar_palm", chosen.handIdx, {
           ...chosen.baseSpecial,
           reactMode: chosen.reactMode,
           stoneId: plan.stoneId
@@ -13930,13 +14113,15 @@
     } else {
       const buildStandardReactCard = (defCardId, defCard, opts = {}) => {
         const copyKind = opts.copyKind || null;
+        const handEntry = opts.handEntry || null;
         const isCmd = Boolean(opts.isCommand);
         const cmdUsed = isCmd && isCommandUsed(defender, defCardId);
         const cmdCdLbl = isCmd ? commandCooldownLabel(defender, defCardId) : null;
         const cmdCtaUsed = cmdCdLbl === "USED LAST TURN" ? "Cooldown (Used Last Turn)" : "Used This Turn";
-        const effReactKind = getEffectiveReactionKind(defCard, pa, copyKind, defCardId === "solar_palm" ? "counter" : null);
-        const usableVsAtk = isReactionCardUsableAgainstAttack(defCard, pa, copyKind, defCardId === "solar_palm" ? "counter" : null);
-        const calc = computeReactionPrb(attacker, atkCard, defender, defCard, isShot, copyKind, defCardId === "solar_palm" ? "counter" : null);
+        const defaultMode = isSolarPalmCard(defCardId) ? "counter" : null;
+        const effReactKind = getEffectiveReactionKind(defCard, pa, copyKind, defaultMode);
+        const usableVsAtk = isReactionCardUsableAgainstAttack(defCard, pa, copyKind, defaultMode);
+        const calc = computeReactionPrb(attacker, atkCard, defender, defCard, isShot, copyKind, defaultMode);
         const prbClass = calc.prbMode ? "mystery" : (calc.prb > 0 ? "pos" : calc.prb < 0 ? "neg" : "neu");
 
         let cardExtraCls = isCmd
@@ -14003,18 +14188,31 @@
           cardExtraCls += " card-dodge";
           const fogNote = !calc.prbMode && calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
           const rngNote = !calc.prbMode && calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
-          const strikeDmg = defCard.dodgeStrike ? calcCardDamage(defCard, defender, false) : defCard.dodgeReturnShot ? calcCardDamage(defCard, defender, true) : 0;
-          const dodgeDesc = defCard.stationaryDodge
-            ? `MBL · Stationary DODGE (grants Demon Time until next turn on success!)`
-            : defCard.dodgeStrike
-              ? (isShot
-                  ? `MBL · Dodge, teleport to attacker &amp; deal <strong>${strikeDmg} PHASING DMG</strong> (no return)`
-                  : `MBL · Dodge &amp; strike attacker for <strong>${strikeDmg} PHASING DMG</strong>`)
-              : defCard.dodgeReturnShot
-                ? `MBL · Quick Step 1 cardinal space &amp; throw back for <strong>${strikeDmg} PHASING DMG</strong>`
-                : `MBL · Evade &amp; move 1 cardinal`;
+          const stMode = defCard.stationaryDodgeStrike ? getStationaryDodgeStrikeMode(defCard, pa, defender, copyKind) : null;
+          const strikeDmg = stMode
+            ? (stMode === "shot" ? calcCardDamage(defCard, defender, true) : stMode === "melee" ? calcCardDamage(defCard, defender, false) : 0)
+            : defCard.dodgeStrike ? calcCardDamage(defCard, defender, false) : defCard.dodgeReturnShot ? calcCardDamage(defCard, defender, true) : 0;
+          const dodgeDesc = defCard.stationaryDodgeStrike
+            ? (stMode === "shot"
+                ? `MBL · Dodge in place &amp; throw back for <strong>${strikeDmg} SHOT DMG</strong>`
+                : stMode === "melee"
+                  ? `MBL · Dodge in place &amp; strike attacker for <strong>${strikeDmg} DMG</strong>`
+                  : `MBL · Dodge in place (Melee-Only copy cannot throw vs distant SHOT)`)
+            : defCard.stationaryDodge
+              ? `MBL · Stationary DODGE (grants Demon Time until next turn on success!)`
+              : defCard.dodgeStrike
+                ? (isShot
+                    ? `MBL · Dodge, teleport to attacker &amp; deal <strong>${strikeDmg} PHASING DMG</strong> (no return)`
+                    : `MBL · Dodge &amp; strike attacker for <strong>${strikeDmg} PHASING DMG</strong>`)
+                : defCard.dodgeReturnShot
+                  ? `MBL · Quick Step 1 cardinal space &amp; throw back for <strong>${strikeDmg} PHASING DMG</strong>`
+                  : `MBL · Evade &amp; move 1 cardinal`;
           detailLine = `${prbRuleText(calc.prb, calc)}<br/>${dodgeDesc}${fogNote}${rngNote}`;
-          ctaText = cmdUsed ? cmdCtaUsed : (defCard.dodgeStrike ? `▶ DODGE STRIKE (${spendLbl})` : defCard.dodgeReturnShot ? `▶ DODGE THROW (${spendLbl})` : `▶ DODGE (${spendLbl})`);
+          ctaText = cmdUsed
+            ? cmdCtaUsed
+            : defCard.stationaryDodgeStrike
+              ? (stMode === "shot" ? `▶ DODGE THROW (${spendLbl})` : stMode === "melee" ? `▶ DODGE STRIKE (${spendLbl})` : `▶ DODGE IN PLACE (${spendLbl})`)
+              : (defCard.dodgeStrike ? `▶ DODGE STRIKE (${spendLbl})` : defCard.dodgeReturnShot ? `▶ DODGE THROW (${spendLbl})` : `▶ DODGE (${spendLbl})`);
         } else if (effReactKind === "BLOCK") {
           if (defCard.id === "tile_stone") {
             cardExtraCls += " card-object";
@@ -14027,7 +14225,7 @@
             } else {
               const targetOnMetal = tileAt(plan.placeRow, plan.placeCol) === "metal";
               const stHp = calcTileStoneHp(defender, targetOnMetal);
-              const stDmg = atkCard.id === "solar_palm" ? 0 : atkDmg;
+              const stDmg = isSolarPalmCard(atkCard) ? 0 : atkDmg;
               const remHp = Math.max(0, stHp - stDmg);
               const placeLbl = coordLabel(plan.placeRow, plan.placeCol);
               const bounceNote = plan.mode === "lunge" ? ` · Forces ${attacker.name} → <strong>${coordLabel(plan.bounceRow, plan.bounceCol)}</strong>` : "";
@@ -14050,9 +14248,10 @@
               const barHp = defCard.grantBarrierHp || 50;
               const barPass = !isDerivedTempCopy(copyKind) ? `+${barHp} Barrier BEFORE hit &amp; ` : "";
               const barFail = !isDerivedTempCopy(copyKind) ? `+${barHp} Barrier AFTER hit &amp; ` : "";
+              const pushSuffix = defCard.forcedPush ? " (+forced 3px push)" : defCard.canPush ? " (+optional 3px push)" : "";
               const blkDesc = pa.isStoneSlam
                 ? `Pass: ${barPass}smash Tile Stone for <strong>${strikeDmg} DMG</strong> · Fail: ${barFail}STILL smashes Tile Stone (CRUSH)!`
-                : `Pass: ${barPass}slam attacker for <strong>${strikeDmg} CRUSH DMG</strong> (+forced 3px push) · Fail: ${barFail}STILL slams back (CRUSH)!`;
+                : `Pass: ${barPass}slam attacker for <strong>${strikeDmg} CRUSH DMG</strong>${pushSuffix} · Fail: ${barFail}STILL slams back (CRUSH)!`;
               detailLine = `${prbRuleText(calc.prb, calc)}<br/>STR · ${blkDesc}${reinfNote}${rngNote}`;
               ctaText = cmdUsed ? cmdCtaUsed : `▶ BLOCK STRIKE (${spendLbl})`;
             } else if (defCard.barrierTradeBlock) {
@@ -14084,7 +14283,7 @@
 
         const badgeRow = isCmd
           ? `<div class="card-tags-row"><span class="card-tag-pill ${cmdUsed ? "tag-command-used" : "tag-command"}">${cmdUsed ? cmdCdLbl : "COMMAND"}</span></div>`
-          : (copyKind ? `<div class="card-tags-row">${copyTagPillHtml(copyKind)}</div>` : "");
+          : (copyKind ? `<div class="card-tags-row">${copyTagPillHtml(copyKind, handEntry)}</div>` : "");
 
         const btn = document.createElement("button");
         btn.type = "button";
@@ -14092,7 +14291,7 @@
         btn.dataset.reactCardId = defCardId;
         btn.disabled = !usableVsAtk || cmdUsed;
         btn.innerHTML = `
-          ${cardTagsHtml(defCard, copyKind)}
+          ${cardTagsHtml(defCard, copyKind, handEntry)}
           ${badgeRow}
           <span class="card-name">${defCard.name}</span>
           <span class="prb-badge ${prbClass}">${formatPrb(calc.prb, calc)}</span>
@@ -14180,9 +14379,9 @@
             return;
           }
 
-          if (cid === "solar_palm") {
-            const extraCards = buildSolarPalmSpecialReactCards(pa, attacker, defender, { isCommand: true, returnPhase: "choose" });
-            const canCtr = isReactionCardUsableAgainstAttack(BATTLE_CARDS.solar_palm, pa, null, "counter");
+          if (isSolarPalmCard(cid)) {
+            const extraCards = buildSolarPalmSpecialReactCards(pa, attacker, defender, { cardId: cid, isCommand: true, returnPhase: "choose" });
+            const canCtr = isReactionCardUsableAgainstAttack(BATTLE_CARDS[cid], pa, null, "counter");
             if (canCtr || extraCards.length === 0) {
               cmdGrid.appendChild(buildStandardReactCard(cid, BATTLE_CARDS[cid], { isCommand: true }));
             }
@@ -14206,9 +14405,9 @@
         .map((entry, handIdx) => {
           const defCardId = handCardId(entry);
           const copyKind = handCopyKind(entry);
-          return { defCardId, copyKind, handIdx, defCard: BATTLE_CARDS[defCardId] };
+          return { entry, defCardId, copyKind, handIdx, defCard: BATTLE_CARDS[defCardId] };
         })
-        .filter((e) => e.defCard && Boolean(e.defCard.reactionKind) && e.copyKind !== "shot_only" && e.copyKind !== "grenade_only");
+        .filter((e) => canHandEntryReact(e.entry));
 
       if (reactHandEntries.length === 0) {
         const emptyMsg = document.createElement("div");
@@ -14220,7 +14419,7 @@
       } else {
         const handGrid = document.createElement("div");
         handGrid.className = "actions-subgrid";
-        reactHandEntries.forEach(({ defCardId, copyKind, handIdx, defCard }) => {
+        reactHandEntries.forEach(({ entry, defCardId, copyKind, handIdx, defCard }) => {
           if (defCard.kind === "utility") {
             const deckReacts = getEligibleDeckReactionGroups(defender, true);
             const totalAvail = deckReacts.reduce((sum, g) => sum + g.count, 0);
@@ -14275,16 +14474,16 @@
             return;
           }
 
-          if (defCardId === "solar_palm") {
-            const extraCards = buildSolarPalmSpecialReactCards(pa, attacker, defender, { copyKind, handIdx, returnPhase: "choose" });
+          if (isSolarPalmCard(defCardId)) {
+            const extraCards = buildSolarPalmSpecialReactCards(pa, attacker, defender, { cardId: defCardId, copyKind, handEntry: entry, handIdx, returnPhase: "choose" });
             const canCtr = isReactionCardUsableAgainstAttack(defCard, pa, copyKind, "counter");
             if (canCtr || extraCards.length === 0) {
-              handGrid.appendChild(buildStandardReactCard(defCardId, defCard, { copyKind, handIdx }));
+              handGrid.appendChild(buildStandardReactCard(defCardId, defCard, { copyKind, handEntry: entry, handIdx }));
             }
             extraCards.forEach((el) => handGrid.appendChild(el));
             return;
           }
-          handGrid.appendChild(buildStandardReactCard(defCardId, defCard, { copyKind, handIdx }));
+          handGrid.appendChild(buildStandardReactCard(defCardId, defCard, { copyKind, handEntry: entry, handIdx }));
         });
         handSec.appendChild(handGrid);
       }
@@ -14465,11 +14664,12 @@
           return;
         }
 
-        if (defCard.id === "solar_palm") {
+        if (isSolarPalmCard(defCard)) {
           const baseSp = fromRecall
             ? { kind: "recall_qd", recallHandIdx: fromRecall.recallHandIdx, recallCommandId: fromRecall.recallCommandId || null, discardIdx: fromRecall.discardIdx, deckIdx: grp.pickDeckIdx }
             : { kind: "quick_draw", quickDrawHandIdx: pa.quickDrawHandIndex, quickDrawCommandId: pa.quickDrawCommandId || null, deckIdx: grp.pickDeckIdx };
           const spCards = buildSolarPalmSpecialReactCards(pa, attacker, defender, {
+            cardId: defCard.id,
             spendLbl: "QUICK DRAW",
             prefixPillHtml: `<span class="card-tag-pill tag-utility">DECK ×${grp.count}</span>`,
             baseSpecialInfo: baseSp,
@@ -14480,8 +14680,8 @@
           if (!canCtr) return;
         }
 
-        const effReactKind = getEffectiveReactionKind(defCard, pa, null, defCard.id === "solar_palm" ? "counter" : null);
-        const calc = computeReactionPrb(attacker, atkCard, defender, defCard, isShot, null, defCard.id === "solar_palm" ? "counter" : null);
+        const effReactKind = getEffectiveReactionKind(defCard, pa, null, isSolarPalmCard(defCard) ? "counter" : null);
+        const calc = computeReactionPrb(attacker, atkCard, defender, defCard, isShot, null, isSolarPalmCard(defCard) ? "counter" : null);
         const prbClass = calc.prbMode ? "mystery" : (calc.prb > 0 ? "pos" : calc.prb < 0 ? "neg" : "neu");
 
         let cardExtraCls = "";
@@ -14527,18 +14727,27 @@
           cardExtraCls = " card-dodge";
           const fogNote = !calc.prbMode && calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
           const rngNote = !calc.prbMode && calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
-          const strikeDmg = defCard.dodgeStrike ? calcCardDamage(defCard, defender, false) : defCard.dodgeReturnShot ? calcCardDamage(defCard, defender, true) : 0;
-          const dodgeDesc = defCard.stationaryDodge
-            ? `MBL · Stationary DODGE (grants Demon Time until next turn on success!)`
-            : defCard.dodgeStrike
-              ? (isShot
-                  ? `MBL · Dodge, teleport to attacker &amp; deal <strong>${strikeDmg} PHASING DMG</strong> (no return)`
-                  : `MBL · Dodge &amp; strike attacker for <strong>${strikeDmg} PHASING DMG</strong>`)
-              : defCard.dodgeReturnShot
-                ? `MBL · Quick Step 1 cardinal space &amp; throw back for <strong>${strikeDmg} PHASING DMG</strong>`
-                : `MBL · Evade &amp; move 1 cardinal`;
+          const stMode = defCard.stationaryDodgeStrike ? getStationaryDodgeStrikeMode(defCard, pa, defender, null) : null;
+          const strikeDmg = stMode
+            ? (stMode === "shot" ? calcCardDamage(defCard, defender, true) : stMode === "melee" ? calcCardDamage(defCard, defender, false) : 0)
+            : defCard.dodgeStrike ? calcCardDamage(defCard, defender, false) : defCard.dodgeReturnShot ? calcCardDamage(defCard, defender, true) : 0;
+          const dodgeDesc = defCard.stationaryDodgeStrike
+            ? (stMode === "shot"
+                ? `MBL · Dodge in place &amp; throw back for <strong>${strikeDmg} SHOT DMG</strong>`
+                : `MBL · Dodge in place &amp; strike attacker for <strong>${strikeDmg} DMG</strong>`)
+            : defCard.stationaryDodge
+              ? `MBL · Stationary DODGE (grants Demon Time until next turn on success!)`
+              : defCard.dodgeStrike
+                ? (isShot
+                    ? `MBL · Dodge, teleport to attacker &amp; deal <strong>${strikeDmg} PHASING DMG</strong> (no return)`
+                    : `MBL · Dodge &amp; strike attacker for <strong>${strikeDmg} PHASING DMG</strong>`)
+                : defCard.dodgeReturnShot
+                  ? `MBL · Quick Step 1 cardinal space &amp; throw back for <strong>${strikeDmg} PHASING DMG</strong>`
+                  : `MBL · Evade &amp; move 1 cardinal`;
           detailLine = `${prbRuleText(calc.prb, calc)}<br/>${dodgeDesc}${fogNote}${rngNote}`;
-          ctaText = defCard.dodgeStrike ? "▶ DODGE STRIKE (QUICK DRAW)" : defCard.dodgeReturnShot ? "▶ DODGE THROW (QUICK DRAW)" : "▶ DODGE (QUICK DRAW)";
+          ctaText = defCard.stationaryDodgeStrike
+            ? (stMode === "shot" ? "▶ DODGE THROW (QUICK DRAW)" : "▶ DODGE STRIKE (QUICK DRAW)")
+            : (defCard.dodgeStrike ? "▶ DODGE STRIKE (QUICK DRAW)" : defCard.dodgeReturnShot ? "▶ DODGE THROW (QUICK DRAW)" : "▶ DODGE (QUICK DRAW)");
         } else if (effReactKind === "BLOCK") {
           if (defCard.id === "tile_stone") {
             cardExtraCls = " card-object";
@@ -14771,11 +14980,12 @@
           return;
         }
 
-        if (defCard.id === "solar_palm") {
+        if (isSolarPalmCard(defCard)) {
           const baseSp = fromQd
             ? { kind: "qd_recall", quickDrawHandIdx: fromQd.quickDrawHandIdx, quickDrawCommandId: fromQd.quickDrawCommandId || null, deckIdx: fromQd.deckIdx, discardIdx: grp.pickDiscardIdx }
             : { kind: "recall", recallHandIdx: pa.recallHandIndex, recallCommandId: pa.recallCommandId || null, discardIdx: grp.pickDiscardIdx };
           const spCards = buildSolarPalmSpecialReactCards(pa, attacker, defender, {
+            cardId: defCard.id,
             spendLbl: "RECALL",
             prefixPillHtml: `<span class="card-tag-pill tag-retrieval">DISC ×${grp.count}</span>`,
             baseSpecialInfo: baseSp,
@@ -14786,8 +14996,8 @@
           if (!canCtr) return;
         }
 
-        const effReactKind = getEffectiveReactionKind(defCard, pa, null, defCard.id === "solar_palm" ? "counter" : null);
-        const calc = computeReactionPrb(attacker, atkCard, defender, defCard, isShot, null, defCard.id === "solar_palm" ? "counter" : null);
+        const effReactKind = getEffectiveReactionKind(defCard, pa, null, isSolarPalmCard(defCard) ? "counter" : null);
+        const calc = computeReactionPrb(attacker, atkCard, defender, defCard, isShot, null, isSolarPalmCard(defCard) ? "counter" : null);
         const prbClass = calc.prbMode ? "mystery" : (calc.prb > 0 ? "pos" : calc.prb < 0 ? "neg" : "neu");
 
         let cardExtraCls = "";
@@ -14833,18 +15043,27 @@
           cardExtraCls = " card-dodge";
           const fogNote = !calc.prbMode && calc.tileBonus > 0 ? ` · <strong>${calc.tileBonusLabel}</strong>` : "";
           const rngNote = !calc.prbMode && calc.rangeBonus > 0 ? ` · <strong>${calc.rangeBonusLabel}</strong>` : "";
-          const strikeDmg = defCard.dodgeStrike ? calcCardDamage(defCard, defender, false) : defCard.dodgeReturnShot ? calcCardDamage(defCard, defender, true) : 0;
-          const dodgeDesc = defCard.stationaryDodge
-            ? `MBL · Stationary DODGE (grants Demon Time until next turn on success!)`
-            : defCard.dodgeStrike
-              ? (isShot
-                  ? `MBL · Dodge, teleport to attacker &amp; deal <strong>${strikeDmg} PHASING DMG</strong> (no return)`
-                  : `MBL · Dodge &amp; strike attacker for <strong>${strikeDmg} PHASING DMG</strong>`)
-              : defCard.dodgeReturnShot
-                ? `MBL · Quick Step 1 cardinal space &amp; throw back for <strong>${strikeDmg} PHASING DMG</strong>`
-                : `MBL · Evade &amp; move 1 cardinal`;
+          const stMode = defCard.stationaryDodgeStrike ? getStationaryDodgeStrikeMode(defCard, pa, defender, null) : null;
+          const strikeDmg = stMode
+            ? (stMode === "shot" ? calcCardDamage(defCard, defender, true) : stMode === "melee" ? calcCardDamage(defCard, defender, false) : 0)
+            : defCard.dodgeStrike ? calcCardDamage(defCard, defender, false) : defCard.dodgeReturnShot ? calcCardDamage(defCard, defender, true) : 0;
+          const dodgeDesc = defCard.stationaryDodgeStrike
+            ? (stMode === "shot"
+                ? `MBL · Dodge in place &amp; throw back for <strong>${strikeDmg} SHOT DMG</strong>`
+                : `MBL · Dodge in place &amp; strike attacker for <strong>${strikeDmg} DMG</strong>`)
+            : defCard.stationaryDodge
+              ? `MBL · Stationary DODGE (grants Demon Time until next turn on success!)`
+              : defCard.dodgeStrike
+                ? (isShot
+                    ? `MBL · Dodge, teleport to attacker &amp; deal <strong>${strikeDmg} PHASING DMG</strong> (no return)`
+                    : `MBL · Dodge &amp; strike attacker for <strong>${strikeDmg} PHASING DMG</strong>`)
+                : defCard.dodgeReturnShot
+                  ? `MBL · Quick Step 1 cardinal space &amp; throw back for <strong>${strikeDmg} PHASING DMG</strong>`
+                  : `MBL · Evade &amp; move 1 cardinal`;
           detailLine = `${prbRuleText(calc.prb, calc)}<br/>${dodgeDesc}${fogNote}${rngNote}`;
-          ctaText = defCard.dodgeStrike ? "▶ DODGE STRIKE (RECALL)" : defCard.dodgeReturnShot ? "▶ DODGE THROW (RECALL)" : "▶ DODGE (RECALL)";
+          ctaText = defCard.stationaryDodgeStrike
+            ? (stMode === "shot" ? "▶ DODGE THROW (RECALL)" : "▶ DODGE STRIKE (RECALL)")
+            : (defCard.dodgeStrike ? "▶ DODGE STRIKE (RECALL)" : defCard.dodgeReturnShot ? "▶ DODGE THROW (RECALL)" : "▶ DODGE (RECALL)");
         } else if (effReactKind === "BLOCK") {
           if (defCard.id === "tile_stone") {
             cardExtraCls = " card-object";
@@ -15039,17 +15258,18 @@
     const srcKind = specialInfo && specialInfo.kind
       ? specialInfo.kind
       : (specialInfo && specialInfo.quickDrawHandIdx !== undefined ? "quick_draw" : "hand");
-    const reactMode = (specialInfo && specialInfo.reactMode) || (defCardId === "solar_palm" ? "counter" : null);
+    const reactMode = (specialInfo && specialInfo.reactMode) || (isSolarPalmCard(defCardId) ? "counter" : null);
     const chosenStoneId = (specialInfo && specialInfo.stoneId) || null;
-    const usedCopyKind = (srcKind === "hand" && defHandIndex !== null) ? handCopyKind(defender.hand[defHandIndex]) : null;
-    if (usedCopyKind === "shot_only" || usedCopyKind === "grenade_only") return;
+    const usedHandEntry = (srcKind === "hand" && defHandIndex !== null) ? defender.hand[defHandIndex] : null;
+    const usedCopyKind = usedHandEntry ? handCopyKind(usedHandEntry) : null;
+    if (srcKind === "hand" && defHandIndex !== null && !canHandEntryReact(usedHandEntry)) return;
     if (!isReactionCardUsableAgainstAttack(defCard, pa, usedCopyKind, reactMode)) return;
     const effReactKind = getEffectiveReactionKind(defCard, pa, usedCopyKind, reactMode);
     const onTrainingMat = isOnTileType(defender, "training_mat");
 
     let palmBlockPlan = null;
     let palmGrapplePlan = null;
-    if (defCardId === "solar_palm" && reactMode === "palm_block") {
+    if (isSolarPalmCard(defCardId) && reactMode === "palm_block") {
       const bPlans = getSolarPalmBlockPlans(pa, defender);
       const picked = bPlans.find((p) => p.stoneId === chosenStoneId) || bPlans[0];
       if (!picked) return;
@@ -15061,7 +15281,7 @@
         bounceRow: picked.bounceRow,
         bounceCol: picked.bounceCol
       };
-    } else if (defCardId === "solar_palm" && reactMode === "palm_grapple_dodge") {
+    } else if (isSolarPalmCard(defCardId) && reactMode === "palm_grapple_dodge") {
       const gPlans = getSolarPalmGrappleDodgePlans(pa, defender);
       const picked = gPlans.find((p) => p.stoneId === chosenStoneId) || gPlans[0];
       if (!picked) return;
@@ -15219,19 +15439,34 @@
       }
     }
 
-    // Countering with a real (or TEST) Throwable melee card (Solar Fangs) grants a Shot-Only copy in Hand!
+    const stationaryStrikeMode = (effReactKind === "DODGE" && defCard.stationaryDodgeStrike)
+      ? getStationaryDodgeStrikeMode(defCard, pa, defender, usedCopyKind)
+      : null;
+
+    // Reacting with a real (or TEST/Command) Throwable melee card (Solar Fangs / Shadow Stinger) grants the complementary alt-copy in Hand!
+    // For Shadow Stinger (altCopyCanReact): since the main copy WAS used as a reaction, the alt-copy is marked noReact: true (action-only).
     if (defCard.throwable && !isDerivedTempCopy(usedCopyKind) && defender.hand.length < HAND_MAX_SIZE) {
-      defender.hand.push({ id: defCardId, copyKind: "shot_only" });
-      pushLog(`${defender.name} gained a Shot-Only copy of ${defCard.name} in Hand (vanishes on use)!`);
+      const altCopyKind = stationaryStrikeMode === "shot" ? "melee_only" : "shot_only";
+      const altNoReact = Boolean(defCard.altCopyCanReact);
+      pushTempCopyToHand(defender, defCardId, altCopyKind, {
+        fromCommand: srcKind === "command",
+        fromReaction: true,
+        noReact: altNoReact
+      });
+      pushLog(`${defender.name} gained a ${copyKindLabel(altCopyKind)} copy of ${defCard.name} in Hand (${altNoReact ? "action-only · " : ""}${srcKind === "command" ? "vanishes next turn if unused" : "vanishes on use"})!`);
     }
 
     const isBlockStrike = effReactKind === "BLOCK" && isBlockStrikeReaction(defCard, pa, defender);
     const isBlockReturnShot = effReactKind === "BLOCK" && isBlockReturnShotActive(defCard, pa, defender);
 
-    // Vulcan Sledge (non-attacking distant BLOCK vs Shot/Grenade) / Vulcan Shell (out-of-range BLOCK): generates temporary copy!
-    if (defCard.blockCopyKind && effReactKind === "BLOCK" && !isBlockStrike && !isBlockReturnShot && !isDerivedTempCopy(usedCopyKind) && defender.hand.length < HAND_MAX_SIZE) {
-      defender.hand.push({ id: defCardId, copyKind: defCard.blockCopyKind });
-      pushLog(`${defender.name} gained a ${copyKindLabel(defCard.blockCopyKind)} copy of ${defCard.name} in Hand (vanishes on use)!`);
+    // Vulcan Sledge / Vulcan Chain (non-attacking distant BLOCK vs Shot/Grenade) / Vulcan Shell (out-of-range BLOCK): generates temporary copy!
+    if (defCard.blockCopyKind && effReactKind === "BLOCK" && reactMode !== "palm_block" && !isBlockStrike && !isBlockReturnShot && !isDerivedTempCopy(usedCopyKind) && defender.hand.length < HAND_MAX_SIZE) {
+      pushTempCopyToHand(defender, defCardId, defCard.blockCopyKind, {
+        fromCommand: srcKind === "command",
+        fromReaction: true,
+        noReact: false
+      });
+      pushLog(`${defender.name} gained a ${copyKindLabel(defCard.blockCopyKind)} copy of ${defCard.name} in Hand (${srcKind === "command" ? "vanishes next turn if unused" : "vanishes on use"})!`);
     }
 
     // Legacy COUNTER-based barrier grant (kept for any future melee counter barrier cards)
@@ -15256,6 +15491,7 @@
       effReactKind,
       isBlockStrike,
       isBlockReturnShot,
+      stationaryStrikeMode,
       reactMode,
       usedCopyKind,
       keptCard: keepDeflectCard,
@@ -15369,10 +15605,11 @@
     const savedClashStonePlan = pa.clash.stonePlan || null;
     const savedClashUsedCopyKind = pa.clash.usedCopyKind || null;
     const savedIsBlockStrike = Boolean(pa.clash.isBlockStrike);
+    const savedStationaryStrikeMode = pa.clash.stationaryStrikeMode || null;
     const slamBeatOpts = { isStoneSlam: Boolean(pa.isStoneSlam), stonePushPlayed: Boolean(pa.stonePushPlayed) };
     closeReactionOverlay();
 
-    // Solar Palm Grapple Dodge needs the player to pick their landing tile first (audio plays on landing!)
+    // Solar Palm / Vulcan Chain Grapple Dodge needs the player to pick their landing tile first (audio plays on landing!)
     if (succeeded && effReactKind === "DODGE" && reactMode === "palm_grapple_dodge" && savedPalmGrapplePlan && savedPalmGrapplePlan.landingTiles.length > 0) {
       state.pushChoice = {
         pushKind: "grapple_dodge",
@@ -15380,7 +15617,7 @@
         targetId: null,
         stoneId: savedPalmGrapplePlan.structureId,
         forced: true,
-        cardName: "Solar Palm",
+        cardName: defCard.name,
         prbText: formatPrb(calc.prb, calc),
         rollSummary,
         stoneSlamPa: savedSlamPa,
@@ -15472,15 +15709,15 @@
           const placeLbl = coordLabel(savedPalmBlockPlan.placeRow, savedPalmBlockPlan.placeCol);
           animateObjectAlongPath(stone.id, [{ row: stone.row, col: stone.col }, { row: savedPalmBlockPlan.placeRow, col: savedPalmBlockPlan.placeCol }], 0.2, () => {
             emitSfx("block", 0);
-            const stoneDmg = atkCard.id === "solar_palm" ? 0 : atkDmg;
+            const stoneDmg = isSolarPalmCard(atkCard) ? 0 : atkDmg;
             stone.hp = Math.max(0, stone.hp - stoneDmg);
             if (stone.hp <= 0) {
               state.objects = state.objects.filter((o) => o.id !== stone.id);
               state.hitFx = { row: savedPalmBlockPlan.placeRow, col: savedPalmBlockPlan.placeCol, text: "SHATTERED! 0", fxType: "block", framesLeft: 48, maxFrames: 48 };
-              pushLog(`Solar Palm PULL (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) moved Tile Stone ${oldLbl} → ${placeLbl} to BLOCK ${atkCard.name} (shattered, 0 overflow DMG to ${defender.name})!`);
+              pushLog(`${defCard.name} PULL (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) moved Tile Stone ${oldLbl} → ${placeLbl} to BLOCK ${atkCard.name} (shattered, 0 overflow DMG to ${defender.name})!`);
             } else {
               state.hitFx = { row: savedPalmBlockPlan.placeRow, col: savedPalmBlockPlan.placeCol, text: `BLOCKED! ${stone.hp}HP`, fxType: "block", framesLeft: 48, maxFrames: 48 };
-              pushLog(`Solar Palm PULL (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) moved Tile Stone ${oldLbl} → ${placeLbl} to BLOCK ${atkCard.name} (${stone.hp}/${stone.maxHp} HP left — 0 DMG to ${defender.name})!`);
+              pushLog(`${defCard.name} PULL (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) moved Tile Stone ${oldLbl} → ${placeLbl} to BLOCK ${atkCard.name} (${stone.hp}/${stone.maxHp} HP left — 0 DMG to ${defender.name})!`);
             }
             if (savedPalmBlockPlan.mode === "lunge" && savedPalmBlockPlan.bounceRow !== null && savedPalmBlockPlan.bounceCol !== null) {
               const bounceLbl = coordLabel(savedPalmBlockPlan.bounceRow, savedPalmBlockPlan.bounceCol);
@@ -15510,7 +15747,7 @@
           const targetOnMetal = mimicTile === "metal";
           const reinforcedBonus = isOnTileType(defender, "metal") || targetOnMetal;
           const stoneMaxHp = calcTileStoneHp(defender, targetOnMetal);
-          const stoneDmg = atkCard.id === "solar_palm" ? 0 : atkDmg;
+          const stoneDmg = isSolarPalmCard(atkCard) ? 0 : atkDmg;
           const remHp = Math.max(0, stoneMaxHp - stoneDmg);
           const placeLbl = coordLabel(plan.placeRow, plan.placeCol);
 
@@ -15776,7 +16013,44 @@
     }
     if (succeeded && effReactKind === "DODGE") {
       emitSfx("dodge", 0);
-      if (defCard.stationaryDodge) {
+      if (defCard.stationaryDodgeStrike) {
+        const stMode = savedStationaryStrikeMode || "melee";
+        if (stMode === "shot" && !state.winnerId && defender.hp > 0 && attacker && attacker.hp > 0) {
+          state.hitFx = { row: defender.row, col: defender.col, text: "DODGE THROW!", fxType: "dodge", framesLeft: 46, maxFrames: 46 };
+          pushLog(`${defCard.name} (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) DODGED in place & threw back at ${attacker.name}!`);
+          runSyncedDelayBeat(SFX_RETALIATE_GAP_MS, () => {
+            runSyncedAttackBeat(defender, attacker, defCard, true, false, SFX_REACT_BEAT_MS, () => {
+              applyDamageHit(defender, attacker, defCard, "counter", true, { verbOverride: "dodge-threw", skipPush: true });
+            });
+          });
+          return;
+        }
+        if (stMode === "melee" && !state.winnerId && defender.hp > 0 && attacker && attacker.hp > 0) {
+          state.hitFx = { row: defender.row, col: defender.col, text: "DODGE STRIKE!", fxType: "dodge", framesLeft: 46, maxFrames: 46 };
+          pushLog(`${defCard.name} (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) DODGED in place & struck back at ${attacker.name}!`);
+          if (returnToPulled && pulledFrom) {
+            const fromLabel = coordLabel(defender.row, defender.col);
+            const toLabel = coordLabel(pulledFrom.row, pulledFrom.col);
+            runSyncedDelayBeat(SFX_RETALIATE_GAP_MS, () => {
+              animateUnitAlongPath(defender.id, [{ row: defender.row, col: defender.col }, pulledFrom], 0.2, () => {
+                pushLog(`${defender.name} returned ${fromLabel} → ${toLabel} for free after dodging Solar Palm PULL!`);
+                runSyncedAttackBeat(defender, attacker, defCard, false, false, SFX_REACT_BEAT_MS, () => {
+                  applyDamageHit(defender, attacker, defCard, "counter", false, { verbOverride: "dodge-struck with", skipPush: true });
+                });
+              });
+            });
+            return;
+          }
+          runSyncedDelayBeat(SFX_RETALIATE_GAP_MS, () => {
+            runSyncedAttackBeat(defender, attacker, defCard, false, false, SFX_REACT_BEAT_MS, () => {
+              applyDamageHit(defender, attacker, defCard, "counter", false, { verbOverride: "dodge-struck with", skipPush: true });
+            });
+          });
+          return;
+        }
+        state.hitFx = { row: defender.row, col: defender.col, text: "DODGED!", fxType: "dodge", framesLeft: 44, maxFrames: 44 };
+        pushLog(`${defCard.name} (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) DODGED cleanly in place!`);
+      } else if (defCard.stationaryDodge) {
         const justUnlocked = !defender.demonTime;
         defender.demonTime = true;
         pushLog(
@@ -15998,11 +16272,13 @@
               ? "Block Strike Clash"
               : effReactKind === "COUNTER"
                 ? "Counter Clash"
-                : (effReactKind === "DODGE" && defCard.dodgeReturnShot)
+                : (effReactKind === "DODGE" && (defCard.dodgeReturnShot || pa.clash.stationaryStrikeMode === "shot"))
                   ? "Dodge Throw"
-                  : effReactKind === "DODGE"
-                    ? "Evasive Dodge"
-                    : "Defensive Block";
+                  : (effReactKind === "DODGE" && (defCard.dodgeStrike || pa.clash.stationaryStrikeMode === "melee"))
+                    ? "Dodge Strike"
+                    : effReactKind === "DODGE"
+                      ? "Evasive Dodge"
+                      : "Defensive Block";
 
     const isRescueClash = Boolean(pa.clash.isRescue);
     const rescuerUnit = isRescueClash ? state.units[pa.clash.rescuerId] : null;
@@ -16246,18 +16522,18 @@
           const pbp = pa.clash.palmBlockPlan;
           const st = objectById(pbp.stoneId);
           const stHp = st ? st.hp : 0;
-          const stDmg = atkCard.id === "solar_palm" ? 0 : atkDmg;
+          const stDmg = isSolarPalmCard(atkCard) ? 0 : atkDmg;
           const remHp = Math.max(0, stHp - stDmg);
           const placeLbl = coordLabel(pbp.placeRow, pbp.placeCol);
           const bounceTxt = pbp.mode === "lunge" ? ` & forces ${attacker.name} back to ${coordLabel(pbp.bounceRow, pbp.bounceCol)}` : "";
           outEl.textContent = remHp > 0
-            ? `BLOCK SUCCESS! Solar Palm pulls Tile Stone → ${placeLbl} to absorb ${atkCard.name} (${remHp}/${st ? st.maxHp : stHp} HP left, 0 DMG to ${defender.name})${bounceTxt}!`
-            : `BLOCK SUCCESS! Solar Palm pulls Tile Stone → ${placeLbl} to absorb ${atkCard.name} (shatters, 0 overflow DMG to ${defender.name})${bounceTxt}!`;
+            ? `BLOCK SUCCESS! ${defCard.name} pulls Tile Stone → ${placeLbl} to absorb ${atkCard.name} (${remHp}/${st ? st.maxHp : stHp} HP left, 0 DMG to ${defender.name})${bounceTxt}!`
+            : `BLOCK SUCCESS! ${defCard.name} pulls Tile Stone → ${placeLbl} to absorb ${atkCard.name} (shatters, 0 overflow DMG to ${defender.name})${bounceTxt}!`;
         } else if (defCard.id === "tile_stone") {
           const plan = pa.clash.stonePlan || getTileStoneReactionPlan(pa, defender);
           if (plan && plan.usable) {
             const stHp = calcTileStoneHp(defender, tileAt(plan.placeRow, plan.placeCol) === "metal");
-            const stDmg = atkCard.id === "solar_palm" ? 0 : atkDmg;
+            const stDmg = isSolarPalmCard(atkCard) ? 0 : atkDmg;
             const remHp = Math.max(0, stHp - stDmg);
             const placeLbl = coordLabel(plan.placeRow, plan.placeCol);
             const bounceTxt = plan.mode === "lunge" ? ` & forces ${attacker.name} back to ${coordLabel(plan.bounceRow, plan.bounceCol)}` : "";
@@ -16419,6 +16695,42 @@
           outEl.textContent = willTeleport
             ? `DODGE STRIKE SUCCESS! ${defender.name} evades ${atkSourceName}, teleports to ${coordLabel(attacker.row, attacker.col)}, and slices ${attacker.name} with ${defCard.name} for ${strikeDmg} PHASING DMG (no teleport back)!`
             : `DODGE STRIKE SUCCESS! ${defender.name} slips past ${atkSourceName} and slices ${attacker.name} with ${defCard.name} for ${strikeDmg} PHASING DMG!`;
+        } else if (defCard.stationaryDodgeStrike) {
+          const stMode = pa.clash.stationaryStrikeMode || "melee";
+          if (stMode === "shot") {
+            const shotDmg = calcCardDamage(defCard, defender, true);
+            outEl.textContent = `DODGE THROW SUCCESS! ${defender.name} evades ${atkSourceName} in place & throws ${defCard.name} back at ${attacker.name} for ${shotDmg} SHOT DMG!`;
+          } else if (stMode === "melee") {
+            const meleeDmg = calcCardDamage(defCard, defender, false);
+            outEl.textContent = `DODGE STRIKE SUCCESS! ${defender.name} evades ${atkSourceName} in place & slices ${attacker.name} with ${defCard.name} for ${meleeDmg} DMG!`;
+            if (pa.pulledFrom) {
+              const origLbl = coordLabel(pa.pulledFrom.row, pa.pulledFrom.col);
+              if (isLocalPlayerSide(pa.defenderId)) {
+                outEl.textContent += ` Choose whether to return to ${origLbl} for free:`;
+                const row = document.createElement("div");
+                row.className = "dodge-dir-row";
+                const retBtn = document.createElement("button");
+                retBtn.type = "button";
+                retBtn.className = "dodge-dir-btn";
+                retBtn.textContent = `↩ Return to ${origLbl} (Free)`;
+                retBtn.addEventListener("click", () => resolveReactionContinue(true));
+                const stayBtn = document.createElement("button");
+                stayBtn.type = "button";
+                stayBtn.className = "end-turn-btn";
+                stayBtn.textContent = `Stay at ${coordLabel(defender.row, defender.col)}`;
+                stayBtn.addEventListener("click", () => resolveReactionContinue(false));
+                row.appendChild(retBtn);
+                row.appendChild(stayBtn);
+                actEl.style.justifyContent = "center";
+                actEl.appendChild(row);
+              } else {
+                outEl.textContent += ` Waiting for ${defender.name} to choose Stay or Return to ${origLbl}…`;
+              }
+              return;
+            }
+          } else {
+            outEl.textContent = `DODGE SUCCESS! ${defender.name} evades ${atkSourceName} cleanly in place!`;
+          }
         } else {
           outEl.textContent = defCard.stationaryDodge
             ? (!defender.demonTime
@@ -16782,6 +17094,7 @@
   function buildActionCardDetails(user, target, card, opts = {}) {
     const isCmd = Boolean(opts.isCommand);
     const copyKind = opts.copyKind || null;
+    const handEntry = opts.handEntry || null;
     const canAct = Boolean(opts.canAct);
     const canQuickStep = getCardinalNeighbors(user.row, user.col).length > 0;
     const used = isCmd && isCommandUsed(user, card.id);
@@ -16792,7 +17105,7 @@
 
     const cmdPillRow = isCmd
       ? `<div class="card-tags-row"><span class="card-tag-pill ${used ? "tag-command-used" : "tag-command"}">${used ? cdLbl : "COMMAND"}</span></div>`
-      : (copyKind ? `<div class="card-tags-row">${copyTagPillHtml(copyKind)}</div>` : "");
+      : (copyKind ? `<div class="card-tags-row">${copyTagPillHtml(copyKind, handEntry)}</div>` : "");
     const usedCls = isCmd
       ? (" card-command" + (used ? " card-command-used" : ""))
       : (copyKind ? ` card-${copyKind}` : "");
@@ -16807,7 +17120,7 @@
     let statusNote = isCmd
       ? "Permanent Command · Locks next turn on use · Never discarded."
       : copyKind
-        ? `${copyKindLabel(copyKind)} temporary copy · Vanishes on use.`
+        ? `${copyKindLabel(copyKind)} temporary copy${handNoReact(handEntry) ? " (Action-only)" : ""}${handFromCommand(handEntry) ? " · Vanishes after next turn if unused." : " · Vanishes on use."}`
         : "Card in Hand · Sent to Discard Pile after use.";
 
     if (card.kind === "melee") {
@@ -16849,7 +17162,7 @@
         const hasPhantasm = objTargets.some((ot) => ot.isPhantasm);
         ctaLabel = hasPhantasm
           ? `▶ TARGET PHANTASM (${isCmd ? "CMD" : spendWord})`
-          : card.id === "solar_palm"
+          : isSolarPalmCard(card)
             ? `▶ PUSH / PULL TILE STONE (${isCmd ? "CMD" : spendWord})`
             : `▶ TARGET TILE STONE (${isCmd ? "CMD" : spendWord})`;
       } else if (isShotOnly) {
@@ -17123,7 +17436,7 @@
     return {
       displayName,
       cardCls,
-      tagsHtml: cardTagsHtml(card, copyKind),
+      tagsHtml: cardTagsHtml(card, copyKind, handEntry),
       badgeHtml: cmdPillRow,
       statLine,
       statCls,
@@ -17466,10 +17779,10 @@
       titleEl.textContent = sameSpaceStone
         ? `${card.name} — Choose Target in ${coordLabel(target.row, target.col)}`
         : `${card.name} — Select Target`;
-      subEl.textContent = card.id === "solar_palm"
+      subEl.textContent = isSolarPalmCard(card)
         ? (sameSpaceStone
             ? `${target.name} and an Intangible Tile Stone share ${coordLabel(target.row, target.col)}! Pick which target to strike, PUSH, or PULL.`
-            : "Solar Palm deals 0 DMG to Tile Stones and lets you PUSH or PULL them!")
+            : `${card.name} deals 0 DMG to Tile Stones and lets you PUSH or PULL them!`)
         : "Target your opponent (requires Line of Sight for Shots) or attack a Tile Stone to chip/shatter it.";
       grid.className = "deck-cards";
 
@@ -17547,7 +17860,7 @@
         grid.appendChild(blockedBtn);
       }
 
-      if (tc.allyAssist && card.id === "solar_palm") {
+      if (tc.allyAssist && isSolarPalmCard(card)) {
         const ai = tc.allyAssist;
         const aLbl = coordLabel(ai.ally.row, ai.ally.col);
         if (ai.canGrapple && ai.grappleInfo) {
@@ -17668,7 +17981,7 @@
           ? `<span class="card-tag-pill tag-intangible">INTANGIBLE</span>`
           : `<span class="card-tag-pill tag-massive">MASSIVE</span>`)
           + (rooted ? `<span class="card-tag-pill tag-rooted">ROOTED</span>` : "");
-        if (card.id === "solar_palm") {
+        if (isSolarPalmCard(card)) {
           if (ot.strike && ot.strike.canHit && !rooted) {
             const pushBtn = document.createElement("button");
             pushBtn.type = "button";
@@ -17825,7 +18138,7 @@
         renderCardModal();
         return;
       }
-      const det = buildActionCardDetails(user, target, card, { isCommand: isCmd, copyKind, canAct });
+      const det = buildActionCardDetails(user, target, card, { isCommand: isCmd, copyKind, handEntry: entry, canAct });
 
       dlBanner.classList.remove("hidden");
       dlBanner.innerHTML = "";
@@ -18000,7 +18313,7 @@
         const copyKind = handCopyKind(entry);
         const card = BATTLE_CARDS[cardId];
         if (!card) return;
-        const det = buildActionCardDetails(user, target, card, { isCommand: false, copyKind, canAct });
+        const det = buildActionCardDetails(user, target, card, { isCommand: false, copyKind, handEntry: entry, canAct });
         const btn = document.createElement("button");
         btn.type = "button";
         const typeCls = getCardDeckListClasses(card);
@@ -18174,7 +18487,7 @@
             : !enemyInfo.canHit && objTargets.length === 0 && allyAssist
               ? (allyAssist.canGrapple ? "▶ GRAPPLE TO SIEGE ALLY (RECALL)" : "▶ ASSIST ALLY (RECALL)")
               : !enemyInfo.canHit && objTargets.length > 0
-                ? (card.id === "solar_palm" ? "▶ PUSH / PULL TILE STONE (RECALL)" : "▶ TARGET TILE STONE (RECALL)")
+                ? (isSolarPalmCard(card) ? "▶ PUSH / PULL TILE STONE (RECALL)" : "▶ TARGET TILE STONE (RECALL)")
               : asThrow
                 ? "▶ THROW SHOT (RECALL)"
                 : strike.isTeleport
@@ -18396,7 +18709,7 @@
             : !enemyInfo.canHit && objTargets.length === 0 && allyAssist
               ? (allyAssist.canGrapple ? "▶ GRAPPLE TO SIEGE ALLY (QD)" : "▶ ASSIST ALLY (QD)")
               : !enemyInfo.canHit && objTargets.length > 0
-                ? (card.id === "solar_palm" ? "▶ PUSH / PULL TILE STONE (QD)" : "▶ TARGET TILE STONE (QD)")
+                ? (isSolarPalmCard(card) ? "▶ PUSH / PULL TILE STONE (QD)" : "▶ TARGET TILE STONE (QD)")
               : asThrow
                 ? "▶ THROW SHOT (QUICK DRAW)"
                 : strike.isTeleport
@@ -20368,7 +20681,7 @@
           const tPulse = 0.65 + 0.35 * Math.sin(state.tick * 0.24);
           const isHov = state.hoveredTile && state.hoveredTile.row === it.r && state.hoveredTile.col === it.c;
           const ent = atkTargetTiles.get(k);
-          const isPullOnlyStone = !ent.enemy && !ent.ally && !ent.crater && state.attackTargetSelect.cardId === "solar_palm" && ent.objs.every((o) => !o.strike || !o.strike.canHit);
+          const isPullOnlyStone = !ent.enemy && !ent.ally && !ent.crater && isSolarPalmCard(state.attackTargetSelect.cardId) && ent.objs.every((o) => !o.strike || !o.strike.canHit);
           if (ent.enemy) {
             fillPoly3D(hPts, isHov ? "rgba(255, 78, 108, 0.5)" : `rgba(255, 78, 108, ${(0.26 * tPulse).toFixed(2)})`, isHov ? "#ffe070" : "#ff6b81", isHov ? 2.4 : 1.8);
           } else if (ent.ally) {
@@ -22286,7 +22599,7 @@
         const tcx = ORIGIN_X + ent.col * CELL + CELL / 2;
         const tcy = ORIGIN_Y + ent.row * CELL + CELL / 2;
         const isHov = state.hoveredTile && state.hoveredTile.row === ent.row && state.hoveredTile.col === ent.col;
-        const isPullOnlyStone = !ent.enemy && !ent.ally && !ent.crater && sel.cardId === "solar_palm" && ent.objs.every((o) => !o.strike || !o.strike.canHit);
+        const isPullOnlyStone = !ent.enemy && !ent.ally && !ent.crater && isSolarPalmCard(sel.cardId) && ent.objs.every((o) => !o.strike || !o.strike.canHit);
         drawOctagonPath(ctx, tcx, tcy, CELL / 2 - 1.6, OCT_CUT - 0.4);
         if (ent.enemy) {
           ctx.fillStyle = isHov ? "rgba(255, 78, 108, 0.48)" : `rgba(255, 78, 108, ${(0.24 * pulse).toFixed(2)})`;
@@ -23725,7 +24038,7 @@
       hint.innerHTML = `<strong>${psCard ? psCard.name : "Shadow Star"} — Optional Pre-Attack Step (0 MP):</strong> Click a <strong style="color:#38bdf8">cyan adjacent space</strong> to hop before throwing, or click your own space (<strong style="color:#fb7185">${stayLbl}</strong>) to throw immediately!`;
     } else if (state.attackTargetSelect) {
       const selCard = BATTLE_CARDS[state.attackTargetSelect.cardId];
-      const palmHelp = selCard && selCard.id === "solar_palm"
+      const palmHelp = isSolarPalmCard(selCard)
         ? (isCoopGauntletMode()
             ? " (Green = Assist/Grapple Ally · Orange = Push/Strike Structure · Purple = Pull Stone / Grapple ROOTED)"
             : " (Red = Pull/Strike Enemy · Orange = Push/Strike Structure · Purple = Pull Stone / Grapple ROOTED)")
