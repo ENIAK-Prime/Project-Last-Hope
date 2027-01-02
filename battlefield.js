@@ -2048,7 +2048,7 @@
   // 100% local per player so P2 can customize their view independently!
   // ---------------------------------------------------------------------------
   const RELAY_WS_BASE = "wss://plh-relay.project-last-hope.workers.dev";
-  const BUILD_VERSION = "v154";
+  const BUILD_VERSION = "v155";
   const PLAYER_NAME_KEY = "project_last_hope_player_name_v1";
   const TUTORIAL_VISITED_KEY = "plh_tutorial_visited_v1";
   const SANDBOX_TOUR_SEEN_KEY = "plh_sandbox_tour_seen_v1";
@@ -2508,6 +2508,11 @@
       state.pveAiQueue = null;
       state.pveAiPaused = false;
       state.busy = false;
+      if (isGauntletMode() && state.gauntlet) {
+        tickGauntletTimer();
+        state.gauntlet.timerRunning = false;
+      }
+      scheduleVictoryRevealAfterAudio();
       pushLog(`${state.units.p1.name} defeated all Phantasms and wins the battle!`);
       refreshReachable();
       syncUI();
@@ -3414,6 +3419,129 @@
   function clearScheduledTimeouts() {
     state.timers.forEach((id) => clearTimeout(id));
     state.timers = [];
+    victoryRevealAtMs = 0;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Procedural SFX Choreography & Post-Audio Victory Delay (v155)
+  // ---------------------------------------------------------------------------
+  const SFX_REACT_BEAT_MS = 500;       // Half-second between Attack launch & Reaction/Impact
+  const SFX_DEFLECT_DMG_BEAT_MS = 150; // Split-second after Deflect before return damage lands
+  const SFX_BREAK_DEATH_GAP_MS = 140;  // Split-second after Barrier Break before Death fires
+  const SFX_RETALIATE_GAP_MS = 320;    // Brief beat between absorbing a hit and retaliating back
+  const VICTORY_POST_SFX_MS = 2000;    // 2s after all sounds finish before Victory screen pops up
+
+  let victoryRevealAtMs = 0;
+
+  function isVictoryRevealPending() {
+    return Boolean(state.winnerId && victoryRevealAtMs > performance.now());
+  }
+
+  function scheduleVictoryRevealAfterAudio() {
+    const remMs = (window.PLH_SFX && typeof window.PLH_SFX.getRemainingAudioMs === "function")
+      ? window.PLH_SFX.getRemainingAudioMs()
+      : 0;
+    const waitMs = Math.max(VICTORY_POST_SFX_MS, Math.ceil(remMs) + VICTORY_POST_SFX_MS);
+    const targetAt = performance.now() + waitMs;
+    if (targetAt > victoryRevealAtMs) {
+      victoryRevealAtMs = targetAt;
+    }
+    const actualWait = Math.max(60, Math.ceil(victoryRevealAtMs - performance.now()) + 25);
+    scheduleTimeout(() => {
+      if (performance.now() + 10 >= victoryRevealAtMs) {
+        victoryRevealAtMs = 0;
+        syncUI();
+      }
+    }, actualWait);
+  }
+
+  function emitSfx(soundName, delayMs = 0) {
+    if (!soundName) return 0;
+    let endMs = 0;
+    if (window.PLH_SFX && typeof window.PLH_SFX.play === "function") {
+      endMs = window.PLH_SFX.play(soundName, delayMs);
+    }
+    if (isHost() && net.conn && net.conn.open) {
+      try {
+        net.conn.send({ type: "SFX", sound: soundName, delayMs: Math.max(0, Number(delayMs) || 0) });
+      } catch (_) {}
+    }
+    return endMs;
+  }
+
+  function attackSfxKind(card, isShot, isGrenade) {
+    if (isShot || isGrenade) return "shot";
+    if (card && (card.kind === "shot" || card.kind === "grenade")) return "shot";
+    return "melee";
+  }
+
+  function shotBeamColorFor(card, isGrenade) {
+    if (isGrenade || (card && card.kind === "grenade")) return "#f97316";
+    if (!card) return "#fb923c";
+    if (card.id === "solar_arrow") return "#fde047";
+    if (card.id === "solar_magnum") return "#fb923c";
+    if (card.id === "vulcan_buster") return "#f97316";
+    if (card.id === "hawk_tracer") return "#38bdf8";
+    if (card.id === "shadow_star") return "#f43f5e";
+    if (card.id === "rubble_shotgun") return "#f59e0b";
+    if (card.id === "evil_gaze") return "#f43f5e";
+    return "#67e8f9";
+  }
+
+  function playImpactSfx({ killed = false, barrierBroken = false, blockedAll = false, delayMs = 0 } = {}) {
+    if (barrierBroken && killed) {
+      emitSfx("barrier_break", delayMs);
+      emitSfx("death", delayMs + SFX_BREAK_DEATH_GAP_MS);
+      return;
+    }
+    if (killed) {
+      emitSfx("death", delayMs);
+      return;
+    }
+    if (barrierBroken) {
+      emitSfx("barrier_break", delayMs);
+      return;
+    }
+    if (blockedAll) {
+      emitSfx("block", delayMs);
+      return;
+    }
+    emitSfx("damage", delayMs);
+  }
+
+  function runSyncedAttackBeat(attacker, target, card, isShot, isGrenade, delayMs, onBeat) {
+    const kind = attackSfxKind(card, isShot, isGrenade);
+    emitSfx(kind, 0);
+    if (kind === "shot" && attacker && target) {
+      fireShotBeam(attacker, target, shotBeamColorFor(card, isGrenade));
+    }
+    const wait = Math.max(0, Number(delayMs) || 0);
+    if (wait <= 0) {
+      onBeat();
+      return;
+    }
+    state.busy = true;
+    refreshReachable();
+    syncUI();
+    scheduleTimeout(() => {
+      state.busy = false;
+      onBeat();
+    }, wait);
+  }
+
+  function runSyncedDelayBeat(delayMs, onBeat) {
+    const wait = Math.max(0, Number(delayMs) || 0);
+    if (wait <= 0) {
+      onBeat();
+      return;
+    }
+    state.busy = true;
+    refreshReachable();
+    syncUI();
+    scheduleTimeout(() => {
+      state.busy = false;
+      onBeat();
+    }, wait);
   }
 
   // ---------------------------------------------------------------------------
@@ -7460,6 +7588,11 @@
         return false;
       }
       state.winnerId = "phantasms";
+      if (isGauntletMode() && state.gauntlet) {
+        tickGauntletTimer();
+        state.gauntlet.timerRunning = false;
+      }
+      scheduleVictoryRevealAfterAudio();
       pushLog("Both players have fallen — Phantasms win the wave!");
       return true;
     }
@@ -7467,6 +7600,11 @@
       ? "phantasms"
       : (killer && state.units[killer.id] ? killer.id : opponentIdOf(victim.id));
     state.winnerId = victorId;
+    if (isGauntletMode() && state.gauntlet) {
+      tickGauntletTimer();
+      state.gauntlet.timerRunning = false;
+    }
+    scheduleVictoryRevealAfterAudio();
     pushLog(victorId === "phantasms" ? "Phantasms win the battle!" : `${state.units[victorId].name} wins the battle!`);
     return true;
   }
@@ -7474,6 +7612,7 @@
   function applyLavaDamage(unit, reasonText) {
     unit.hp = Math.max(0, unit.hp - LAVA_DMG);
     clearUnitHidden(unit, "took Lava damage");
+    playImpactSfx({ killed: unit.hp <= 0 });
     state.hitFx = {
       row: unit.row,
       col: unit.col,
@@ -8460,7 +8599,6 @@
             if (losOk) {
               state.busy = false;
               state.pveAiPaused = true;
-              fireShotBeam(ph, p1, "#f59e0b");
               pushLog(`${ph.name} (${coordLabel(ph.row, ph.col)}) spotted a HEAVY SECURE target and fired Rubble Shotgun (SHOT, ${formatMp(distHalf)}px) at ${p1.name}!`);
               openReactionPrompt(ph.id, p1.id, "rubble_shotgun", { isShot: true });
               return;
@@ -8695,7 +8833,6 @@
         const atkCard = BATTLE_CARDS[atkCardId];
         state.busy = false;
         state.pveAiPaused = true;
-        fireShotBeam(ph, p1, "#f43f5e");
         pushLog(`${ph.name} (${coordLabel(ph.row, ph.col)}) unleashed ${atkCard.name} (SHOT, ${formatMp(distHalf)}px) at ${p1.name}!`);
         openReactionPrompt(ph.id, p1.id, atkCardId, { isShot: true });
         return;
@@ -8722,15 +8859,18 @@
   function finishPhantasmTurn() {
     state.pveAiQueue = null;
     state.pveAiPaused = false;
+    let voidKilledAny = false;
     getLivingPhantasms().forEach((ph) => {
       if (!ph.airborne && tileAt(ph.row, ph.col) === "void") {
         ph.hp = Math.max(0, ph.hp - 180);
         if (ph.hp <= 0) {
+          voidKilledAny = true;
           state.objects = state.objects.filter((o) => o.id !== ph.id);
           pushLog(`${ph.name} fell into a Void Space and vanished!`);
         }
       }
     });
+    if (voidKilledAny) emitSfx("death", 0);
     if (checkPveVictory()) return;
 
     state.roundCount++;
@@ -8744,6 +8884,7 @@
     if (!firstAliveId) {
       state.winnerId = "phantasms";
       state.busy = false;
+      scheduleVictoryRevealAfterAudio();
       refreshReachable();
       syncUI();
       return;
@@ -9336,17 +9477,26 @@
   function applyDirectCrushDamageToUnit(pusher, victim, dmg, sourceLabel) {
     let absorbed = 0;
     let finalDmg = dmg;
+    let barrierBroken = false;
     const effBuff = effectiveDefenseBuff(victim);
     if (effBuff > 0) {
       absorbed = Math.min(dmg, effBuff);
       finalDmg = dmg - absorbed;
       victim.defenseBuff = Math.max(0, effBuff - absorbed);
-      if (victim.defenseBuff === 0) victim.defenseBuffType = null;
+      if (victim.defenseBuff === 0) {
+        victim.defenseBuffType = null;
+        barrierBroken = true;
+      }
     }
     victim.hp = Math.max(0, victim.hp - finalDmg);
     if (finalDmg > 0) {
       clearUnitHidden(victim, "took damage");
     }
+    playImpactSfx({
+      killed: victim.hp <= 0,
+      barrierBroken,
+      blockedAll: absorbed > 0 && finalDmg === 0 && !barrierBroken
+    });
     state.hitFx = {
       row: victim.row,
       col: victim.col,
@@ -9783,6 +9933,7 @@
       return;
     }
     if (pc.pushKind === "grapple_dodge") {
+      emitSfx("dodge", 0);
       breakTempBlockIfAny(pusher, "grapple-dodged with Solar Palm");
       cancelSiegeModeOnMove(pusher, "grapple-dodged with Solar Palm");
       const fromLabel = coordLabel(pusher.row, pusher.col);
@@ -10498,10 +10649,12 @@
     return { canHit: strike.canHit, asShot: false, strike, losBlocked: Boolean(strike.losBlocked), canPullEnemy, pullOnly: false };
   }
 
-  function applyGrenadeAoeSplashAt(attacker, card, row, col, primaryTargetId, rawDmg) {
+  function applyGrenadeAoeSplashAt(attacker, card, row, col, primaryTargetId, rawDmg, opts = {}) {
     if (!card || card.kind !== "grenade" || !card.aoe) return 0;
     const lbl = coordLabel(row, col);
     let splashCount = 0;
+    let splashKilled = false;
+    let splashBarrierBroken = false;
     const victims = state.objects.filter((o) => {
       if (o.id === primaryTargetId) return false;
       if (o.row !== row || o.col !== col) return false;
@@ -10524,10 +10677,14 @@
           absorbed = Math.min(rawDmg, effBuff);
           finalDmg = rawDmg - absorbed;
           v.defenseBuff = Math.max(0, effBuff - absorbed);
-          if (v.defenseBuff === 0) v.defenseBuffType = null;
+          if (v.defenseBuff === 0) {
+            v.defenseBuffType = null;
+            splashBarrierBroken = true;
+          }
         }
         v.hp = Math.max(0, v.hp - finalDmg);
         if (v.hp <= 0) {
+          splashKilled = true;
           state.objects = state.objects.filter((o) => o.id !== v.id);
           syncDroneHuntLocks();
           pushLog(`💥 ${card.name} AOE blast at ${lbl} defeated ${v.name} (${finalDmg} DMG)!`);
@@ -10538,6 +10695,7 @@
       } else if (isScoutDroneObject(v)) {
         v.hp = Math.max(0, v.hp - rawDmg);
         if (v.hp <= 0) {
+          splashKilled = true;
           clearDroneHuntLock(v, "drone destroyed by AOE");
           state.objects = state.objects.filter((o) => o.id !== v.id);
           pushLog(`💥 ${card.name} AOE blast at ${lbl} destroyed ${v.name} (${rawDmg} DMG)!`);
@@ -10548,6 +10706,15 @@
     });
     if (splashCount > 0) {
       state.hitFx = { row, col, text: `AOE ×${splashCount + 1}!`, fxType: "attack", framesLeft: 48, maxFrames: 48 };
+      if (!opts.suppressSfx) {
+        if (splashBarrierBroken && splashKilled) {
+          playImpactSfx({ killed: true, barrierBroken: true });
+        } else if (splashKilled) {
+          emitSfx("death", 0);
+        } else if (splashBarrierBroken) {
+          emitSfx("barrier_break", 0);
+        }
+      }
     }
     return splashCount;
   }
@@ -10734,6 +10901,7 @@
       const teleportedFrom = strike.isTeleport ? { row: activeUnit.row, col: activeUnit.col } : null;
 
       const finishPhantasmHit = () => {
+        runSyncedAttackBeat(activeUnit, obj, card, asShot, isGrenade, SFX_REACT_BEAT_MS, () => {
         const lbl = coordLabel(obj.row, obj.col);
         const phSpec = PHANTASM_CATALOG[obj.phantasmType] || PHANTASM_CATALOG.night_watcher;
         const roll1d8Prb = (prb) => {
@@ -10762,6 +10930,7 @@
           const rangePen = asShot ? getShotRangePenalty(card, activeUnit, obj, true) : { defBonus: 0 };
           const res = roll1d8Prb((defStatVal - atkStatVal) + swarmBonus + fogBonus + rangePen.defBonus);
           if (res.succeeded) {
+            emitSfx("dodge", 0);
             const fxLabel = swarmBonus > 0 ? "SWARM DODGE!" : "DODGED!";
             state.hitFx = { row: obj.row, col: obj.col, text: fxLabel, fxType: "dodge", framesLeft: 46, maxFrames: 46 };
             pushLog(`${activeUnit.name} ${via}attacked ${obj.name} (${lbl}) with ${card.name} — ${obj.name} dodged (${formatPrb(res.prb)}, d8: ${res.rollStr})!${barrierNote}${fangsNote}`);
@@ -10790,6 +10959,7 @@
             const rangePen = getShotRangePenalty(card, activeUnit, obj, true);
             const res = roll1d8Prb((defStatVal - atkStatVal) + calcBonus + heavyPen + matBonus + rangePen.defBonus);
             if (res.succeeded) {
+              emitSfx("deflect", 0);
               if (card.heavyShot) {
                 state.hitFx = { row: obj.row, col: obj.col, text: "DEFLECTED!", fxType: "counter", framesLeft: 46, maxFrames: 46 };
                 pushLog(`${obj.name} DEFLECTED HEAVY ${card.name} (${formatPrb(res.prb)}, d8: ${res.rollStr}) harmlessly (no return damage)!${barrierNote}${fangsNote}`);
@@ -10799,7 +10969,9 @@
               }
               fireShotBeam(obj, activeUnit, "#38bdf8");
               pushLog(`${obj.name} DEFLECTED ${card.name} (${formatPrb(res.prb)}, d8: ${res.rollStr}) straight back at ${activeUnit.name} for ${dmg} DMG!${barrierNote}${fangsNote}`);
-              applyDamageHit(obj, activeUnit, BATTLE_CARDS.whip_strike, "counter", false, { dmgOverride: dmg, reflectedName: card.name, reflectedPhasing: !!card.phasing, skipPush: true });
+              runSyncedDelayBeat(SFX_DEFLECT_DMG_BEAT_MS, () => {
+                applyDamageHit(obj, activeUnit, BATTLE_CARDS.whip_strike, "counter", false, { dmgOverride: dmg, reflectedName: card.name, reflectedPhasing: !!card.phasing, skipPush: true });
+              });
               return;
             }
             pushLog(`${obj.name}'s Deflect failed (${formatPrb(res.prb)}, d8: ${res.rollStr}).`);
@@ -10812,6 +10984,7 @@
               const styleAdv = counterStyleAdvantage("GUARD", card.counterStyle);
               const res = roll1d8Prb((defStatVal - atkStatVal) + styleAdv + matBonus);
               if (res.succeeded) {
+                emitSfx("deflect", 0);
                 if (isEffectiveCounterSafe(activeUnit, card, false)) {
                   state.hitFx = { row: obj.row, col: obj.col, text: "STANDOFF!", fxType: "counter", framesLeft: 46, maxFrames: 46 };
                   pushLog(`${obj.name} countered ${card.name} with Whip Strike (${formatPrb(res.prb)}, d8: ${res.rollStr}) — COUNTER STANDOFF (0 DMG & no secondary effects to either side)!${barrierNote}${fangsNote}`);
@@ -10820,7 +10993,9 @@
                   return;
                 }
                 pushLog(`${obj.name} COUNTERED ${card.name} with Whip Strike (${formatPrb(res.prb)}, d8: ${res.rollStr})!${barrierNote}${fangsNote}`);
-                applyDamageHit(obj, activeUnit, BATTLE_CARDS.whip_strike, "counter", false, { skipPush: true });
+                runSyncedDelayBeat(SFX_DEFLECT_DMG_BEAT_MS, () => {
+                  applyDamageHit(obj, activeUnit, BATTLE_CARDS.whip_strike, "counter", false, { skipPush: true });
+                });
                 return;
               }
               pushLog(`${obj.name}'s Whip Strike counter failed (${formatPrb(res.prb)}, d8: ${res.rollStr}).`);
@@ -10879,6 +11054,7 @@
             } else {
               const res = roll1d8Prb((defStatVal - atkStatVal) + reinfBonus + rangePen.defBonus);
               if (res.succeeded) {
+                emitSfx("block", 0);
                 const newStone = placeStone();
                 const stoneDmg = Math.min(newStone.hp, dmg);
                 newStone.hp = Math.max(0, newStone.hp - stoneDmg);
@@ -10931,6 +11107,7 @@
         let absorbed = 0;
         let shattered = 0;
         let phased = false;
+        let barrierBroken = false;
         const effBuff = effectiveDefenseBuff(obj);
         if (effBuff > 0) {
           if (card.phasing) {
@@ -10939,24 +11116,34 @@
             shattered = effBuff;
             obj.defenseBuff = 0;
             obj.defenseBuffType = null;
+            barrierBroken = true;
           } else {
             absorbed = Math.min(dmg, effBuff);
             finalDmg = dmg - absorbed;
             obj.defenseBuff = Math.max(0, effBuff - absorbed);
-            if (obj.defenseBuff === 0) obj.defenseBuffType = null;
+            if (obj.defenseBuff === 0) {
+              obj.defenseBuffType = null;
+              barrierBroken = true;
+            }
           }
         }
 
         obj.hp = Math.max(0, obj.hp - finalDmg);
         const splashRow = obj.row;
         const splashCol = obj.col;
-        if (obj.hp <= 0) {
+        const phKilled = obj.hp <= 0;
+        playImpactSfx({
+          killed: phKilled,
+          barrierBroken,
+          blockedAll: absorbed > 0 && finalDmg === 0 && !barrierBroken
+        });
+        if (phKilled) {
           state.objects = state.objects.filter((o) => o.id !== obj.id);
           syncDroneHuntLocks();
           state.hitFx = { row: splashRow, col: splashCol, text: `-${finalDmg} SLAIN!`, fxType: "attack", framesLeft: 48, maxFrames: 48 };
           pushLog(`${activeUnit.name} ${via}defeated ${obj.name} at ${lbl} with ${card.name} (${finalDmg} DMG)!${barrierNote}${fangsNote}`);
           if (isGrenade && card.aoe) {
-            applyGrenadeAoeSplashAt(activeUnit, card, splashRow, splashCol, obj.id, dmg);
+            applyGrenadeAoeSplashAt(activeUnit, card, splashRow, splashCol, obj.id, dmg, { suppressSfx: true });
           }
           if (checkPveVictory()) return;
         } else {
@@ -11022,14 +11209,10 @@
         }
         refreshReachable();
         syncUI();
+        });
       };
 
-      if (isGrenade) {
-        fireShotBeam(activeUnit, obj, "#f97316");
-        finishPhantasmHit();
-      } else if (asShot) {
-        const shotColor = card.id === "solar_arrow" ? "#fde047" : card.id === "solar_magnum" ? "#fb923c" : card.id === "vulcan_buster" ? "#f97316" : card.id === "hawk_tracer" ? "#38bdf8" : card.id === "shadow_star" ? "#f43f5e" : "#67e8f9";
-        fireShotBeam(activeUnit, obj, shotColor);
+      if (isGrenade || asShot) {
         finishPhantasmHit();
       } else if (pullInfo && pullInfo.path) {
         animateObjectAlongPath(obj.id, pullInfo.path, 0.2, () => {
@@ -11132,6 +11315,7 @@
 
     if (isScoutDroneObject(obj)) {
       const resolveDroneStrike = () => {
+        runSyncedAttackBeat(activeUnit, obj, card, asShot, isGrenade, SFX_REACT_BEAT_MS, () => {
         const lbl = coordLabel(obj.row, obj.col);
         // Incoming SHOTs trigger Scout Drone auto-dodge (uses owner's MBL stat; +2 if Low Hovering on Fog Space; HOMING auto-fails dodge!)
         if (asShot) {
@@ -11162,6 +11346,7 @@
           const rollStr = rollVals.join("→");
           const prbStr = isHoming ? "PRB=???" : formatPrb(prb);
           if (dodged) {
+            emitSfx("dodge", 0);
             state.hitFx = { row: obj.row, col: obj.col, text: "DRONE DODGED!", fxType: "dodge", framesLeft: 46, maxFrames: 46 };
             pushLog(`${activeUnit.name} ${via}shot ${card.name} at ${obj.name} (${lbl}) — Drone auto-dodged (${prbStr}, d8: ${rollStr})!${fangsNote}`);
             refreshReachable();
@@ -11172,6 +11357,7 @@
         }
 
         obj.hp = Math.max(0, obj.hp - dmg);
+        playImpactSfx({ killed: obj.hp <= 0 });
         if (obj.hp <= 0) {
           clearDroneHuntLock(obj, "drone destroyed");
           state.objects = state.objects.filter((o) => o.id !== obj.id);
@@ -11187,14 +11373,10 @@
         }
         refreshReachable();
         syncUI();
+        });
       };
 
-      if (isGrenade) {
-        fireShotBeam(activeUnit, obj, "#f97316");
-        resolveDroneStrike();
-      } else if (asShot) {
-        const shotColor = card.id === "solar_arrow" ? "#fde047" : card.id === "solar_magnum" ? "#fb923c" : card.id === "vulcan_buster" ? "#c084fc" : card.id === "hawk_tracer" ? "#38bdf8" : card.id === "shadow_star" ? "#f43f5e" : "#67e8f9";
-        fireShotBeam(activeUnit, obj, shotColor);
+      if (isGrenade || asShot) {
         resolveDroneStrike();
       } else if (strike.canHit && strike.isTeleport) {
         cancelSiegeModeOnMove(activeUnit, "teleported");
@@ -11216,7 +11398,9 @@
     }
 
     const dealToStone = () => {
+      runSyncedAttackBeat(activeUnit, obj, card, asShot, isGrenade, SFX_REACT_BEAT_MS, () => {
       obj.hp = Math.max(0, obj.hp - dmg);
+      playImpactSfx({ killed: false });
       const lbl = coordLabel(obj.row, obj.col);
       const sName = getStructureDisplayName(obj);
       if (obj.hp <= 0) {
@@ -11232,14 +11416,10 @@
       }
       refreshReachable();
       syncUI();
+      });
     };
 
-    if (isGrenade) {
-      fireShotBeam(activeUnit, obj, "#f97316");
-      dealToStone();
-    } else if (asShot) {
-      const shotColor = card.id === "solar_arrow" ? "#fde047" : card.id === "solar_magnum" ? "#fb923c" : "#67e8f9";
-      fireShotBeam(activeUnit, obj, shotColor);
+    if (isGrenade || asShot) {
       dealToStone();
     } else if (strike.canHit && strike.isLunge && strike.path) {
       cancelSiegeModeOnMove(activeUnit, "lunged");
@@ -11316,25 +11496,12 @@
 
     const via = formatAttackSourcePrefix(src);
     if (card.kind === "grenade") {
-      fireShotBeam(activeUnit, targetUnit, "#f97316");
       const distHalf = calcGridDistHalf(activeUnit.row, activeUnit.col, targetUnit.row, targetUnit.col);
       pushLog(`${activeUnit.name} ${via}lobbed ${card.name} (GRENADE · AOE, ${formatMp(distHalf)}px) at ${targetUnit.name}${vanishNote}!`);
       openReactionPrompt(state.activeSide, targetId, cardId, { isShot: false, isGrenade: true });
       return;
     }
     if (asShot) {
-      const shotColor = card.id === "solar_arrow"
-        ? "#fde047"
-        : card.id === "solar_magnum"
-          ? "#fb923c"
-          : card.id === "vulcan_buster"
-            ? "#c084fc"
-            : card.id === "hawk_tracer"
-              ? "#38bdf8"
-              : card.id === "shadow_star"
-                ? "#f43f5e"
-                : "#67e8f9";
-      fireShotBeam(activeUnit, targetUnit, shotColor);
       const verb = card.throwable ? "threw" : "fired";
       const distHalf = calcGridDistHalf(activeUnit.row, activeUnit.col, targetUnit.row, targetUnit.col);
       pushLog(`${activeUnit.name} ${via}${verb} ${card.name} (SHOT, ${formatMp(distHalf)}px) at ${targetUnit.name}${vanishNote}!${fangsNote}`);
@@ -13084,14 +13251,17 @@
     const savedBastionRow = defender.row;
     const savedBastionCol = defender.col;
     const savedBastionPa = savedBastionAllyId ? { attackerId: pa.attackerId, bastionAllyId: savedBastionAllyId, atkCardId: pa.atkCardId, isShot, isGrenade: !!pa.isGrenade } : null;
+    const isGrenade = !!pa.isGrenade;
     closeReactionOverlay();
-    if (savedPa) {
-      finalizeTileStoneSlam(savedPa, "hit");
-      return;
-    }
-    applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom, fromSiege, deferPostResolution: Boolean(savedBastionPa) });
-    if (savedBastionPa && triggerDeferredBastionAllyIfAny(savedBastionPa, savedBastionRow, savedBastionCol)) return;
-    if (savedBastionPa && !state.winnerId && !resumePveAiQueueIfPending() && !onTutorialReactionResolved()) { refreshReachable(); syncUI(); }
+    runSyncedAttackBeat(attacker, defender, atkCard, isShot, isGrenade, SFX_REACT_BEAT_MS, () => {
+      if (savedPa) {
+        finalizeTileStoneSlam(savedPa, "hit");
+        return;
+      }
+      applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom, fromSiege, deferPostResolution: Boolean(savedBastionPa) });
+      if (savedBastionPa && triggerDeferredBastionAllyIfAny(savedBastionPa, savedBastionRow, savedBastionCol)) return;
+      if (savedBastionPa && !state.winnerId && !resumePveAiQueueIfPending() && !onTutorialReactionResolved()) { refreshReachable(); syncUI(); }
+    });
   }
 
   function resolveRescueContinue(pa) {
@@ -13120,9 +13290,11 @@
       }
     };
 
+    runSyncedAttackBeat(attacker, defender, atkCard, isShot, isGrenade, SFX_REACT_BEAT_MS, () => {
     // 1. Solar Palm — Yoink Ally
     if (opt.rescueKind === "pull_ally") {
       if (succeeded) {
+        emitSfx("dodge", 0);
         const oldLbl = coordLabel(defender.row, defender.col);
         const newLbl = coordLabel(opt.landRow, opt.landCol);
         defender.row = opt.landRow;
@@ -13156,6 +13328,7 @@
             applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom, fromSiege });
             return;
           }
+          emitSfx("block", 0);
           stone.hp = Math.max(0, stone.hp - atkDmg);
           const broken = stone.hp <= 0;
           if (broken) state.objects = state.objects.filter((o) => o.id !== stone.id);
@@ -13200,6 +13373,7 @@
           applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom, fromSiege });
           return;
         }
+        emitSfx("block", 0);
         newStone.hp = Math.max(0, newStone.hp - atkDmg);
         const broken = newStone.hp <= 0;
         if (broken) state.objects = state.objects.filter((o) => o.id !== newStone.id);
@@ -13220,6 +13394,7 @@
     // 4. Hawk Tracer — Sniper Intercept
     if (opt.rescueKind === "intercept") {
       if (succeeded) {
+        emitSfx("deflect", 0);
         if (isGrenade) {
           state.hitFx = { row: defender.row, col: defender.col, text: "INTERCEPTED!", fxType: "counter", framesLeft: 48, maxFrames: 48 };
           pushLog(`🛡️ SNIPER RESCUE! ${ally.name}'s ${defCard.name} shot ${attacker.name}'s ${atkCard.name} out of midair — saving ${defender.name} (0 DMG to either side)!`);
@@ -13230,7 +13405,9 @@
         const reflectDmg = defCard.interceptMinOwnDmg ? Math.max(atkDmg, tracerDmg) : atkDmg;
         fireShotBeam(ally, attacker, "#38bdf8");
         pushLog(`🛡️ SNIPER RESCUE! ${ally.name}'s ${defCard.name} intercepted ${atkCard.name} and reflected ${reflectDmg} PHASING DMG back at ${attacker.name}!`);
-        applyDamageHit(ally, attacker, defCard, "counter", true, { dmgOverride: reflectDmg, reflectedName: atkCard.name, reflectedPhasing: true, skipPush: true });
+        runSyncedDelayBeat(SFX_DEFLECT_DMG_BEAT_MS, () => {
+          applyDamageHit(ally, attacker, defCard, "counter", true, { dmgOverride: reflectDmg, reflectedName: atkCard.name, reflectedPhasing: true, skipPush: true });
+        });
         return;
       }
       pushLog(`Sniper Rescue failed (d8: ${rollSummary}) — ${defender.name} takes the hit!`);
@@ -13253,7 +13430,11 @@
           applyDamageHit(attacker, ally, atkCard, "attack", false, { isLunge, teleportedFrom, fromSiege, skipPush: true, deferPostResolution: true });
           if (!state.winnerId && ally.hp > 0 && attacker && attacker.hp > 0) {
             pushLog(`${ally.name} smashed back at ${attacker.name} with ${defCard.name}!`);
-            applyDamageHit(ally, attacker, defCard, "counter", false, { skipPush: true });
+            runSyncedDelayBeat(SFX_RETALIATE_GAP_MS, () => {
+              runSyncedAttackBeat(ally, attacker, defCard, false, false, SFX_REACT_BEAT_MS, () => {
+                applyDamageHit(ally, attacker, defCard, "counter", false, { skipPush: true });
+              });
+            });
             return;
           }
           finishNoDamage();
@@ -13266,7 +13447,11 @@
           setUnitDefenseBuff(ally, Math.max(effectiveDefenseBuff(ally), barHp), "barrier");
           if (attacker && attacker.hp > 0) {
             pushLog(`${ally.name}'s ${defCard.name} CRUSH still slammed ${attacker.name} back (+${barHp} Barrier)!`);
-            applyDamageHit(ally, attacker, defCard, "counter", false, { skipPush: true });
+            runSyncedDelayBeat(SFX_RETALIATE_GAP_MS, () => {
+              runSyncedAttackBeat(ally, attacker, defCard, false, false, SFX_REACT_BEAT_MS, () => {
+                applyDamageHit(ally, attacker, defCard, "counter", false, { skipPush: true });
+              });
+            });
             return;
           }
         }
@@ -13275,9 +13460,12 @@
       }
 
       if (succeeded) {
+        emitSfx("deflect", 0);
         state.hitFx = { row: ally.row, col: ally.col, text: "RESCUE COUNTER!", fxType: "counter", framesLeft: 48, maxFrames: 48 };
         pushLog(`🛡️ RESCUE COUNTER! ${ally.name} lunged (${fromLbl} → ${toLbl}) and countered ${attacker.name}'s ${atkCard.name} with ${defCard.name}!`);
-        applyDamageHit(ally, attacker, defCard, "counter", false, { skipPush: true });
+        runSyncedDelayBeat(SFX_DEFLECT_DMG_BEAT_MS, () => {
+          applyDamageHit(ally, attacker, defCard, "counter", false, { skipPush: true });
+        });
         return;
       }
 
@@ -13287,6 +13475,7 @@
     }
 
     applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom, fromSiege });
+    });
   }
 
   function resolveReactionSkip() {
@@ -13324,14 +13513,17 @@
     const savedBastionRow = defender.row;
     const savedBastionCol = defender.col;
     const savedBastionPa = savedBastionAllyId ? { attackerId: pa.attackerId, bastionAllyId: savedBastionAllyId, atkCardId: pa.atkCardId, isShot, isGrenade: !!pa.isGrenade } : null;
+    const isGrenade = !!pa.isGrenade;
     closeReactionOverlay();
-    if (savedPa) {
-      finalizeTileStoneSlam(savedPa, "hit");
-      return;
-    }
-    applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom, fromSiege, deferPostResolution: Boolean(savedBastionPa) });
-    if (savedBastionPa && triggerDeferredBastionAllyIfAny(savedBastionPa, savedBastionRow, savedBastionCol)) return;
-    if (savedBastionPa && !state.winnerId && !resumePveAiQueueIfPending() && !onTutorialReactionResolved()) { refreshReachable(); syncUI(); }
+    runSyncedAttackBeat(attacker, defender, atkCard, isShot, isGrenade, SFX_REACT_BEAT_MS, () => {
+      if (savedPa) {
+        finalizeTileStoneSlam(savedPa, "hit");
+        return;
+      }
+      applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom, fromSiege, deferPostResolution: Boolean(savedBastionPa) });
+      if (savedBastionPa && triggerDeferredBastionAllyIfAny(savedBastionPa, savedBastionRow, savedBastionCol)) return;
+      if (savedBastionPa && !state.winnerId && !resumePveAiQueueIfPending() && !onTutorialReactionResolved()) { refreshReachable(); syncUI(); }
+    });
   }
 
   function formatIncomingBannerHtml(attacker, defender, atkCard, isShot) {
@@ -15049,38 +15241,44 @@
     if (!valid) return;
     const { defCardId, calc, rollSummary } = pa.clash;
     const defCard = BATTLE_CARDS[defCardId] || BATTLE_CARDS.quick_step;
+    const atkCard = BATTLE_CARDS[pa.atkCardId];
+    const isShot = !!pa.isShot;
+    const isGrenade = !!pa.isGrenade;
     const savedPa = pa.isStoneSlam ? { ...pa } : null;
     const fromLabel = coordLabel(defender.row, defender.col);
     const toLabel = coordLabel(row, col);
     closeReactionOverlay();
-    breakTempBlockIfAny(defender, `dodged with ${defCard.name}`);
-    cancelSiegeModeOnMove(defender, `dodged with ${defCard.name}`);
-    pushLog(`${defCard.name} (${formatPrb(calc.prb)}, d8: ${rollSummary}) DODGED! ${defender.name} stepped ${fromLabel} → ${toLabel}.`);
-    state.hitFx = { row: defender.row, col: defender.col, text: defCard.dodgeReturnShot ? "DODGE THROW!" : "DODGED!", fxType: "dodge", framesLeft: 44, maxFrames: 44 };
-    animateUnitAlongPath(defender.id, [{ row: defender.row, col: defender.col }, { row, col }], 0.16, () => {
-      syncDroneHuntLocks();
-      if (isOnTileType(defender, "lava")) {
-        applyLavaDamage(defender, `dodged onto`);
-      }
-      triggerCrumbleAt(row, col);
-      if (defCard.dodgeReturnShot && !state.winnerId && defender.hp > 0 && attacker && attacker.hp > 0) {
-        fireShotBeam(defender, attacker, "#f43f5e");
-        pushLog(`${defender.name} flung ${defCard.name} back at ${attacker.name} after dodging!`);
-        applyDamageHit(defender, attacker, defCard, "counter", true, { verbOverride: "dodge-threw", skipPush: true, deferPostResolution: Boolean(savedPa) });
-        if (savedPa && !state.winnerId) {
+    runSyncedAttackBeat(attacker, defender, atkCard, isShot, isGrenade, SFX_REACT_BEAT_MS, () => {
+      emitSfx("dodge", 0);
+      breakTempBlockIfAny(defender, `dodged with ${defCard.name}`);
+      cancelSiegeModeOnMove(defender, `dodged with ${defCard.name}`);
+      pushLog(`${defCard.name} (${formatPrb(calc.prb)}, d8: ${rollSummary}) DODGED! ${defender.name} stepped ${fromLabel} → ${toLabel}.`);
+      state.hitFx = { row: defender.row, col: defender.col, text: defCard.dodgeReturnShot ? "DODGE THROW!" : "DODGED!", fxType: "dodge", framesLeft: 44, maxFrames: 44 };
+      animateUnitAlongPath(defender.id, [{ row: defender.row, col: defender.col }, { row, col }], 0.16, () => {
+        syncDroneHuntLocks();
+        if (isOnTileType(defender, "lava")) {
+          applyLavaDamage(defender, `dodged onto`);
+        }
+        triggerCrumbleAt(row, col);
+        if (defCard.dodgeReturnShot && !state.winnerId && defender.hp > 0 && attacker && attacker.hp > 0) {
+          pushLog(`${defender.name} flung ${defCard.name} back at ${attacker.name} after dodging!`);
+          runSyncedAttackBeat(defender, attacker, defCard, true, false, SFX_REACT_BEAT_MS, () => {
+            applyDamageHit(defender, attacker, defCard, "counter", true, { verbOverride: "dodge-threw", skipPush: true, deferPostResolution: Boolean(savedPa) });
+            if (savedPa && !state.winnerId) {
+              finalizeTileStoneSlam(savedPa, "dodge");
+            }
+          });
+          return;
+        }
+        if (savedPa) {
           finalizeTileStoneSlam(savedPa, "dodge");
           return;
         }
-        return;
-      }
-      if (savedPa) {
-        finalizeTileStoneSlam(savedPa, "dodge");
-        return;
-      }
-      if (resumePveAiQueueIfPending()) return;
-      if (onTutorialReactionResolved()) return;
-      refreshReachable();
-      syncUI();
+        if (resumePveAiQueueIfPending()) return;
+        if (onTutorialReactionResolved()) return;
+        refreshReachable();
+        syncUI();
+      });
     });
   }
 
@@ -15119,9 +15317,39 @@
     const savedBastionAllyId = pa.bastionAllyId || null;
     const savedBastionRow = defender.row;
     const savedBastionCol = defender.col;
-    const savedBastionPa = savedBastionAllyId ? { attackerId: pa.attackerId, bastionAllyId: savedBastionAllyId, atkCardId: pa.atkCardId, isShot, isGrenade: !!pa.isGrenade } : null;
+    const isGrenade = !!pa.isGrenade;
+    const savedBastionPa = savedBastionAllyId ? { attackerId: pa.attackerId, bastionAllyId: savedBastionAllyId, atkCardId: pa.atkCardId, isShot, isGrenade } : null;
+    const savedClashStonePlan = pa.clash.stonePlan || null;
+    const savedClashUsedCopyKind = pa.clash.usedCopyKind || null;
+    const savedIsBlockStrike = Boolean(pa.clash.isBlockStrike);
     closeReactionOverlay();
 
+    // Solar Palm Grapple Dodge needs the player to pick their landing tile first (audio plays on landing!)
+    if (succeeded && effReactKind === "DODGE" && reactMode === "palm_grapple_dodge" && savedPalmGrapplePlan && savedPalmGrapplePlan.landingTiles.length > 0) {
+      state.pushChoice = {
+        pushKind: "grapple_dodge",
+        pusherId: defender.id,
+        targetId: null,
+        stoneId: savedPalmGrapplePlan.structureId,
+        forced: true,
+        cardName: "Solar Palm",
+        prbText: formatPrb(calc.prb, calc),
+        rollSummary,
+        stoneSlamPa: savedSlamPa,
+        options: savedPalmGrapplePlan.landingTiles
+      };
+      if (isTutorialMode() && defender.id === "p2") {
+        const safeOpts = savedPalmGrapplePlan.landingTiles.filter((n) => !GAUNTLET_HARD_BLOCK_TILES.has(tileAt(n.row, n.col)));
+        const pool = safeOpts.length > 0 ? safeOpts : savedPalmGrapplePlan.landingTiles;
+        const pick = pool[Math.floor(Math.random() * pool.length)];
+        executeSolarPalmPush(pick.row, pick.col);
+        return;
+      }
+      syncUI();
+      return;
+    }
+
+    runSyncedAttackBeat(attacker, defender, atkCard, isShot, isGrenade, SFX_REACT_BEAT_MS, () => {
     // PHASING vs BLOCK: Block always succeeds so defender gains their defensive effect,
     // BUT the Phasing attack ignores barriers & structures and STILL deals full damage directly to HP!
     if (succeeded && effReactKind === "BLOCK" && calc.prbMode === "phasing_block") {
@@ -15138,7 +15366,7 @@
         }
       }
       if (defCard.id === "tile_stone") {
-        const plan = pa.clash.stonePlan || getTileStoneReactionPlan(pa, defender);
+        const plan = savedClashStonePlan || getTileStoneReactionPlan(pa, defender);
         if (plan && plan.usable) {
           const mimicTile = tileAt(plan.placeRow, plan.placeCol);
           const targetOnMetal = mimicTile === "metal";
@@ -15163,7 +15391,7 @@
         pushLog(`${defCard.name} (PRB=???, d8: ${rollSummary}) activated its half-damage shield — but ${atkCard.name} (PHASING) passed straight through it!`);
       } else {
         const blk = calcReactionBlockPower(defCard, defender, atkDmg);
-        if (!isDerivedTempCopy(pa.clash.usedCopyKind) && blk > effectiveDefenseBuff(defender)) {
+        if (!isDerivedTempCopy(savedClashUsedCopyKind) && blk > effectiveDefenseBuff(defender)) {
           setUnitDefenseBuff(defender, blk, defCard.tempBlock ? "temp_block" : "barrier");
         }
         pushLog(`${defCard.name} (PRB=???, d8: ${rollSummary}) raised a ${blk} HP ${defCard.tempBlock ? "Temp Block" : "barrier"} — but ${atkCard.name} (PHASING) passed straight through it!`);
@@ -15171,9 +15399,12 @@
       if (isBlockReturnShot && defCard.alwaysReturnShot) {
         applyDamageHit(attacker, defender, atkCard, "attack", isShot, { isLunge, teleportedFrom, fromSiege, skipPush: true, deferPostResolution: true });
         if (!state.winnerId && defender.hp > 0 && attacker && attacker.hp > 0) {
-          fireShotBeam(defender, attacker, "#f97316");
           pushLog(`${defender.name} STILL lobbed ${defCard.name} back at ${attacker.name}!`);
-          applyDamageHit(defender, attacker, defCard, "counter", false, { verbOverride: "block-lobbed", skipPush: true });
+          runSyncedDelayBeat(SFX_RETALIATE_GAP_MS, () => {
+            runSyncedAttackBeat(defender, attacker, defCard, false, true, SFX_REACT_BEAT_MS, () => {
+              applyDamageHit(defender, attacker, defCard, "counter", false, { verbOverride: "block-lobbed", skipPush: true });
+            });
+          });
           return;
         }
         if (!state.winnerId && !resumePveAiQueueIfPending() && !onTutorialReactionResolved()) { refreshReachable(); syncUI(); }
@@ -15190,6 +15421,7 @@
           const oldLbl = coordLabel(stone.row, stone.col);
           const placeLbl = coordLabel(savedPalmBlockPlan.placeRow, savedPalmBlockPlan.placeCol);
           animateObjectAlongPath(stone.id, [{ row: stone.row, col: stone.col }, { row: savedPalmBlockPlan.placeRow, col: savedPalmBlockPlan.placeCol }], 0.2, () => {
+            emitSfx("block", 0);
             const stoneDmg = atkCard.id === "solar_palm" ? 0 : atkDmg;
             stone.hp = Math.max(0, stone.hp - stoneDmg);
             if (stone.hp <= 0) {
@@ -15221,8 +15453,9 @@
         }
       }
       if (defCard.id === "tile_stone") {
-        const plan = pa.clash.stonePlan || getTileStoneReactionPlan(pa, defender);
+        const plan = savedClashStonePlan || getTileStoneReactionPlan(pa, defender);
         if (plan && plan.usable) {
+          emitSfx("block", 0);
           const mimicTile = tileAt(plan.placeRow, plan.placeCol);
           const targetOnMetal = mimicTile === "metal";
           const reinforcedBonus = isOnTileType(defender, "metal") || targetOnMetal;
@@ -15276,7 +15509,7 @@
       // then (if close-range Sledge or Vulcan Shell) strike/shoot back while surviving!
       if (defCard.barrierTradeBlock) {
         const barHp = defCard.grantBarrierHp || calcReactionBlockPower(defCard, defender, atkDmg);
-        if (barHp > 0 && !isDerivedTempCopy(pa.clash.usedCopyKind) && barHp > effectiveDefenseBuff(defender)) {
+        if (barHp > 0 && !isDerivedTempCopy(savedClashUsedCopyKind) && barHp > effectiveDefenseBuff(defender)) {
           setUnitDefenseBuff(defender, barHp, "barrier");
           pushLog(`${defCard.name} (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) raised a ${barHp} HP barrier BEFORE impact!`);
         }
@@ -15287,21 +15520,24 @@
             syncUI();
             return;
           }
-          if (pa.clash.isBlockStrike) {
+          if (savedIsBlockStrike) {
             pushLog(`BLOCK STRIKE (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) — ${defender.name} braced the slam & struck the Tile Stone with ${defCard.name}!`);
             finalizeTileStoneSlam(savedSlamPa, "counter", { defCard });
             return;
           }
           if (isBlockReturnShot && attacker && attacker.hp > 0) {
-            fireShotBeam(defender, attacker, "#f97316");
             pushLog(`BLOCK GRENADE (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) — ${defender.name} stopped the Tile Stone & lobbed ${defCard.name} back at ${attacker.name}!`);
-            applyDamageHit(defender, attacker, defCard, "counter", false, { verbOverride: "block-lobbed", skipPush: true });
+            runSyncedDelayBeat(SFX_RETALIATE_GAP_MS, () => {
+              runSyncedAttackBeat(defender, attacker, defCard, false, true, SFX_REACT_BEAT_MS, () => {
+                applyDamageHit(defender, attacker, defCard, "counter", false, { verbOverride: "block-lobbed", skipPush: true });
+              });
+            });
             return;
           }
           finalizeTileStoneSlam(savedSlamPa, "block", { chip: 0 });
           return;
         }
-        const willRetaliate = Boolean(pa.clash.isBlockStrike || isBlockReturnShot);
+        const willRetaliate = Boolean(savedIsBlockStrike || isBlockReturnShot);
         const defHpBefore = defender.hp;
         applyDamageHit(attacker, defender, atkCard, "attack", isShot, {
           isLunge,
@@ -15317,22 +15553,33 @@
         if (!willRetaliate) return;
         if (!state.winnerId && defender.hp > 0 && attacker && attacker.hp > 0) {
           if (isBlockReturnShot) {
-            fireShotBeam(defender, attacker, "#f97316");
             pushLog(`BLOCK GRENADE (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) — ${defender.name} lobbed ${defCard.name} back at ${attacker.name}!`);
-            applyDamageHit(defender, attacker, defCard, "counter", false, { verbOverride: "block-lobbed", skipPush: true });
+            runSyncedDelayBeat(SFX_RETALIATE_GAP_MS, () => {
+              runSyncedAttackBeat(defender, attacker, defCard, false, true, SFX_REACT_BEAT_MS, () => {
+                applyDamageHit(defender, attacker, defCard, "counter", false, { verbOverride: "block-lobbed", skipPush: true });
+              });
+            });
             return;
           }
           pushLog(`BLOCK STRIKE (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) — ${defender.name} smashed back with ${defCard.name}!`);
           if (returnToPulled && pulledFrom) {
             const fromLabel = coordLabel(defender.row, defender.col);
             const toLabel = coordLabel(pulledFrom.row, pulledFrom.col);
-            animateUnitAlongPath(defender.id, [{ row: defender.row, col: defender.col }, pulledFrom], 0.2, () => {
-              pushLog(`${defender.name} returned ${fromLabel} → ${toLabel} for free after block-striking Solar Palm PULL!`);
-              applyDamageHit(defender, attacker, defCard, "counter", false, { verbOverride: "block-struck with" });
+            runSyncedDelayBeat(SFX_RETALIATE_GAP_MS, () => {
+              animateUnitAlongPath(defender.id, [{ row: defender.row, col: defender.col }, pulledFrom], 0.2, () => {
+                pushLog(`${defender.name} returned ${fromLabel} → ${toLabel} for free after block-striking Solar Palm PULL!`);
+                runSyncedAttackBeat(defender, attacker, defCard, false, false, SFX_REACT_BEAT_MS, () => {
+                  applyDamageHit(defender, attacker, defCard, "counter", false, { verbOverride: "block-struck with" });
+                });
+              });
             });
             return;
           }
-          applyDamageHit(defender, attacker, defCard, "counter", false, { verbOverride: "block-struck with" });
+          runSyncedDelayBeat(SFX_RETALIATE_GAP_MS, () => {
+            runSyncedAttackBeat(defender, attacker, defCard, false, false, SFX_REACT_BEAT_MS, () => {
+              applyDamageHit(defender, attacker, defCard, "counter", false, { verbOverride: "block-struck with" });
+            });
+          });
           return;
         }
         if (!state.winnerId && !resumePveAiQueueIfPending() && !onTutorialReactionResolved()) {
@@ -15341,8 +15588,9 @@
         }
         return;
       }
-      if (pa.clash.isBlockStrike) {
-        if (defCard.grantBarrierHp && !isDerivedTempCopy(pa.clash.usedCopyKind) && effectiveDefenseBuff(defender) <= 0) {
+      if (savedIsBlockStrike) {
+        emitSfx("block", 0);
+        if (defCard.grantBarrierHp && !isDerivedTempCopy(savedClashUsedCopyKind) && effectiveDefenseBuff(defender) <= 0) {
           setUnitDefenseBuff(defender, defCard.grantBarrierHp, "barrier");
           pushLog(`${defender.name}'s ${defCard.name} granted a ${defCard.grantBarrierHp} HP barrier!`);
         }
@@ -15357,11 +15605,15 @@
           const toLabel = coordLabel(pulledFrom.row, pulledFrom.col);
           animateUnitAlongPath(defender.id, [{ row: defender.row, col: defender.col }, pulledFrom], 0.2, () => {
             pushLog(`${defender.name} returned ${fromLabel} → ${toLabel} for free after block-striking Solar Palm PULL!`);
-            applyDamageHit(defender, attacker, defCard, "counter", false, { verbOverride: "block-struck with" });
+            runSyncedDelayBeat(SFX_DEFLECT_DMG_BEAT_MS, () => {
+              applyDamageHit(defender, attacker, defCard, "counter", false, { verbOverride: "block-struck with" });
+            });
           });
           return;
         }
-        applyDamageHit(defender, attacker, defCard, "counter", false, { verbOverride: "block-struck with" });
+        runSyncedDelayBeat(SFX_DEFLECT_DMG_BEAT_MS, () => {
+          applyDamageHit(defender, attacker, defCard, "counter", false, { verbOverride: "block-struck with" });
+        });
         return;
       }
       const blk = calcReactionBlockPower(defCard, defender, atkDmg);
@@ -15377,6 +15629,7 @@
         pushLog(`${defCard.name} (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) BLOCKED ${blk} DMG${keepsLeftover && remBarrier > 0 ? ` (${remBarrier} HP ${defCard.tempBlock ? "Temp Block" : "barrier"} remaining)` : ""}!`);
       }
       if (savedSlamPa) {
+        emitSfx("block", 0);
         finalizeTileStoneSlam(savedSlamPa, "block", { chip });
         return;
       }
@@ -15387,13 +15640,16 @@
       return;
     }
     if (succeeded && effReactKind === "COUNTER") {
+      emitSfx("deflect", 0);
       if (savedSlamPa) {
         pushLog(`Counter (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) SUCCEEDED against the incoming Tile Stone!`);
-        finalizeTileStoneSlam(savedSlamPa, "counter", { defCard });
+        runSyncedDelayBeat(SFX_DEFLECT_DMG_BEAT_MS, () => {
+          finalizeTileStoneSlam(savedSlamPa, "counter", { defCard });
+        });
         return;
       }
       if (defCard.intercept) {
-        const isInterceptGrenade = Boolean(pa.isGrenade || (atkCard && atkCard.kind === "grenade"));
+        const isInterceptGrenade = Boolean(isGrenade || (atkCard && atkCard.kind === "grenade"));
         if (isInterceptGrenade) {
           state.hitFx = { row: defender.row, col: defender.col, text: "INTERCEPTED!", fxType: "counter", framesLeft: 48, maxFrames: 48 };
           pushLog(`INTERCEPT (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) SUCCEEDED! ${defender.name}'s ${defCard.name} detonated ${attacker.name}'s ${atkCard.name} in midair — 0 DMG to either party!`);
@@ -15409,12 +15665,14 @@
             ? `INTERCEPT (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) SUCCEEDED! ${defender.name}'s ${defCard.name} overpowered ${atkCard.name} (${atkDmg} DMG) and hit ${attacker.name} for ${intInfo.dmg} ${defCard.name} DMG!`
             : `INTERCEPT (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) SUCCEEDED! ${defender.name}'s ${defCard.name} reflected ${atkCard.name} straight back at ${attacker.name} for ${intInfo.dmg} Shot DMG!`
         );
-        applyDamageHit(defender, attacker, defCard, "counter", true, {
-          dmgOverride: intInfo.dmg,
-          reflectedName: intInfo.boostedToOwn ? null : atkCard.name,
-          reflectedPhasing: intInfo.boostedToOwn ? !!defCard.phasing : !!atkCard.phasing,
-          verbOverride: intInfo.boostedToOwn ? "intercepted & overpowered with" : null,
-          skipPush: true
+        runSyncedDelayBeat(SFX_DEFLECT_DMG_BEAT_MS, () => {
+          applyDamageHit(defender, attacker, defCard, "counter", true, {
+            dmgOverride: intInfo.dmg,
+            reflectedName: intInfo.boostedToOwn ? null : atkCard.name,
+            reflectedPhasing: intInfo.boostedToOwn ? !!defCard.phasing : !!atkCard.phasing,
+            verbOverride: intInfo.boostedToOwn ? "intercepted & overpowered with" : null,
+            skipPush: true
+          });
         });
         return;
       }
@@ -15453,39 +15711,21 @@
       if (returnToPulled && pulledFrom) {
         const fromLabel = coordLabel(defender.row, defender.col);
         const toLabel = coordLabel(pulledFrom.row, pulledFrom.col);
-        animateUnitAlongPath(defender.id, [{ row: defender.row, col: defender.col }, pulledFrom], 0.2, () => {
-          pushLog(`${defender.name} returned ${fromLabel} → ${toLabel} for free after countering Solar Palm PULL!`);
-          applyDamageHit(defender, attacker, defCard, "counter", false, counterOpts);
+        runSyncedDelayBeat(SFX_DEFLECT_DMG_BEAT_MS, () => {
+          animateUnitAlongPath(defender.id, [{ row: defender.row, col: defender.col }, pulledFrom], 0.2, () => {
+            pushLog(`${defender.name} returned ${fromLabel} → ${toLabel} for free after countering Solar Palm PULL!`);
+            applyDamageHit(defender, attacker, defCard, "counter", false, counterOpts);
+          });
         });
         return;
       }
-      applyDamageHit(defender, attacker, defCard, "counter", false, counterOpts);
+      runSyncedDelayBeat(SFX_DEFLECT_DMG_BEAT_MS, () => {
+        applyDamageHit(defender, attacker, defCard, "counter", false, counterOpts);
+      });
       return;
     }
     if (succeeded && effReactKind === "DODGE") {
-      if (reactMode === "palm_grapple_dodge" && savedPalmGrapplePlan && savedPalmGrapplePlan.landingTiles.length > 0) {
-        state.pushChoice = {
-          pushKind: "grapple_dodge",
-          pusherId: defender.id,
-          targetId: null,
-          stoneId: savedPalmGrapplePlan.structureId,
-          forced: true,
-          cardName: "Solar Palm",
-          prbText: formatPrb(calc.prb, calc),
-          rollSummary,
-          stoneSlamPa: savedSlamPa,
-          options: savedPalmGrapplePlan.landingTiles
-        };
-        if (isTutorialMode() && defender.id === "p2") {
-          const safeOpts = savedPalmGrapplePlan.landingTiles.filter((n) => !GAUNTLET_HARD_BLOCK_TILES.has(tileAt(n.row, n.col)));
-          const pool = safeOpts.length > 0 ? safeOpts : savedPalmGrapplePlan.landingTiles;
-          const pick = pool[Math.floor(Math.random() * pool.length)];
-          executeSolarPalmPush(pick.row, pick.col);
-          return;
-        }
-        syncUI();
-        return;
-      }
+      emitSfx("dodge", 0);
       if (defCard.stationaryDodge) {
         const justUnlocked = !defender.demonTime;
         defender.demonTime = true;
@@ -15517,7 +15757,11 @@
           pushLog(`Shadow Scythe DODGE STRIKE (${formatPrb(calc.prb, calc)}, d8: ${rollSummary})! ${defender.name} slipped past ${atkCard.name}!`);
         }
         if (defender.hp > 0 && !state.winnerId) {
-          applyDamageHit(defender, attacker, defCard, "counter", false, { skipPush: true, verbOverride: "dodge-struck with" });
+          runSyncedDelayBeat(SFX_RETALIATE_GAP_MS, () => {
+            runSyncedAttackBeat(defender, attacker, defCard, false, false, SFX_REACT_BEAT_MS, () => {
+              applyDamageHit(defender, attacker, defCard, "counter", false, { skipPush: true, verbOverride: "dodge-struck with" });
+            });
+          });
         } else {
           if (resumePveAiQueueIfPending()) return;
           refreshReachable();
@@ -15528,9 +15772,15 @@
         pushLog(`${defCard.name} (${formatPrb(calc.prb, calc)}, d8: ${rollSummary}) DODGED!`);
         state.hitFx = { row: defender.row, col: defender.col, text: defCard.dodgeReturnShot ? "DODGE THROW!" : "DODGED!", fxType: "dodge", framesLeft: 44, maxFrames: 44 };
         if (defCard.dodgeReturnShot && !state.winnerId && defender.hp > 0 && attacker && attacker.hp > 0) {
-          fireShotBeam(defender, attacker, "#f43f5e");
-          applyDamageHit(defender, attacker, defCard, "counter", true, { verbOverride: "dodge-threw", skipPush: true, deferPostResolution: Boolean(savedSlamPa) });
-          if (!savedSlamPa) return;
+          runSyncedDelayBeat(SFX_RETALIATE_GAP_MS, () => {
+            runSyncedAttackBeat(defender, attacker, defCard, true, false, SFX_REACT_BEAT_MS, () => {
+              applyDamageHit(defender, attacker, defCard, "counter", true, { verbOverride: "dodge-threw", skipPush: true, deferPostResolution: Boolean(savedSlamPa) });
+              if (savedSlamPa && !state.winnerId) {
+                finalizeTileStoneSlam(savedSlamPa, "dodge", { skipStoneAdvance: true });
+              }
+            });
+          });
+          return;
         }
       }
       if (savedSlamPa) {
@@ -15554,9 +15804,13 @@
         finalizeTileStoneSlam(savedSlamPa, "crush_mutual", { defCard });
         return;
       }
-      applyDamageHit(attacker, defender, atkCard, "attack", isShot, { skipPush: true });
-      if (!state.winnerId) {
-        applyDamageHit(defender, attacker, defCard, "counter", false, { skipPush: !defCard.forcedPush });
+      applyDamageHit(attacker, defender, atkCard, "attack", isShot, { skipPush: true, deferPostResolution: true });
+      if (!state.winnerId && attacker && attacker.hp > 0) {
+        runSyncedDelayBeat(SFX_RETALIATE_GAP_MS, () => {
+          runSyncedAttackBeat(defender, attacker, defCard, false, false, SFX_REACT_BEAT_MS, () => {
+            applyDamageHit(defender, attacker, defCard, "counter", false, { skipPush: !defCard.forcedPush });
+          });
+        });
       }
       return;
     }
@@ -15567,10 +15821,10 @@
     // - Vulcan Shell in-range Block Grenade STILL lobs back at the attacker!
     if (!succeeded && effReactKind === "BLOCK" && defCard.barrierTradeBlock) {
       const barHp = defCard.grantBarrierHp || calcReactionBlockPower(defCard, defender, atkDmg);
-      const crushFailStrike = Boolean(pa.clash.isBlockStrike && defCard.counterStyle === "CRUSH");
+      const crushFailStrike = Boolean(savedIsBlockStrike && defCard.counterStyle === "CRUSH");
       const returnLobOnFail = Boolean(isBlockReturnShot && defCard.alwaysReturnShot);
       const grantPostBarrier = () => {
-        if (barHp > 0 && !isDerivedTempCopy(pa.clash.usedCopyKind) && !state.winnerId && defender.hp > 0 && barHp > effectiveDefenseBuff(defender)) {
+        if (barHp > 0 && !isDerivedTempCopy(savedClashUsedCopyKind) && !state.winnerId && defender.hp > 0 && barHp > effectiveDefenseBuff(defender)) {
           setUnitDefenseBuff(defender, barHp, "barrier");
           pushLog(`${defender.name}'s ${defCard.name} raised a ${barHp} HP barrier AFTER impact!`);
         }
@@ -15602,9 +15856,12 @@
             pushLog(`${defender.name}'s ${defCard.name} (CRUSH) STILL struck the Tile Stone for ${defDmg} DMG (${stone.hp}/${stone.maxHp} HP left)!`);
           }
         } else if (!state.winnerId && defender.hp > 0 && returnLobOnFail && attacker && attacker.hp > 0) {
-          fireShotBeam(defender, attacker, "#f97316");
           pushLog(`${defender.name} STILL lobbed ${defCard.name} back at ${attacker.name}!`);
-          applyDamageHit(defender, attacker, defCard, "counter", false, { verbOverride: "block-lobbed", skipPush: true });
+          runSyncedDelayBeat(SFX_RETALIATE_GAP_MS, () => {
+            runSyncedAttackBeat(defender, attacker, defCard, false, true, SFX_REACT_BEAT_MS, () => {
+              applyDamageHit(defender, attacker, defCard, "counter", false, { verbOverride: "block-lobbed", skipPush: true });
+            });
+          });
           return;
         }
         if (!state.winnerId && !resumePveAiQueueIfPending() && !onTutorialReactionResolved()) {
@@ -15623,14 +15880,21 @@
       grantPostBarrier();
       if (!state.winnerId && defender.hp > 0 && attacker && attacker.hp > 0) {
         if (returnLobOnFail) {
-          fireShotBeam(defender, attacker, "#f97316");
           pushLog(`${defender.name} STILL lobbed ${defCard.name} back at ${attacker.name}!`);
-          applyDamageHit(defender, attacker, defCard, "counter", false, { verbOverride: "block-lobbed", skipPush: true });
+          runSyncedDelayBeat(SFX_RETALIATE_GAP_MS, () => {
+            runSyncedAttackBeat(defender, attacker, defCard, false, true, SFX_REACT_BEAT_MS, () => {
+              applyDamageHit(defender, attacker, defCard, "counter", false, { verbOverride: "block-lobbed", skipPush: true });
+            });
+          });
           return;
         }
         if (crushFailStrike) {
           pushLog(`${defender.name}'s ${defCard.name} (CRUSH) STILL slammed ${attacker.name} back!`);
-          applyDamageHit(defender, attacker, defCard, "counter", false, { skipPush: !defCard.forcedPush, verbOverride: "block-struck (CRUSH) with" });
+          runSyncedDelayBeat(SFX_RETALIATE_GAP_MS, () => {
+            runSyncedAttackBeat(defender, attacker, defCard, false, false, SFX_REACT_BEAT_MS, () => {
+              applyDamageHit(defender, attacker, defCard, "counter", false, { skipPush: !defCard.forcedPush, verbOverride: "block-struck (CRUSH) with" });
+            });
+          });
           return;
         }
       }
@@ -15656,6 +15920,7 @@
       refreshReachable();
       syncUI();
     }
+    });
   }
 
   function playSyncedClashAnimation(pa) {
@@ -16159,6 +16424,10 @@
     if (chipDmg > 0) {
       defender.hp = Math.max(0, defender.hp - chipDmg);
     }
+    emitSfx("block", 0);
+    if (chipDmg > 0 && defender.hp <= 0) {
+      emitSfx("death", SFX_BREAK_DEATH_GAP_MS);
+    }
     state.hitFx = {
       row: defender.row,
       col: defender.col,
@@ -16183,7 +16452,9 @@
       // Feral Swipe 33% free follow-up strike if the attack dealt damage!
       if (atkCard && atkCard.doubleHitChance && Math.random() < atkCard.doubleHitChance) {
         pushLog(`⚡ Rapid follow-up! ${attacker.name} lunged in for a free second ${atkCard.name}!`);
-        applyDamageHit(attacker, defender, atkCard, "attack", false, { isFollowUp: true, skipPush: true });
+        runSyncedAttackBeat(attacker, defender, atkCard, false, false, SFX_REACT_BEAT_MS, () => {
+          applyDamageHit(attacker, defender, atkCard, "attack", false, { isFollowUp: true, skipPush: true });
+        });
         return;
       }
     } else {
@@ -16200,6 +16471,7 @@
     let absorbed = 0;
     let shatteredBarrier = 0;
     let phasedThrough = false;
+    let barrierBroken = false;
 
     const effPhasing = Boolean(card.phasing || (opts && opts.reflectedPhasing));
     const effBuff = effectiveDefenseBuff(victim);
@@ -16212,11 +16484,15 @@
         shatteredBarrier = effBuff;
         victim.defenseBuff = 0;
         victim.defenseBuffType = null;
+        barrierBroken = true;
       } else {
         absorbed = Math.min(rawDmg, effBuff);
         finalDmg = rawDmg - absorbed;
         victim.defenseBuff = Math.max(0, effBuff - absorbed);
-      if (victim.defenseBuff === 0) victim.defenseBuffType = null;
+        if (victim.defenseBuff === 0) {
+          victim.defenseBuffType = null;
+          barrierBroken = true;
+        }
       }
     }
 
@@ -16226,6 +16502,14 @@
     }
 
     const isBracedNegate = absorbed > 0 && finalDmg === 0;
+    const victimKilled = victim.hp <= 0;
+    if (!(opts && opts.skipImpactSfx)) {
+      playImpactSfx({
+        killed: victimKilled,
+        barrierBroken,
+        blockedAll: isBracedNegate && !barrierBroken
+      });
+    }
     state.hitFx = {
       row: victim.row,
       col: victim.col,
@@ -23545,8 +23829,13 @@
     }
 
     // Victory overlay (suppressed in Gauntlet Mode — handled by Gauntlet Wave Cleared / Run Ended overlay!)
+    // Also held back while post-death SFX + 2s reveal buffer is still playing so players see the unit vanish & hear the full KO audio!
     const rematchBtn = document.getElementById("btn-rematch");
-    if (state.winnerId && isGauntletMode()) {
+    const waitingVictoryReveal = isVictoryRevealPending();
+    if (waitingVictoryReveal) {
+      victoryOverlayEl.classList.remove("open");
+      victoryOverlayEl.setAttribute("aria-hidden", "true");
+    } else if (state.winnerId && isGauntletMode()) {
       victoryOverlayEl.classList.remove("open");
       victoryOverlayEl.setAttribute("aria-hidden", "true");
       if (state.gauntlet && (!state.gauntlet.modalKind || (gauntletWaveOverlayEl && !gauntletWaveOverlayEl.classList.contains("open")))) {
@@ -25116,7 +25405,13 @@
     state.roundCount = snap.roundCount;
     state.turnNumber = snap.turnNumber;
     state.activeSide = snap.activeSide;
+    const prevWinnerId = state.winnerId;
     state.winnerId = snap.winnerId;
+    if (!prevWinnerId && state.winnerId) {
+      scheduleVictoryRevealAfterAudio();
+    } else if (!state.winnerId) {
+      victoryRevealAtMs = 0;
+    }
     state.hasAttackedThisTurn = snap.hasAttackedThisTurn;
     state.hasBracedThisTurn = !!snap.hasBracedThisTurn;
     state.mpSpentThisTurnHalf = snap.mpSpentThisTurnHalf || 0;
@@ -26649,6 +26944,10 @@
         applySyncSnapshot(data.snapshot);
       } else if (data.type === "CHAT" && data.msg) {
         receiveChatMessage(data.msg);
+      } else if (data.type === "SFX" && data.sound) {
+        if (window.PLH_SFX && typeof window.PLH_SFX.play === "function") {
+          window.PLH_SFX.play(data.sound, data.delayMs || 0);
+        }
       }
     });
 
@@ -30036,6 +30335,46 @@
     gauntletWaveOverlayEl.setAttribute("aria-hidden", "false");
     syncGauntletHud();
   }
+
+  // Wire HUD Audio Volume & Mute Control (persisted via PLH_SFX)
+  (function initSfxHudControls() {
+    const sfxCtrlEl = document.getElementById("sfx-ctrl");
+    const muteBtnEl = document.getElementById("btn-sfx-mute");
+    const volSliderEl = document.getElementById("sfx-vol-slider");
+    const volPctEl = document.getElementById("sfx-vol-pct");
+    if (!sfxCtrlEl || !muteBtnEl || !volSliderEl || !window.PLH_SFX) return;
+
+    const syncSfxHud = () => {
+      const volPct = Math.round(window.PLH_SFX.getVolume() * 100);
+      const isMuted = window.PLH_SFX.isMuted() || volPct === 0;
+      volSliderEl.value = String(volPct);
+      if (volPctEl) volPctEl.textContent = isMuted ? "MUTE" : `${volPct}%`;
+      muteBtnEl.textContent = isMuted ? "🔇" : (volPct < 45 ? "🔉" : "🔊");
+      muteBtnEl.setAttribute("aria-pressed", isMuted ? "true" : "false");
+      sfxCtrlEl.classList.toggle("muted", isMuted);
+    };
+
+    muteBtnEl.addEventListener("click", () => {
+      window.PLH_SFX.unlock();
+      if (window.PLH_SFX.getVolume() === 0 && window.PLH_SFX.isMuted()) {
+        window.PLH_SFX.setVolume(0.75);
+      } else {
+        window.PLH_SFX.toggleMute();
+      }
+      syncSfxHud();
+    });
+
+    volSliderEl.addEventListener("input", () => {
+      const pct = Math.max(0, Math.min(100, Number(volSliderEl.value) || 0));
+      window.PLH_SFX.unlock();
+      window.PLH_SFX.setVolume(pct / 100);
+      if (pct === 0) window.PLH_SFX.setMuted(true);
+      syncSfxHud();
+    });
+
+    window.PLH_SFX.onChange(syncSfxHud);
+    syncSfxHud();
+  })();
 
   // Wire Main Menu, Tutorial, Gauntlet, Sandbox Tour & Mode Confirm controls
   const btnCloseGauntletSelectEl = document.getElementById("btn-close-gauntlet-select");

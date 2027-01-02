@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Project Last Hope (DEMO)</title>
-  <link rel="stylesheet" href="styles.css?v=154" />
+  <link rel="stylesheet" href="styles.css?v=155" />
 </head>
 <body>
   <div class="viewport-wrap">
@@ -159,9 +159,16 @@
 
       <!-- Wide open battlefield area floating over the Matrix background -->
       <main class="battlefield-area" aria-label="5 by 5 tactical battlefield">
+        <!-- Audio Volume & Mute Control (always accessible top-left) -->
+        <div id="sfx-ctrl" class="sfx-ctrl" role="group" aria-label="Sound effects volume">
+          <button id="btn-sfx-mute" class="sfx-mute-btn" type="button" title="Mute / Unmute sound effects" aria-label="Toggle mute" aria-pressed="false">🔊</button>
+          <input id="sfx-vol-slider" class="sfx-vol-slider" type="range" min="0" max="100" value="85" aria-label="Sound effects volume" title="Sound effects volume" />
+          <span id="sfx-vol-pct" class="sfx-vol-pct">85%</span>
+        </div>
+
         <!-- Main Menu Version Corner Badge (visible only on Main Menu, top-right) -->
         <div id="hub-meta-bar" class="hub-meta-bar hidden" aria-hidden="true">
-          <span id="hub-version-badge" class="hub-version-badge">v154</span>
+          <span id="hub-version-badge" class="hub-version-badge">v155</span>
         </div>
 
         <!-- 3x3 Main Menu Hub Banner (visible only on Main Menu) -->
@@ -535,6 +542,7 @@
     </div>
   </div>
 
-  <script src="battlefield.js?v=154"></script>
+  <script src="sfx.js?v=155"></script>
+  <script src="battlefield.js?v=155"></script>
 </body>
 </html>
